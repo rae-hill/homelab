@@ -107,7 +107,7 @@ libs typecheck via their own solution tsconfigs through repo-wide `yarn typechec
 Per-lib artifacts: CHANGELOG.md, GitHub Release, release commit pushed back to `main`, tag
 `@rae-hill/<name>@<version>` (MSR default `${name}@${version}` — no `v`; confirm in the dry-run
 log). Workflow triggers on push to `main` touching `lib/**`, `release.config.js`,
-`typedoc-versioned.mjs`, `release.yml`, or `.github/actions/setup/action.yml`. Gates:
+`typedoc-versioned.mjs`, `release.yml`, or `.github/actions/setup/**`. Gates:
 `yarn typecheck:libs` → `lint:libs` → `test:libs` → `yarn release`.
 
 ### First-Release Bootstrap
@@ -117,6 +117,8 @@ log). Workflow triggers on push to `main` touching `lib/**`, `release.config.js`
 3. Make `feat(<name>): initial library` commit → CI computes `0.1.0` and publishes via OIDC.
 
 **Trusted Publishing scope level** (npmjs.com → `@rae-hill` scope → Settings → Trusted Publisher → `rae-hill/homelab/release.yml`). Covers all future libs. If unavailable during bootstrap, add per-package entries individually after each package exists. Must succeed within **2 days** of TP config creation or it expires.
+
+**Manual / first-publish alternative** — `scripts/manual-release.sh <name> --auth token`: token-auth publish for the bootstrap case (plan doc Path 2); first version ships WITHOUT provenance (the script temporarily removes `publishConfig.provenance`, which overrides every env setting and makes yarn hard-fail — YN0091 — outside CI; trap-restored byte-exact). Same script: `--dry-run` (full pipeline, no upload, no auth needed), `--pack-test` (manifest inspection: `workspace:` rewriting + `publishConfig.exports` swap + contents), `--staged` (registry-side staging; requires yarn newer than the pinned 4.14.1 — yarnpkg/berry#7164), `--auth oidc` (CI env preflight). Prints the post-publish checklist (baseline tag, TP within 2 days). Details in the script header.
 
 ## Validation Checklist
 
@@ -130,10 +132,11 @@ yarn workspace @rae-hill/<name> docs            # check docs/v0.1/*.md exists
 # Inspect the exact publish artifact (manifest swap + file list):
 (cd lib/<name> && yarn pack --out /tmp/<name>.tgz && tar -xzOf /tmp/<name>.tgz package/package.json)
 #   → exports must show dist paths; files ["dist"]; README/LICENSE present
+scripts/manual-release.sh <name> --pack-test    # automates build + the pack inspection above
 yarn release --dry-run                          # only this lib listed; private packages skipped
 ```
 
-After `yarn.lock` changes: update the two `fetchYarnBerryDeps` hashes per the `nix-hashes` skill.
+After `yarn.lock` changes: update the four `fetchYarnBerryDeps` sites (one shared hash) per the `nix-hashes` skill.
 
 ## Gotchas
 
