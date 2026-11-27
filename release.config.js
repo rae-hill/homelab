@@ -42,7 +42,7 @@ export default {
         // (berry defaults to the registry.yarnpkg.com alias — same backend, but
         // the OIDC audience and trusted-publisher config are npmjs.org-native).
         publishCmd:
-          "YARN_NPM_REGISTRY_SERVER=https://registry.npmjs.org/ yarn npm publish --access public --provenance --tolerate-republish",
+          "YARN_NPM_REGISTRY_SERVER=https://registry.npmjs.org/ yarn npm publish --access public --provenance --tolerate-republish --staged",
       },
     ],
     // Commit bump + changelog + regenerated docs back to main. GITHUB_TOKEN
