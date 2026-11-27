@@ -41,7 +41,7 @@ let
 
       yarnOfflineCache = fetcher.fetchYarnBerryDeps {
         inherit src missingHashes;
-        hash = "sha256-jJAuIKAOjht0apJ6AKZuUud4QO9MLJoavO65Zh19TOg=";
+        hash = "sha256-FSkFLzVboRvChuJVlWMsrXqH1HaxROtiPqToWTcAi6w=";
       };
 
       optionalExport = name: value: if value != null then "export ${name}=\"${value}\"" else "";

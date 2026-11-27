@@ -152,18 +152,19 @@
                   nixfmt
                   # TypeScript/Node development
                   dprint
-                  yarn-berry
                   nodejs_26
-                  # Node >=25 no longer ships corepack, but tooling still spawns
-                  # it (e.g. rsbuild-plugin-arethetypeswrong runs `corepack yarn
-                  # pack` in yarn-berry workspaces). Strip corepack's own
-                  # yarn/pnpm shims so they don't collide with yarn-berry in the
-                  # devshell buildEnv (`corepack yarn` manages its own copy).
-                  (pkgs.runCommand "corepack-no-shims" { } ''
-                    cp -r ${pkgs.corepack} $out
-                    chmod -R u+w $out
-                    rm -f $out/bin/yarn $out/bin/yarnpkg $out/bin/pnpm $out/bin/pnpx
-                  '')
+                  # Node >=25 no longer ships corepack, and nixpkgs' yarn-berry
+                  # lags yarn releases: 4.19 recomputes the builtin-compat patch
+                  # hashes in yarn.lock, so mixing a 4.14 devshell yarn with a
+                  # 4.19-generated lockfile (packageManager / CI corepack) makes
+                  # them fight over the lock on every install. Corepack's own
+                  # shims resolve `yarn`/`yarnpkg` from the packageManager field
+                  # — the same single source of truth CI uses (setup action runs
+                  # `corepack enable`). Tooling that spawns corepack directly
+                  # (rsbuild-plugin-arethetypeswrong runs `corepack yarn pack`)
+                  # keeps working; with yarn-berry gone from buildEnv there is
+                  # no shim collision to strip around.
+                  corepack
                   yarn-berry_4-fetcher.yarn-berry-fetcher
                   typescript
                   typescript-language-server
