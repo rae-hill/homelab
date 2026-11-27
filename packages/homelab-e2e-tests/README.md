@@ -41,9 +41,11 @@ The runner:
 4. Runs vitest, then kills the server; server logs land in `.e2e-log-dump.txt`
 
 The live resume-print success test only runs where `CHROME_EXECUTABLE` is set (the devshell
-provides it; CI skips it). CI has no Nix and falls back to the staging script's self-generation
-of fixtures. For watch-mode development of the server itself, `seed-secrets` stages the same
-fixtures under the `development` profile.
+provides it; CI skips it). The live cover-letter test is opt-in the same way
+(`RUN_COVER_LETTER_LIVE=1` — it makes real, paid OpenRouter calls); the runner exports
+`TYPST_ASSETS_DIR` from the repo root so the Typst renderer finds the committed assets. CI has no
+Nix and falls back to the staging script's self-generation of fixtures. For watch-mode development
+of the server itself, `seed-secrets` stages the same fixtures under the `development` profile.
 
 ## Conventions
 

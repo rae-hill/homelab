@@ -14,7 +14,7 @@ src/homelab/
 ├── cert/           # Client certificate enrollment/profiles (step-ca backed)
 ├── mobile-config/  # Apple MDM / mobileconfig profile generation (wifi, dns, ethernet, eap)
 ├── oauth/          # OAuth/OIDC flows (token exchange, DPoP)
-├── resume/         # Resume content, tailoring, and printing
+├── resume/         # Resume content, tailoring, cover letters, and printing
 ├── status/         # Health + self endpoints
 ├── well-known/     # .well-known discovery documents
 └── index.ts        # HomelabApi = HttpApi.make("homelab").add(CertApi).add(…)

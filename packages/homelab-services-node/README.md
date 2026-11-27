@@ -15,15 +15,20 @@ src/
 ├── layers/     # One file per service: exports XxxServiceLive over a private Impl class
 ├── config/     # Config implementations (layers for Env, ApiKeyConfig, …)
 ├── schemas/    # Node-side schema helpers
-├── shell/      # Domain aggregates: authentication, authorization, crypto, printing,
-│               #   profile-payload, tailor, config
+├── shell/      # Domain aggregates: authentication, authorization, config, cover-letter,
+│               #   crypto, printing, profile-payload, tailor
 └── index.ts    # Barrel: `Layers` (per-service namespaces) and `Shell` (aggregates)
 
+assets/typst/   # Committed Typst assets for cover-letter PDF rendering: templates/letter.typ,
+                #   images/signature.PNG, vendor/letterloom-3.0.0 (imported BY PATH). Production
+                #   resolves them via TYPST_ASSETS_DIR (systemd unit); e2e/dev default to the
+                #   repo-relative path.
 test-utils/     # Exported as "homelab-services-node/test-utils" for tests elsewhere
 ```
 
 Notable dependencies: `puppeteer-core` (resume PDF printing), `sharp` (image processing),
-`@turbodocx/html-to-docx` (DOCX rendering), `jose` (JWK/JWT handling).
+`@turbodocx/html-to-docx` (DOCX rendering), `jose` (JWK/JWT handling),
+`@myriaddreamin/typst-ts-node-compiler` (Typst → PDF cover-letter rendering).
 
 ## The implementation pattern
 
@@ -77,9 +82,13 @@ export const Aggregate = AuthenticationServiceLive.pipe(
 ```
 
 `shell/index.ts` re-exports them as namespaces (`Shell.Authentication`, `Shell.Authorization`,
-`Shell.Crypto`, `Shell.Printing`, `Shell.ProfilePayload`, `Shell.Tailor`, `Shell.Config`), and
-`homelab-server/src/main.ts` provides them to the HTTP server layer. If a handler needs a service
-that an aggregate deliberately does not expose, `main.ts` provides that layer separately.
+`Shell.Config`, `Shell.CoverLetter`, `Shell.Crypto`, `Shell.Printing`, `Shell.ProfilePayload`,
+`Shell.Tailor`), and `homelab-server/src/main.ts` provides them to the HTTP server layer. If a
+handler needs a service that an aggregate deliberately does not expose, `main.ts` provides that
+layer separately. `CoverLetter` carries the LLM generation pipeline (`layers/cover-letter/`:
+exemplars, digest, validation), the Typst document renderer, and the listing-cleanup cache it
+shares with `Tailor` — `main.ts` provides both aggregates with one shared AI-infra layer set
+(`SharedAiInfra`) so they draw from a single quota budget.
 
 ## Scripts
 

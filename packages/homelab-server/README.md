@@ -45,8 +45,12 @@ export const ApiLive = HttpApiBuilder.layer(Homelab.HomelabApi, { openapiPath: "
 
 `main.ts` then serves it with everything else provided:
 
-- `Shell.Authentication/Authorization/Crypto/Printing/Tailor/ProfilePayload/Config.Aggregate` —
-  the domain aggregates from `homelab-services-node`
+- `Shell.<Domain>.Aggregate` for every domain (Authentication, Authorization, Config,
+  CoverLetter, Crypto, Printing, ProfilePayload, Tailor) — the aggregates from
+  `homelab-services-node`
+- `SharedAiInfra` — `Tailor` and `CoverLetter` are merged and provided with one shared set of
+  AI-infra layers (tailor quota + listing-cleanup cache), so both features draw from a single
+  quota budget and reuse listing-cleanup results between tailor → cover-letter calls
 - Individual layers the aggregates deliberately don't expose (`CertificateServiceLive`,
   `UuidServiceLive`, …)
 - Platform layers: Node file system/path/runtime, filtered `FetchHttpClient`, `HttpServerLive`

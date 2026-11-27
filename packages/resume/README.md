@@ -29,10 +29,12 @@ src/
 │   ├── print-config/  # Redux slice: print/layout configuration + persistence validation
 │   ├── tailor/        # Redux slice: AI tailoring session state
 │   ├── homelab/       # Effect ⇄ Redux bridge: OIDC auth (runtime.ts), remote print
-│   │                  #   (print.ts), tailoring API calls (tailor.ts), hooks, slice
+│   │                  #   (print.ts), tailoring API calls (tailor.ts), cover-letter
+│   │                  #   request/download (cover-letter.ts), hooks, slice
 │   └── services.ts    # Browser service runtime (runBrowser) over homelab-services-browser
-├── components/      # resume/, tailoring/, chakra/, ui/ + fabs, header, content editor,
-│                    #   homelab-auth-button, resume-download
+├── components/      # resume/, tailoring/ (incl. the Actions tab's cover-letter download),
+│                    #   chakra/, ui/ + fabs, header, content editor, homelab-auth-button,
+│                    #   resume-download
 ├── theme/           # Chakra 3 theme
 ├── hooks/ constants/ css/
 ├── env.ts           # Vite env (import.meta.env) → build-time config incl. `homelabEnv`
@@ -43,9 +45,10 @@ src/
 
 Resume is the fullest example of the frontend consumption pattern described in the root README:
 
-- **Typed API client** — `state/homelab/print.ts` and `tailor.ts` call the backend through
-  `HttpApiClient.make(Homelab.HomelabApi, …)` (the same typed client the e2e tests use), so
-  remote printing and AI tailoring are compile-time checked against `homelab-api`.
+- **Typed API client** — `state/homelab/print.ts`, `tailor.ts`, and `cover-letter.ts` call the
+  backend through `HttpApiClient.make(Homelab.HomelabApi, …)` (the same typed client the e2e tests
+  use), so remote printing, AI tailoring, and cover-letter generation are compile-time checked
+  against `homelab-api`.
 - **OIDC auth** — `shared/oidc` provides the `AuthService` layer (Kanidm authority, PKCE +
   refresh); `state/homelab/runtime.ts` builds and caches the auth layer, probes API reachability,
   and dispatches results into Redux. The whole integration stays dark when the API is
