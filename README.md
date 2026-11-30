@@ -59,6 +59,14 @@ approval on npmjs.com instead of going live immediately. First/manual publishes,
 tarball inspection go through `scripts/manual-release.sh`. See the `creating-libs` skill and
 `docs/npm-lib-publishing-plan.md`.
 
+Private `packages/*` ride the same machinery without publishing: the workflow's second step
+(`yarn release:packages`) runs semantic-release over the app workspaces for versions,
+`<name>@<version>` tags, and changelogs only, and the Nix derivations read their `version`
+straight from the workspace manifests — so releases keep derivation versions current
+automatically. Versions stay on 0.x (breaking changes bump minor) until a deliberate 1.0
+decision; `scripts/bootstrap-release-tags.sh` creates the one-time baseline tags every
+semantic-release workspace needs (untagged first release = hardcoded 1.0.0).
+
 ## How Effect services are organized
 
 The backend is built around a strict split between **definitions** and **implementations**, which

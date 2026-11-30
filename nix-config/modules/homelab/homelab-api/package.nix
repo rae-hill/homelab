@@ -31,12 +31,15 @@ let
 
       yarnOfflineCache = fetcher.fetchYarnBerryDeps {
         inherit src missingHashes;
-        hash = "sha256-FSkFLzVboRvChuJVlWMsrXqH1HaxROtiPqToWTcAi6w=";
+        hash = "sha256-Oj1j+/GKsfUg5A9vqcO1HYoPzfeoObqyOT+LOwUdpkM=";
       };
     in
     pkgs.stdenv.mkDerivation {
       pname = "homelab-api";
-      version = "0.1.0";
+      # Version follows the workspace manifest — `yarn release:packages`
+      # (semantic-release) keeps it current; no manual sync needed.
+      version =
+        (builtins.fromJSON (builtins.readFile "${self}/packages/homelab-server/package.json")).version;
 
       inherit src yarnOfflineCache missingHashes;
 

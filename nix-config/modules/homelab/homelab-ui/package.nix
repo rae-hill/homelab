@@ -41,14 +41,16 @@ let
 
       yarnOfflineCache = fetcher.fetchYarnBerryDeps {
         inherit src missingHashes;
-        hash = "sha256-FSkFLzVboRvChuJVlWMsrXqH1HaxROtiPqToWTcAi6w=";
+        hash = "sha256-Oj1j+/GKsfUg5A9vqcO1HYoPzfeoObqyOT+LOwUdpkM=";
       };
 
       optionalExport = name: value: if value != null then "export ${name}=\"${value}\"" else "";
     in
     pkgs.stdenv.mkDerivation {
       pname = "homelab-ui";
-      version = "0.0.1";
+      # Version follows the workspace manifest (see homelab-api/package.nix).
+      version =
+        (builtins.fromJSON (builtins.readFile "${self}/packages/homelab-frontend/package.json")).version;
 
       inherit src yarnOfflineCache missingHashes;
 

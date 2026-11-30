@@ -39,12 +39,14 @@ let
 
       yarnOfflineCache = fetcher.fetchYarnBerryDeps {
         inherit src missingHashes;
-        hash = "sha256-FSkFLzVboRvChuJVlWMsrXqH1HaxROtiPqToWTcAi6w=";
+        hash = "sha256-Oj1j+/GKsfUg5A9vqcO1HYoPzfeoObqyOT+LOwUdpkM=";
       };
     in
     pkgs.stdenv.mkDerivation {
       pname = "proton-mail-mcp";
-      version = "0.1.0";
+      # Version follows the workspace manifest (see homelab-api/package.nix).
+      version =
+        (builtins.fromJSON (builtins.readFile "${self}/packages/proton-mail-mcp/package.json")).version;
 
       inherit src yarnOfflineCache missingHashes;
 

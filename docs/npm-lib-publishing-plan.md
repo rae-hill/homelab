@@ -436,6 +436,24 @@ Discovered and resolved during implementation/validation on Nov 20, 2026:
   (loads exactly the 1 non-private lib; local runs stop at branch checks — detached HEAD/behind
   remote — which CI's fresh main checkout passes).
 
+- **2026-11-30 — @semantic-release/npm dropped; 0.x policy; packages/\* versioned too**: the npm
+  plugin's prepare step runs `npm version`, and npm ≥ 8.5's implicit-workspace handling reified
+  the whole monorepo from `lib/scratch` — dying on Yarn's `workspace:*` deps
+  (`EUNSUPPORTEDPROTOCOL`, confirmed in the CI run on f2cff1e6b2; MSR's own README foreshadows
+  this in its "npm v8.5+" troubleshooting entry). The bump now rides `@semantic-release/exec`:
+  `yarn version <next> --immediate` — idempotent (same-version = successful no-op), touches only
+  the workspace's own manifest, zero lockfile churn (verified). Custom `releaseRules` keep
+  everything on 0.x (BREAKING CHANGE → minor); baseline tags via
+  `scripts/bootstrap-release-tags.sh` (untagged first release = hardcoded 1.0.0). Root
+  package.json `"multi-release": { "deps": { "bump": "ignore" } }` stops MSR from rewriting
+  `workspace:` ranges (this plan's rule; yarn pack does the publish-time rewrite). Private
+  `packages/*` gained semantic-release versioning (tags/changelogs/GitHub releases, never
+  published) via `release-packages.config.js` + `yarn release:packages`, and the four Nix
+  derivations now read their versions from the workspace manifests. `dprint` became a root
+  devDependency so CI `yarn docs` can format regenerated docs (the script soft-fails without it,
+  which would commit unformatted docs and fail `checks.formatting`). The
+  "@semantic-release/npm local verify" risk below is moot — the plugin is no longer configured.
+
 ## Risks & fallbacks
 
 - **MSR fork churn** ("janky" self-description): exact-pin everything. Fallbacks: (a) pin the

@@ -1,7 +1,8 @@
 name: Release
 
 # Publishes lib/* packages (@rae-hill/*) to npm when conventional commits land
-# on main. Versions/notes come from semantic-release (via
+# on main, and versions the private packages/* workspaces (tags + changelogs;
+# never published). Versions/notes come from semantic-release (via
 # @anolilab/multi-semantic-release); publishing goes through `yarn npm publish`
 # with OIDC Trusted Publishing + provenance — there is no npm token anywhere.
 # See docs/npm-lib-publishing-plan.md.
@@ -12,8 +13,10 @@ on:
       - main
     paths:
       - "lib/**"
+      - "packages/**"
       - "scripts/typedoc-versioned.mjs"
       - "release.config.js"
+      - "release-packages.config.js"
       - ".github/workflows/release.yml"
       - ".github/actions/setup/**"
 
@@ -59,5 +62,15 @@ jobs:
 
       - name: Release
         run: yarn release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Private packages/*: semantic-release versions, tags, changelogs, and
+      # GitHub Releases — never npm-published (release-packages.config.js).
+      # Runs after the libs step so release commits stack linearly on this
+      # checkout. Like every semrel workspace, they need baseline tags first
+      # (scripts/bootstrap-release-tags.sh — run once, pushed by the owner).
+      - name: Release packages (versions + tags only)
+        run: yarn release:packages
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
