@@ -97,28 +97,34 @@ libs typecheck via their own solution tsconfigs through repo-wide `yarn typechec
 
 ## Release Mechanics
 
-| Conventional commit | Bump at 0.x                                   | Bump at ≥1.x |
-| ------------------- | --------------------------------------------- | ------------ |
-| `fix:`, `perf:`     | patch                                         | patch        |
-| `feat:`             | minor                                         | minor        |
-| `BREAKING CHANGE:`  | **1.0.0** (semrel refuses 0.x breaking→minor) | major        |
-| Non-conventional    | No release                                    | No release   |
+| Conventional commit | Bump at 0.x                                                                                 | Bump at ≥1.x |
+| ------------------- | ------------------------------------------------------------------------------------------- | ------------ |
+| `fix:`, `perf:`     | patch                                                                                       | patch        |
+| `feat:`             | minor                                                                                       | minor        |
+| `BREAKING CHANGE:`  | **minor** — 0.x policy (custom `releaseRules`; a deliberate 1.0 = edit `release.config.js`) | major        |
+| Non-conventional    | No release                                                                                  | No release   |
 
 Per-lib artifacts: CHANGELOG.md, GitHub Release, release commit pushed back to `main`, tag
 `@rae-hill/<name>@<version>` (MSR default `${name}@${version}` — no `v`; confirm in the dry-run
 log). Workflow triggers on push to `main` touching `lib/**`, `release.config.js`,
-`typedoc-versioned.mjs`, `release.yml`, or `.github/actions/setup/**`. Gates:
-`yarn typecheck:libs` → `lint:libs` → `test:libs` → `yarn release`.
+`typedoc-versioned.mjs`, `release.yml`, or `.github/actions/setup/**`; since 2026-11-30 also
+`packages/**` and `release-packages.config.js` — the workflow's second step versions the private
+`packages/*` (tags + changelogs, never published). Gates:
+`yarn typecheck:libs` → `lint:libs` → `test:libs` → `yarn release` → `yarn release:packages`.
 
 ### First-Release Bootstrap
 
 1. Scaffold with version `0.1.0`; merge to main.
-2. Tag the scaffold commit `@rae-hill/<name>@0.0.0` and push. This baseline ensures first `feat:` → `0.1.0` (not `1.0.0`).
-3. Make `feat(<name>): initial library` commit → CI computes `0.1.0` and publishes via OIDC.
+2. Run `scripts/bootstrap-release-tags.sh --apply` and push exactly the tags it prints (it tags
+   every untagged workspace — libs AND `packages/*` — at its current manifest version). Without a
+   baseline tag, semantic-release's first release is a hardcoded **1.0.0** regardless of
+   package.json; with it, prior history is ignored and later commits bump from 0.x as expected.
+3. The first conventional commit touching `lib/<name>` releases via CI: `fix:` → 0.1.1,
+   `feat:`/`BREAKING CHANGE:` → 0.2.0 (0.x policy: breaking bumps minor).
 
 **Trusted Publishing scope level** (npmjs.com → `@rae-hill` scope → Settings → Trusted Publisher → `rae-hill/homelab/release.yml`). Covers all future libs. If unavailable during bootstrap, add per-package entries individually after each package exists. Must succeed within **2 days** of TP config creation or it expires.
 
-**Manual / first-publish alternative** — `scripts/manual-release.sh <name> --auth token`: token-auth publish for the bootstrap case (plan doc Path 2); first version ships WITHOUT provenance (the script temporarily removes `publishConfig.provenance`, which overrides every env setting and makes yarn hard-fail — YN0091 — outside CI; trap-restored byte-exact). Same script: `--dry-run` (full pipeline, no upload, no auth needed), `--pack-test` (manifest inspection: `workspace:` rewriting + `publishConfig.exports` swap + contents), `--staged` (registry-side staging; requires yarn newer than the pinned 4.14.1 — yarnpkg/berry#7164), `--auth oidc` (CI env preflight). Prints the post-publish checklist (baseline tag, TP within 2 days). Details in the script header.
+**Manual / first-publish alternative** — `scripts/manual-release.sh <name> --auth token`: token-auth publish for the bootstrap case (plan doc Path 2); first version ships WITHOUT provenance (the script temporarily removes `publishConfig.provenance`, which overrides every env setting and makes yarn hard-fail — YN0091 — outside CI; trap-restored byte-exact). Same script: `--dry-run` (full pipeline, no upload, no auth needed), `--pack-test` (manifest inspection: `workspace:` rewriting + `publishConfig.exports` swap + contents), `--staged` (registry-side staging; needs yarn > 4.14.1 — the repo pins 4.19.0), `--auth oidc` (CI env preflight). Prints the post-publish checklist (baseline tag, TP within 2 days). Details in the script header.
 
 ## Validation Checklist
 
@@ -147,7 +153,7 @@ After `yarn.lock` changes: update the four `fetchYarnBerryDeps` sites (one share
 - **Provenance needs public repo**: Private repos make provenance impossible.
 - **Lockfile stability**: Version bumps don't dirty `yarn.lock` (Berry lockfiles don't record workspace versions).
 - **Local dry-run caveats**: `yarn npm publish --dry-run` FAILS locally whenever
-  `publishConfig.provenance` is set (berry 4.14 refuses provenance outside GHA/GitLab CI, and
+  `publishConfig.provenance` is set (berry refuses provenance outside GHA/GitLab CI, and
   `--no-provenance` does not override `publishConfig`). Use `yarn pack` + tarball inspection for
   local validation. `yarn release --dry-run` on a detached HEAD or non-`main` branch exits early
   with "triggered on the branch undefined"/"behind the remote" — expected; CI checkouts are on

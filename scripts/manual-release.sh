@@ -43,11 +43,10 @@
 #                       publishConfig.exports?" for the real tarball.
 #   --staged            Pass --staged to yarn npm publish: stage the package
 #                       for later approval on npmjs.com instead of publishing
-#                       immediately. NOT supported by the yarn this repo pins
-#                       (4.14.1) — it landed after yarnpkg/berry#7164
-#                       (merged 2026-06-01; current stable 4.19.0 has it).
-#                       Capability-checked at runtime; bump `packageManager`
-#                       (and release.config.js in lockstep) to use it.
+#                       immediately (yarnpkg/berry#7164; needs yarn > 4.14.1 —
+#                       this repo pins 4.19.0, so it works). Still
+#                       capability-checked at runtime so a stale pin fails
+#                       with guidance instead of a cryptic CLI error.
 #   --tag <dist-tag>    Publish under a dist-tag instead of `latest` (e.g. next).
 #   --otp <code>        One-time password (classic tokens with 2FA enforcement).
 #   --skip-build        Pack the existing dist/ as-is instead of rebuilding.

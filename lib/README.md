@@ -29,6 +29,12 @@ independently.
   `--pack-test` (verifies the packed manifest: `workspace:` rewriting, `publishConfig.exports`
   swap, contents), and `--staged`. Its header comment documents every flag and the bootstrap
   checklist.
+- **Versioning policy** — everything stays on 0.x: a `BREAKING CHANGE` bumps **minor** (custom
+  `releaseRules` in the root `release.config.js`); an eventual 1.0 is a deliberate config change.
+  Every workspace (libs and `packages/*`) needs a one-time baseline tag —
+  `scripts/bootstrap-release-tags.sh` — because untagged semantic-release always starts at its
+  hardcoded 1.0.0. The private `packages/*` are versioned by the same workflow's
+  `yarn release:packages` step (tags + changelogs; never published).
 
 ## Conventions
 
