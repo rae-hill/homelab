@@ -192,6 +192,16 @@
                   value = "0";
                 }
                 {
+                  # The npm `dprint` devDependency (added for CI `yarn docs`)
+                  # ships a generic-linux binary that NixOS cannot execute
+                  # (stub-ld), and `yarn run` puts node_modules/.bin FIRST on
+                  # PATH — so formatting scripts (scripts/typedoc-versioned.mjs)
+                  # prefer this store binary. CI (ubuntu) has no DPRINT_BIN and
+                  # uses the npm binary from node_modules/.bin.
+                  name = "DPRINT_BIN";
+                  value = "${pkgs.dprint}/bin/dprint";
+                }
+                {
                   name = "CHROME_EXECUTABLE";
                   value = "${pkgs.google-chrome}/bin/google-chrome";
                 }

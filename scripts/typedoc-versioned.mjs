@@ -82,7 +82,12 @@ try {
   if (process.exitCode === 0) {
     const repoRoot = resolve(libDir, "..", "..")
     const outRel = relative(repoRoot, resolve(libDir, outDir))
-    const fmt = spawnSync("dprint", ["fmt", "--", outRel], {
+    // Prefer DPRINT_BIN (devshell: nixpkgs dprint) — the npm dprint devDep's
+    // binary cannot execute on NixOS (generic-linux dynamic linking), and
+    // `yarn docs` puts node_modules/.bin FIRST on PATH. CI (ubuntu) has no
+    // DPRINT_BIN and falls back to the working npm binary.
+    const dprintBin = process.env.DPRINT_BIN || "dprint"
+    const fmt = spawnSync(dprintBin, ["fmt", "--", outRel], {
       stdio: "inherit",
       cwd: repoRoot,
       env: process.env,
