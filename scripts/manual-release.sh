@@ -21,8 +21,14 @@
 #     publishConfig.exports swap) without publishing anything.
 #
 # Options:
-#   --auth token        Authenticate with the YARN_NPM_AUTH_TOKEN env var or an
-#                       existing `yarn npm login` session (~/.yarnrc.yml).
+#   --auth token        Authenticate via YARN_NPM_AUTH_TOKEN (applies to any
+#                       registry) or a login scoped to THIS script's registry:
+#                         YARN_NPM_REGISTRY_SERVER=https://registry.npmjs.org/ yarn npm login
+#                       Yarn stores tokens per registry URL (~/.yarnrc.yml
+#                       npmRegistries map), so a plain `yarn npm login`
+#                       (default registry.yarnpkg.com) is NOT visible to the
+#                       npmjs.org-pinned publish — the preflight detects
+#                       exactly that and prints the fix.
 #                       The only mode that works outside CI. Provenance CANNOT
 #                       be generated outside GitHub Actions/GitLab CI (yarn
 #                       YN0091 — even for --dry-run), and package.json
@@ -146,15 +152,34 @@ preflight_token_auth() {
   local who
   if who="$(yarn npm whoami 2>&1)"; then
     log "npm identity: $who @ registry.npmjs.org"
-  else
-    die "token auth not ready — \`yarn npm whoami\` failed:
+    return
+  fi
+  # Diagnose the classic trap: `yarn npm login` without the registry override
+  # stores the token under npmRegistries."https://registry.yarnpkg.com" in
+  # ~/.yarnrc.yml — yarn credentials are PER-REGISTRY-URL, so the npmjs.org
+  # pin above (CI/OIDC parity, see release.config.js) finds nothing (YN0033)
+  # even though interactive `yarn npm whoami` works against the default.
+  local who_default
+  if who_default="$(env -u YARN_NPM_REGISTRY_SERVER yarn npm whoami 2>/dev/null)"; then
+    who_default="${who_default%%$'\n'*}" # first line = the identity, drop yarn's timing footer
+    die "credentials found — but scoped to the WRONG REGISTRY ($who_default at the
+default registry.yarnpkg.com). This script pins https://registry.npmjs.org/, and
+yarn stores tokens per registry URL. Fix (adds a second ~/.yarnrc.yml entry;
+the existing one stays, harmless):
+
+  YARN_NPM_REGISTRY_SERVER=https://registry.npmjs.org/ yarn npm login
+
+or: export YARN_NPM_AUTH_TOKEN=<token>   (the env var applies to every registry)"
+  fi
+  die "token auth not ready — \`yarn npm whoami\` failed:
   $who
 Provide credentials one of two ways:
-  1. export YARN_NPM_AUTH_TOKEN=<granular access token>   (npmjs.com → Access
+  1. YARN_NPM_REGISTRY_SERVER=https://registry.npmjs.org/ yarn npm login
+     (IMPORTANT: a plain \`yarn npm login\` scopes the token to the default
+     registry.yarnpkg.com and this script will NOT see it)
+  2. export YARN_NPM_AUTH_TOKEN=<granular access token>   (npmjs.com → Access
      Tokens → Generate New Token → Granular: packages @rae-hill/$lib_name or the
-     whole scope, permission Read and write; short expiry is fine)
-  2. yarn npm login    (interactive; persists to ~/.yarnrc.yml)"
-  fi
+     whole scope, permission Read and write; short expiry is fine)"
 }
 preflight_oidc_auth() {
   [[ "${GITHUB_ACTIONS:-}" == "true" ]] \
