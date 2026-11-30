@@ -9,9 +9,9 @@ independently.
 
 ## Current libraries
 
-| Library   | npm                                                                    | Status                                                         |
-| --------- | ---------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `scratch` | [`@rae-hill/scratch`](https://www.npmjs.com/package/@rae-hill/scratch) | Proof-of-concept validating the publishing pipeline end to end |
+| Library   | npm                                                                    | Status                                                                              |
+| --------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `scratch` | [`@rae-hill/scratch`](https://www.npmjs.com/package/@rae-hill/scratch) | `0.1.0` published 2026-11-30 (manual bootstrap); automated CI releases from `0.1.1` |
 
 ## How releases work
 

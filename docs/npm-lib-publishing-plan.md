@@ -453,6 +453,16 @@ Discovered and resolved during implementation/validation on Nov 20, 2026:
   devDependency so CI `yarn docs` can format regenerated docs (the script soft-fails without it,
   which would commit unformatted docs and fail `checks.formatting`). The
   "@semantic-release/npm local verify" risk below is moot — the plugin is no longer configured.
+- **2026-11-30 (later) — Bootstrap COMPLETE (Path 2)**: `@rae-hill/scratch@0.1.0` published
+  manually via `scripts/manual-release.sh scratch --auth token` (no provenance on the first
+  version, as planned; the registry shows a harmless `0.0.0-stage` stub beside
+  `latest: 0.1.0`). All 12 baseline tags are pushed. Remaining owner step: the npm **Trusted
+  Publisher** config (package or `@rae-hill` scope → `rae-hill/homelab` / `release.yml`) —
+  set it up BEFORE the first CI release: semantic-release's order is prepare → push release
+  commit → push tag → publish, so a publish failure (missing TP ⇒ 401/403) leaves the tag and
+  release commit in place and the version unpublished; recovery is a manual
+  `scripts/manual-release.sh` republish of that version. Staged versions additionally need
+  approval on npmjs.com before they are installable.
 
 ## Risks & fallbacks
 
