@@ -336,7 +336,13 @@ printf '      command:  yarn %s\n' "${publish_args[*]}"
 if (( ! dry_run && ! assume_yes )); then
   printf 'Type the package name to publish (%s): ' "$pkg_name"
   read -r confirmation
-  [[ "$confirmation" == "$pkg_name" ]] || die "confirmation mismatch — aborted, nothing published"
+  # Forgive incidental whitespace and the short form (the argument everyone
+  # just typed) while still requiring a deliberate, unambiguous answer.
+  confirmation="${confirmation#"${confirmation%%[![:space:]]*}"}"
+  confirmation="${confirmation%"${confirmation##*[![:space:]]}"}"
+  if [[ "$confirmation" != "$pkg_name" && "$confirmation" != "$lib_name" ]]; then
+    die "confirmation mismatch (typed: '$confirmation'; expected '$pkg_name' — the short form '$lib_name' is also accepted) — aborted, nothing published"
+  fi
 fi
 
 ( cd "$lib_dir" && yarn "${publish_args[@]}" )
