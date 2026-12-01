@@ -164,3 +164,13 @@ After `yarn.lock` changes: update the four `fetchYarnBerryDeps` sites (one share
 - **Devshell specifics**: `corepack` is provided by the flake devshell (stripped-shims wrapper) —
   rsbuild-plugin-arethetypeswrong spawns `corepack yarn pack` and fails without it. Bare shells
   have no node/yarn at all; always work inside `nix develop`.
+- **Commit-message hazard**: never quote `BREAKING CHANGE` in a non-breaking commit's body — the
+  conventional parser matches the bare phrase (no colon needed), the commit analyzes as breaking,
+  and the 0.x policy turns it into a MINOR release. Observed live: `61f2f92012` (`fix(scratch):`)
+  described the old README's "BREAKING CHANGE -> major" claim and released 0.2.0 instead of 0.1.1.
+- **CI has no Nix tools**: the root `postinstall` (`yarn-berry-fetcher` → missing-hashes.json) is
+  guarded to no-op when the tool is absent. Any yarn command run after a manifest edit (e.g. the
+  release prepare's `yarn version`) triggers an install freshness pass that executes workspace
+  build scripts — an unguarded postinstall killed release prepares with
+  `YN0009: root-workspace couldn't be built` (CI installs use `--mode=skip-build`, so root's
+  scripts had "never been built").

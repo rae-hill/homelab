@@ -14,11 +14,15 @@ on:
     paths:
       - "lib/**"
       - "packages/**"
+      - "package.json"
       - "scripts/typedoc-versioned.mjs"
       - "release.config.js"
       - "release-packages.config.js"
       - ".github/workflows/release.yml"
       - ".github/actions/setup/**"
+  # Manual runs at current HEAD — "Re-run failed jobs" re-checks-out the OLD
+  # sha, which is useless when the fix lives in a newer commit.
+  workflow_dispatch:
 
 concurrency:
   group: release

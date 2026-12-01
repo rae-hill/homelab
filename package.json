@@ -26,7 +26,7 @@
     "lint:libs": "yarn workspaces foreach -Apt --include '@rae-hill/*' run lint",
     "test:libs": "yarn workspaces foreach -Apt --include '@rae-hill/*' run test",
     "prepare": "husky",
-    "postinstall": "yarn-berry-fetcher missing-hashes yarn.lock 2>/dev/null | grep -v '^CacheKey\\|^Success\\|^$' > missing-hashes.json"
+    "postinstall": "command -v yarn-berry-fetcher >/dev/null 2>&1 && yarn-berry-fetcher missing-hashes yarn.lock 2>/dev/null | grep -v '^CacheKey\\|^Success\\|^$' > missing-hashes.json || true"
   },
   "devDependencies": {
     "@anolilab/multi-semantic-release": "4.6.3",
