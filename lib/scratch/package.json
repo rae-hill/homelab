@@ -1,6 +1,6 @@
 {
   "name": "@rae-hill/scratch",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "license": "MIT",
   "description": "Throwaway proof-of-concept library for the lib/* publishing pipeline (RsLib + TypeDoc + semantic-release + npm Trusted Publishing)",
