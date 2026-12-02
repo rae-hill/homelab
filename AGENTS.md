@@ -245,8 +245,9 @@ git commit --no-verify -m "..."
   midway. Agents run the validation steps (above) themselves, so the hook is redundant.
 - `--no-verify` is **not** a license to skip checks — run validation first, then commit.
 - Do not disable or edit the husky hook itself; human commits still rely on it.
-- Usual guardrails apply: only commit when asked, stage specific files, don't push to `main`
-  unless permitted, flag secret-bearing files.
+- Usual guardrails apply: only commit when asked, stage specific files, **never run
+  `git push`** (pushing is owner-exclusive — see Shared-repo git safety below), flag
+  secret-bearing files.
 
 ### Shared-repo git safety (multiple agents + worktrees)
 
@@ -255,10 +256,22 @@ human works in the primary checkout. History loss has already happened twice (20
 a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
 --update-head-ok` force-synced the checked-out `main` back to a stale `origin/main`). Rules:
 
-- **Push after landing on `main`.** An unpushed `main` is the hazard: any
-  `fetch --update-head-ok` or `+refs/heads/main:refs/heads/main` refspec re-anchors local
-  history to the stale remote. Pushing needs permission — ASK, don't assume; if the owner
-  declines, say plainly that `main` is unpushed and why that is fragile.
+- **Only the owner pushes — agents never run `git push`.** Local `main` (NOT `origin/main`) is
+  the source of truth for all agent work: rebase onto it, land onto it, stop there. After
+  landing, tell the owner plainly that `main` is N commits ahead of `origin/main`; the owner
+  decides when to publish. Agents do not push and do not ask to push. An unpushed `main` is
+  the accepted steady state — what keeps it safe is the `--update-head-ok`/force-refspec ban
+  below, which is what would otherwise let a stale `origin/main` re-anchor local history.
+- **Merge worktree work by rebasing onto local `main`, then fast-forwarding.** To land a
+  worktree's commits: `git rebase --onto <main-tip> <merge-base>` inside the worktree, re-run
+  validation on the rebased tree, then `git merge --ff-only <rebased-sha>` from the PRIMARY
+  checkout (where `main` is checked out). Never a merge commit, never a direct ref move from a
+  linked worktree, never a rewrite of already-landed history.
+- **Every active worktree must be up to date with `main` before a push.** A worktree sitting
+  on a stale `main` base is the divergence window. Before the owner pushes, all active
+  worktrees get rebased onto current `main` (finished work landed or dropped), so the history
+  being published is history every worktree already shares. Agents: keep your worktree rebased
+  onto `main` as it moves, and land or park finished work promptly.
 - **Never move a branch that another worktree has checked out.** No `--update-head-ok`, no
   `git branch -f main`, no `git update-ref refs/heads/main` from a linked worktree. To
   unshallow, use plain `git fetch --unshallow` (it touches only remote-tracking refs).
