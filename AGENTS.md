@@ -28,6 +28,11 @@ Publishable libraries live under `lib/` instead: `scratch/dir/foo.ts` or `@rae-h
 Trusted Publishing on push to `main` (see the `creating-libs` skill and
 `docs/npm-lib-publishing-plan.md`). Never hand-edit their `version` or create release tags.
 
+OpenClaw **agent** skills (loaded by the openclaw gateway on mini, not by coding agents) live at
+repo root: `openclaw-skills/<skill-name>/SKILL.md`, packaged by Nix via
+`skills.load.extraDirs` (see the `adding-openclaw-skills` skill). Don't confuse them with this
+repo's coding-agent skills in `.opencode/skills/`.
+
 ### Nix Packages & Config
 
 When the user says "the Nix package for X," resolve to the appropriate service module:
@@ -271,14 +276,15 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
 
 ## Skill Index (detailed, loads on demand)
 
-| Skill                 | Use when                                                                                                                   |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `validation`          | Running checks, fixing lint/type/test failures, doing anything with Nix evaluation                                         |
-| `adding-endpoints`    | Adding/modifying homelab-api endpoints, handlers, schemas, tests                                                           |
-| `adding-client-certs` | Adding step-ca client-cert uses: hand-coded provisioners, UUID extension, serial→user maps, sops secrets, issuance/renewal |
-| `effect-services`     | Writing Effect services/layers, using vendored `./repos/` references                                                       |
-| `frontend`            | Editing `packages/homelab-frontend` (Astro, SolidJS, nanostores)                                                           |
-| `creating-libs`       | Standing up a new publishable lib under `lib/` (@rae-hill/* npm publishing, RsLib/TypeDoc/RsPress, semantic-release)       |
-| `nix-hashes`          | `yarn.lock` changed or "fetchYarnDeps hash is out of date" build error                                                     |
-| `nix-services`        | systemd services, OCI containers, or failure-notifs in `nix-config/`                                                       |
-| `port-assignments`    | Adding/changing ports, firewall rules, or `service-registry.nix`                                                           |
+| Skill                    | Use when                                                                                                                   |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `validation`             | Running checks, fixing lint/type/test failures, doing anything with Nix evaluation                                         |
+| `adding-endpoints`       | Adding/modifying homelab-api endpoints, handlers, schemas, tests                                                           |
+| `adding-client-certs`    | Adding step-ca client-cert uses: hand-coded provisioners, UUID extension, serial→user maps, sops secrets, issuance/renewal |
+| `adding-openclaw-skills` | Creating/editing OpenClaw agent skills in `openclaw-skills/`, wiring skill env vars, deploying skills to mini              |
+| `effect-services`        | Writing Effect services/layers, using vendored `./repos/` references                                                       |
+| `frontend`               | Editing `packages/homelab-frontend` (Astro, SolidJS, nanostores)                                                           |
+| `creating-libs`          | Standing up a new publishable lib under `lib/` (@rae-hill/* npm publishing, RsLib/TypeDoc/RsPress, semantic-release)       |
+| `nix-hashes`             | `yarn.lock` changed or "fetchYarnDeps hash is out of date" build error                                                     |
+| `nix-services`           | systemd services, OCI containers, or failure-notifs in `nix-config/`                                                       |
+| `port-assignments`       | Adding/changing ports, firewall rules, or `service-registry.nix`                                                           |

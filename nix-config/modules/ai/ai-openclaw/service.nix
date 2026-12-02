@@ -5,7 +5,10 @@
 # wrapper copies it to the REAL file ~/.openclaw/openclaw.json at start (openclaw avoids
 # symlinked config layouts, and /etc entries are store symlinks) with OPENCLAW_NIX_MODE=1
 # (immutable config: writers like doctor/onboard refuse and print merge patches instead;
-# config changes flow through nix-config). Mutable state (sessions, credentials, workspace)
+# config changes flow through nix-config). Declarative agent skills live in the repo-root
+# openclaw-skills/ directory, are packaged into the store (openclawSkills below) and wired
+# via skills.load.extraDirs + skills.entries.<name>.env — see
+# .opencode/skills/adding-openclaw-skills. Mutable state (sessions, credentials, workspace)
 # lives in ~jacob/.openclaw. Secrets come from sops (/run/secrets, owner jacob) and are
 # exported by the wrapper — the config references them via ${VAR} substitution only.
 #
@@ -17,12 +20,54 @@
   flake.modules.darwin.openclaw-service =
     {
       inputs,
+      lib,
       pkgs,
       pkgs-unstable,
       config,
       ...
     }:
     let
+      # Declarative OpenClaw skills — the repo-root openclaw-skills/ directory (one subdir
+      # per skill, each with a SKILL.md) copied verbatim into the store and wired into the
+      # config below via skills.load.extraDirs (lowest precedence; workspace/bundled skills
+      # win on name collisions). Adding a skill = adding a directory there + redeploying
+      # mini; see .opencode/skills/adding-openclaw-skills/SKILL.md. The path must be
+      # git-tracked to be visible to flake evaluation.
+      openclawSkills = pkgs.runCommand "openclaw-skills" { } ''
+        mkdir -p "$out"
+        cp -R ${../../../../openclaw-skills}/. "$out/"
+        shopt -s nullglob
+        found=0
+        for d in "$out"/*/; do
+          if [ -f "$d/SKILL.md" ]; then
+            found=1
+          else
+            echo "openclaw-skills: $d has no SKILL.md" >&2
+            exit 1
+          fi
+        done
+        [ "$found" = 1 ] || { echo "openclaw-skills: no skill directories found" >&2; exit 1; }
+      '';
+
+      # Non-secret runtime env for the jellyfin skill, rendered into
+      # skills.entries.<name>.env below. OpenClaw injects these into the host agent process
+      # for the duration of a run (exec shells inherit them) and they also satisfy the
+      # skill's metadata.openclaw.requires.env gating (config-provided env counts —
+      # repos/openclaw src/skills/loading/config.ts isSkillEnvRequirementSatisfied).
+      # Secrets never go here; they flow through the wrapper's ${VAR} export pattern.
+      # NOTE: share layout values are placeholders until verified against the real
+      # UNAS-Pro mount on mini — confirm before first deploy.
+      skillEnv = {
+        JELLYFIN_MOVIE_DIRECTORY = "/Volumes/UNAS-Pro/Media/Jellyfin/movies";
+        JELLYFIN_TV_DIRECTORY = "/Volumes/UNAS-Pro/Media/Jellyfin/shows";
+        JELLYFIN_MUSIC_DIRECTORY = "/Volumes/UNAS-Pro/Media/Jellyfin/music";
+        JELLYFIN_BOOK_DIRECTORY = "/Volumes/UNAS-Pro/Media/Jellyfin/books";
+        JELLYFIN_BACKUP_DIRECTORY = "/Volumes/Media-Backup/Jellyfin"; # placeholder external drive
+      };
+      skillEnvJson5 = lib.concatStringsSep "\n          " (
+        lib.mapAttrsToList (k: v: "${k}: ${builtins.toJSON v},") skillEnv
+      );
+
       # OpenClaw from nixpkgs-unstable SOURCE, with the Control-UI build-stamp mismatch fixed
       # by pinning the build identity env. Why the pin is required (verified against vendored
       # repos/openclaw @ v2026.10.5):
@@ -89,6 +134,13 @@
         export PATH="$HOME/.nix-profile/bin:/run/current-system/sw/bin:${openclaw}/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
         export OPENCLAW_CONFIG_PATH="$HOME/.openclaw/openclaw.json"
+        # Restart tie: the rendered config embeds the ${openclawSkills} store path
+        # (skills.load.extraDirs) but gateway reload mode is "off", so a new skills
+        # generation only takes effect after the gateway re-reads the config at start.
+        # Exporting the path here makes THIS wrapper's derivation hash change whenever
+        # the skills change → the launchd plist command changes → nix-darwin reloads the
+        # agent. (Also handy for debugging: the live skills root is in the process env.)
+        export OPENCLAW_SKILLS_DIR="${openclawSkills}"
         # Nix owns config + the launchd plist: immutable config, doctor diagnostic-only,
         # NIX_PROFILES PATH discovery for stdio MCP commands.
         export OPENCLAW_NIX_MODE=1
@@ -165,6 +217,24 @@
                   PROTON_MCP_ALLOWED_LABELS: "Declined,Applied,Needs Follow-Up,Job Hunt",
                 },
                 toolFilter: { include: ["mail_*"] },
+              },
+            },
+          },
+          skills: {
+            load: {
+              // Declarative skills packaged from the repo-root openclaw-skills/ directory
+              // (openclawSkills derivation in modules/ai/ai-openclaw/service.nix). Store
+              // path is a configured root itself, so no allowSymlinkTargets needed.
+              // Lowest precedence tier.
+              extraDirs: ["${openclawSkills}"],
+            },
+            entries: {
+              // Keyed by the skill's frontmatter name. env is injected into the host agent
+              // process per run (NOT a secret channel — never put credentials here).
+              "jellyfin-media-organizer": {
+                env: {
+                  ${skillEnvJson5}
+                },
               },
             },
           },
