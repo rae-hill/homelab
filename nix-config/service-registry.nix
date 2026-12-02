@@ -156,6 +156,7 @@ let
     homelab-ui = mkCatalogDns "homelab-ui" "homelab" "augustus";
     resume-site = mkCatalogDns "resume-site" "resume" "augustus";
     habitsync = mkCatalogDns "habitsync" "habitsync" "augustus";
+    rustical = mkCatalogDns "rustical" "rustical" "augustus";
     prometheus = mkCatalogDns "prometheus" "prometheus" "augustus";
     prometheus-client = mkCatalogDns "prometheus-client" "prometheus-client" "augustus";
     grafana = mkCatalogDns "grafana" "grafana" "augustus";
@@ -303,6 +304,17 @@ in
         clientId = "habitsync";
         port = 6842;
         stateDir = "/var/lib/habitsync";
+      };
+
+      # CalDAV/CardDAV server (modules/productivity/rustical). Loopback TCP
+      # bind behind Caddy; OIDC login via kanidm + app tokens for DAV clients.
+      rustical = {
+        subdomain = "rustical";
+        domain = mkDomain "rustical";
+        url = mkUrl "rustical";
+        clientId = "rustical";
+        port = 4000;
+        stateDir = "/var/lib/rustical";
       };
 
       it-tools = {

@@ -98,3 +98,7 @@
 	path = repos/oidc-client-ts
 	url = https://github.com/authts/oidc-client-ts.git
 	shallow = true
+[submodule "repos/rustical"]
+	path = repos/rustical
+	url = https://github.com/lennart-k/rustical.git
+	shallow = true

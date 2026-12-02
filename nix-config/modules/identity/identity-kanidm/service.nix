@@ -115,6 +115,8 @@ in
             "technitium.access" = { };
             "technitium.admins" = { };
 
+            "rustical.access" = { };
+
             # POSIX (unix) login groups. POSIX *enablement* (gidnumber) is set
             # imperatively by the kanidm-posix oneshot — kanidm-provision cannot
             # manage POSIX attributes. These entries just ensure the groups exist
@@ -193,6 +195,8 @@ in
 
                 "technitium.access"
                 "technitium.admins"
+
+                "rustical.access"
 
                 # POSIX (unix) login — workstation greeter + sudo via map_group.
                 "${unix.groups.workstations.name}"

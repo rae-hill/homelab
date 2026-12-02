@@ -2,7 +2,7 @@
 
 This document tracks all port assignments across homelab hosts to prevent conflicts.
 
-Last updated: 2026-11-05
+Last updated: 2026-12-02
 
 ---
 
@@ -20,6 +20,7 @@ Last updated: 2026-11-05
 | 3000  | Grafana                | TCP      | 127.0.0.1                | Dashboards (behind Caddy)               |
 | 3100  | Loki                   | TCP      | 127.0.0.1                | Log aggregation                         |
 | 3200  | Tempo (HTTP)           | TCP      | 127.0.0.1                | Distributed tracing                     |
+| 4000  | RustiCal               | TCP      | 127.0.0.1                | CalDAV/CardDAV server (behind Caddy)    |
 | 4317  | Tempo (gRPC OTLP)      | TCP      | 127.0.0.1                | OpenTelemetry trace ingestion           |
 | 5201  | iperf3                 | TCP      | 0.0.0.0                  | Network speed testing                   |
 | 5252  | Tailscale metrics      | TCP      | tailscale0 only          | Prometheus scrape target                |
