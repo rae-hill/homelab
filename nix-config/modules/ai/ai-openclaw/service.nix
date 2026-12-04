@@ -58,11 +58,11 @@
       # NOTE: share layout values are placeholders until verified against the real
       # UNAS-Pro mount on mini — confirm before first deploy.
       skillEnv = {
-        JELLYFIN_MOVIE_DIRECTORY = "/Volumes/UNAS-Pro/Media/Jellyfin/movies";
-        JELLYFIN_TV_DIRECTORY = "/Volumes/UNAS-Pro/Media/Jellyfin/shows";
-        JELLYFIN_MUSIC_DIRECTORY = "/Volumes/UNAS-Pro/Media/Jellyfin/music";
-        JELLYFIN_BOOK_DIRECTORY = "/Volumes/UNAS-Pro/Media/Jellyfin/books";
-        JELLYFIN_BACKUP_DIRECTORY = "/Volumes/Media-Backup/Jellyfin"; # placeholder external drive
+        JELLYFIN_MOVIE_DIRECTORY = "/Volumes/Media/Jellyfin/movies";
+        JELLYFIN_TV_DIRECTORY = "/Volumes/Media/Jellyfin/shows";
+        JELLYFIN_MUSIC_DIRECTORY = "/Volumes/Media/Jellyfin/music";
+        JELLYFIN_BOOK_DIRECTORY = "/Volumes/Media/Jellyfin/books";
+        JELLYFIN_BACKUP_DIRECTORY = "/Volumes/Backup-2"; # placeholder external drive
       };
       skillEnvJson5 = lib.concatStringsSep "\n          " (
         lib.mapAttrsToList (k: v: "${k}: ${builtins.toJSON v},") skillEnv
