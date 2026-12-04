@@ -263,6 +263,24 @@
       # diagnostic-only for service lifecycle (docs: gateway/index.md, install/nix.md).
       environment.variables.OPENCLAW_SERVICE_REPAIR_POLICY = "external";
 
+      # CLI token access: the gateway token lives ONLY in the launchd wrapper's env
+      # (never in the config file or the store), so `openclaw gateway auth-token --show`,
+      # `openclaw devices list/approve`, and `openclaw dashboard` run from a shell find no
+      # token and fail ("No configured Gateway token is available"). Wrap the CLI in
+      # interactive zsh so it reads the sops secret at invocation time (file is 0400
+      # jacob — same trust boundary; the token only ever enters jacob's own processes).
+      # The secret is read per-call, not exported globally: nothing outside an explicit
+      # `openclaw` invocation ever sees it.
+      programs.zsh.interactiveShellInit = ''
+        openclaw() {
+          if [ -r "${secretPath "openclaw_gateway_token"}" ]; then
+            OPENCLAW_GATEWAY_TOKEN="$(cat "${secretPath "openclaw_gateway_token"}")" command openclaw "$@"
+          else
+            command openclaw "$@"
+          fi
+        }
+      '';
+
       # Headless persistence: the user LaunchAgent only runs inside jacob's Aqua session.
       # FileVault caveat: with FileVault on, boot stops at the unlock screen first (plan D2).
       system.defaults.loginwindow.autoLoginUser = "jacob";

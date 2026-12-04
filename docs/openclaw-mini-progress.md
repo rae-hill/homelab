@@ -5,6 +5,46 @@ Newest entries first. Agents: append, don't rewrite history.
 
 ---
 
+## 2026-12-03 — Session 10: `gateway auth-token --show` / `doctor --generate-gateway-token` failures diagnosed as by-design; interactive CLI token wrapper added
+
+- **Symptom (jacob, on mini, trying to sign into the Control UI):** `openclaw gateway
+  auth-token --show` → "No configured Gateway token is available. Run `openclaw doctor
+  --generate-gateway-token`…"; `openclaw doctor --generate-gateway-token` → "Doctor could not
+  enter maintenance. An agent database is in use."
+- **Diagnosis — both by design, nothing broken** (file refs = repos/openclaw @ v2026.10.5):
+  - `auth-token --show` resolves config `gateway.auth.token` → **calling shell's**
+    `OPENCLAW_GATEWAY_TOKEN` (src/commands/gateway-auth-token.ts:38, src/gateway/
+    auth-token-resolution.ts:36-41). We deliberately populate NEITHER: the token never touches
+    the config/store, and the wrapper exports it only inside the launchd gateway process. The
+    command's `doctor` suggestion is generic mutable-install advice and does not apply here.
+  - `doctor --generate-gateway-token` fails twice over: (a) maintenance needs an exclusive
+    agent-DB lease, held by the running KeepAlive gateway (the observed error); (b) even with
+    the gateway stopped it's the wrong path under Nix — NIX_MODE refuses token generation
+    (docs/install/nix.md) and the wrapper squashes `~/.openclaw/openclaw.json` from the /etc
+    render at every start, so nothing doctor writes survives. **Token rotation flow here =
+    edit sops `openclaw_gateway_token` in secrets/mini.yaml + rebuild mini.**
+- **Ergonomics gap (real):** ANY CLI command that talks to the running gateway
+  (`devices list/approve`, `dashboard`, `auth-token --show`) needs the token in its own env —
+  interactive shells had none. **Fix (service.nix):** `programs.zsh.interactiveShellInit`
+  defines an `openclaw()` wrapper that reads `/run/secrets/openclaw_gateway_token` (0400 jacob)
+  per-invocation into `OPENCLAW_GATEWAY_TOKEN` and `command openclaw "$@"`; falls through when
+  the secret isn't readable. Token never lands in global env or the store. Merges cleanly with
+  the existing homebrew shellenv line (types.lines). Eval-verified: rendered init ✓, mini
+  toplevel drvPath ✓. Needs a mini rebuild to take effect.
+- **Control UI sign-in path (docs/web/control-ui.md:246-248, control-ui/connect-and-pair.md):**
+  token value = `cat /run/secrets/openclaw_gateway_token` on mini (jacob, no sudo) or
+  `sops -d --extract '["openclaw_gateway_token"]' nix-config/modules/ai/ai-openclaw/secrets/mini.yaml`
+  from the workstation. Browser needs the mTLS client cert for
+  `https://openclaw.plato-splunk.media` (Caddy gate). Login screen → paste token into the
+  single "Gateway secret" field (gateway auth runs BEFORE device pairing). First connection
+  from a new browser profile then requires one-time pairing approval: keep the tab connected
+  and run `openclaw devices list` + `openclaw devices approve <requestId>` on mini (post-fix:
+  bare commands; pre-fix: prefix `OPENCLAW_GATEWAY_TOKEN="$(cat /run/secrets/openclaw_gateway_token)"`).
+  Loopback auto-approve does NOT apply through Caddy (proxied headers); it only applies to
+  direct `http://127.0.0.1:18789` connections on mini itself.
+
+---
+
 ## 2026-11-09 — Session 9: Control-UI "stale assets" root-caused in vendored source; fixed via pinned build-identity env; openclaw vendored as subtree
 
 - **jacob chose GitHub-source packaging (option A)** over the npm artifact (option B, kept as
