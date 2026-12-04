@@ -158,6 +158,7 @@ the pinned tag's source before trusting them.
 | typst.ts node compiler behavior (`NodeCompiler`, universe-package resolution, fonts, PDF export, diagnostics) | `./repos/typst.ts/` (Myriad-Dreamin/typst.ts, tag `v0.7.0` = the `@myriaddreamin/typst-ts-node-compiler` npm pin) |
 | oidc-client-ts behavior (signinSilent/refresh-token rotation, UserManager events, storage)                    | `./repos/oidc-client-ts/` (authts/oidc-client-ts, tag `v3.5.0` = the npm pin in shared)                           |
 | rustical behavior (CalDAV/CardDAV, OIDC login + `require_group`, app tokens, figment config/env layering)     | `./repos/rustical/` (lennart-k/rustical, tag `v0.19.1` = nixpkgs-unstable pin)                                    |
+| T3 Code behavior (t3 server CLI, provider adapters incl. OpenCode, pairing/remote access, managed policy)     | `./repos/t3code/` (pingdotgg/t3code, tag `v0.1.8` = nixpkgs-unstable pin; user docs in `docs/user/`)              |
 
 If a needed upstream is not vendored yet, add it as a submodule (see the `effect-services` skill →
 "Adding a New Vendored Submodule") pinned to the tag nixpkgs builds, rather than relying on web

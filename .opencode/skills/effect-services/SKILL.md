@@ -40,6 +40,7 @@ so `repos/` never bloats builds or deploy copies. After a fresh clone, run
 | `repos/monitorOS/`            | https://github.com/eriskhan/monitorOS.git           | monitorOS source — turns an iMac18,3 into a 5K ThunderboltIP external display (tag `v0.1.1`; fork-candidate reference for iMac15,1)     |
 | `repos/typst.ts/`             | https://github.com/Myriad-Dreamin/typst.ts.git      | typst.ts compiler/renderer — `NodeCompiler` napi binding reference (tag `v0.7.0` = the `@myriaddreamin/typst-ts-node-compiler` npm pin) |
 | `repos/rustical/`             | https://github.com/lennart-k/rustical.git           | rustical CalDAV/CardDAV server source — OIDC login, app tokens, figment config (tag `v0.19.1` = nixpkgs-unstable pin)                   |
+| `repos/t3code/`               | https://github.com/pingdotgg/t3code.git             | T3 Code agent control-plane source — t3 server CLI, provider adapters (incl. OpenCode), pairing, managed policy (tag `v0.1.8` = nixpkgs-unstable pin) |
 
 - Prefer examples and patterns from the vendored source over generated guesses or web search results
 - Do NOT edit files under `./repos/`
