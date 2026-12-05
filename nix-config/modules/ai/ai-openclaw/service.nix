@@ -1,20 +1,59 @@
 # openclaw — user-level OpenClaw AI-agent gateway (darwin, mini).
 #
 # Runs `openclaw gateway run` as jacob via launchd.user.agents (upstream supports per-user
-# LaunchAgents only — no root daemons). Nix renders a JSON5 config skeleton into /etc; the
-# wrapper copies it to the REAL file ~/.openclaw/openclaw.json at start (openclaw avoids
-# symlinked config layouts, and /etc entries are store symlinks) with OPENCLAW_NIX_MODE=1
-# (immutable config: writers like doctor/onboard refuse and print merge patches instead;
-# config changes flow through nix-config). Declarative agent skills live in the repo-root
-# openclaw-skills/ directory, are packaged into the store (openclawSkills below) and wired
-# via skills.load.extraDirs + skills.entries.<name>.env — see
-# .opencode/skills/adding-openclaw-skills. Mutable state (sessions, credentials, workspace)
-# lives in ~jacob/.openclaw. Secrets come from sops (/run/secrets, owner jacob) and are
-# exported by the wrapper — the config references them via ${VAR} substitution only.
+# LaunchAgents only — no root daemons).
+#
+# Config model — Nix-rendered BASE + user-owned overrides (replaced the former
+# immutable-config layout of copy-at-start + OPENCLAW_NIX_MODE=1):
+# - Nix renders read-only base SECTIONS (gateway, logging, mcp, skills, update) into the
+#   store, exposed at /etc/openclaw/base/ via environment.etc (openclawBase below).
+# - The gateway wrapper SEEDS ~/.openclaw/openclaw.json exactly once (a real file —
+#   openclaw avoids symlinked config layouts). The seed $includes each base section and
+#   authors the user-owned sections directly; the wrapper never rewrites it afterwards.
+# - The user file is LIVE. Sibling keys next to a section's $include deep-merge OVER the
+#   base (objects recurse, sibling wins; arrays CONCATENATE — a base array cannot be
+#   replaced by a sibling, only by dropping that $include and authoring the section).
+#   `openclaw config set`, Control UI saves, and doctor write into this file for every
+#   section that is not Nix-owned; gateway.reload.mode is "hybrid" so edits hot-apply.
+# - Writes targeting a Nix-owned section are refused by openclaw itself (includes
+#   admitted through OPENCLAW_INCLUDE_ROOTS are read-only for its writers) with a
+#   "would flatten $include-owned config" pointer — the base can never be clobbered or
+#   flattened from the runtime side. Override with a sibling key or change nix-config.
+# - Base changes deploy via restart tie: the wrapper embeds the base derivation path
+#   (OPENCLAW_NIX_CONFIG_BASE), so a new base (or new openclawSkills / proton-mail-mcp
+#   inputs) changes the launchd plist command → nix-darwin reloads the agent → the
+#   gateway re-resolves includes against the new /etc/openclaw/base symlink.
+# - OPENCLAW_NIX_MODE is deliberately NOT set — it makes the WHOLE config immutable
+#   (resolveIsConfigReadOnly, vendored src/config/paths.ts). What we still need without
+#   it: service lifecycle stays external (OPENCLAW_SERVICE_REPAIR_POLICY=external, both
+#   wrapper and system-wide), and the update-check/auto-apply campaign that Nix mode
+#   used to suppress is disabled via base update.json5 (update.checkOnStart=false —
+#   the package updates through darwin-rebuild, never self-update; don't run
+#   `openclaw update` by hand either). Telemetry rides the update check and is
+#   off by default, so it stays silent too.
+# - $include caveats verified against vendored v2026.10.5 (src/config/includes.ts,
+#   io.read-helpers.ts, include-write-boundary.ts + @openclaw/fs-safe root-file.ts):
+#   include reads reject SYMLINK-ESCAPING paths (lexical root check + realpath recheck
+#   against OPENCLAW_INCLUDE_ROOTS — hence "/etc/openclaw:/nix/store") and HARDLINKED
+#   files (fs-safe defaults rejectHardlinks=true; nix store auto-optimisation hardlinks
+#   byte-identical files, so every base file must have store-unique content — each
+#   carries a file-specific header comment). Env substitution (${VAR} secret refs) runs
+#   AFTER include resolution, so base sections keep using the wrapper-exported vars.
+#   Configs using $include are exempt from openclaw's automatic startup migrations —
+#   schema changes on version bumps must be made in this file (as before).
+#
+# Mutable state (sessions, credentials, workspace) lives in ~jacob/.openclaw. Secrets
+# come from sops (/run/secrets, owner jacob) and are exported by the wrapper — the
+# config references them via ${VAR} substitution only. Declarative agent skills live in
+# the repo-root openclaw-skills/ directory, are packaged into the store (openclawSkills
+# below) and wired via the base skills section — see
+# .opencode/skills/adding-openclaw-skills.
 #
 # Config schema is STRICT (unknown keys refuse startup, exit 78); keys verified against
-# openclaw v2026.10.3 bundled docs (gateway/configuration.md, config-gateway.md,
-# providers/openrouter.md, config-extensions.md). See docs/openclaw-mini-plan.md (D1–D8).
+# vendored openclaw v2026.10.5 (repos/openclaw: src/config/zod-schema.root-shape.ts and
+# bundled docs gateway/configuration.md, config-gateway.md, configuration/common-tasks.md
+# "$include", providers/openrouter.md, config-extensions.md). See docs/openclaw-mini-plan.md
+# (D1–D8) for history.
 { ... }:
 {
   flake.modules.darwin.openclaw-service =
@@ -29,10 +68,10 @@
     let
       # Declarative OpenClaw skills — the repo-root openclaw-skills/ directory (one subdir
       # per skill, each with a SKILL.md) copied verbatim into the store and wired into the
-      # config below via skills.load.extraDirs (lowest precedence; workspace/bundled skills
-      # win on name collisions). Adding a skill = adding a directory there + redeploying
-      # mini; see .opencode/skills/adding-openclaw-skills/SKILL.md. The path must be
-      # git-tracked to be visible to flake evaluation.
+      # base config below via skills.load.extraDirs (lowest precedence; workspace/bundled
+      # skills win on name collisions). Adding a skill = adding a directory there +
+      # redeploying mini; see .opencode/skills/adding-openclaw-skills/SKILL.md. The path
+      # must be git-tracked to be visible to flake evaluation.
       openclawSkills = pkgs.runCommand "openclaw-skills" { } ''
         mkdir -p "$out"
         cp -R ${../../../../openclaw-skills}/. "$out/"
@@ -49,10 +88,10 @@
         [ "$found" = 1 ] || { echo "openclaw-skills: no skill directories found" >&2; exit 1; }
       '';
 
-      # Non-secret runtime env for the jellyfin skill, rendered into
-      # skills.entries.<name>.env below. OpenClaw injects these into the host agent process
-      # for the duration of a run (exec shells inherit them) and they also satisfy the
-      # skill's metadata.openclaw.requires.env gating (config-provided env counts —
+      # Non-secret runtime env for the jellyfin skill, rendered into the base skills
+      # section below. OpenClaw injects these into the host agent process for the duration
+      # of a run (exec shells inherit them) and they also satisfy the skill's
+      # metadata.openclaw.requires.env gating (config-provided env counts —
       # repos/openclaw src/skills/loading/config.ts isSkillEnvRequirementSatisfied).
       # Secrets never go here; they flow through the wrapper's ${VAR} export pattern.
       # NOTE: share layout values are placeholders until verified against the real
@@ -100,6 +139,157 @@
       });
       protonMailMcp = inputs.self.packages.aarch64-darwin.proton-mail-mcp;
 
+      # Nix-managed BASE config sections, exposed at /etc/openclaw/base (environment.etc
+      # below) and pulled into the user-owned ~/.openclaw/openclaw.json via $include.
+      # Read-only from openclaw's side: includes admitted through OPENCLAW_INCLUDE_ROOTS
+      # are excluded from write-through, so `config set` on a Nix-owned key refuses with a
+      # pointer message instead of flattening the base (vendored docs: gateway/
+      # configuration/common-tasks.md "$include"; src/config/include-write-boundary.ts).
+      #
+      # Each file MUST have store-unique content: the guarded include reader rejects
+      # hardlinked files (nlink > 1 — fs-safe default), and nix store auto-optimisation
+      # hardlinks byte-identical store files. The file-specific headers (plus embedded
+      # store paths in mcp/skills) make collisions effectively impossible.
+      #
+      # JSON5, comments allowed (// only, never #). Secrets are NEVER rendered here —
+      # only ${VAR} env substitution (uppercase names; wrapper exports them; inside the
+      # heredoc strings below they are written ''${VAR} to escape Nix interpolation).
+      openclawBase = pkgs.runCommand "openclaw-config-base" { } ''
+        mkdir -p "$out"
+
+        cat > "$out/gateway.json5" <<'EOF'
+        // openclaw-config-base gateway.json5 — Nix-managed gateway section
+        // (nix-config modules/ai/ai-openclaw/service.nix). Do not edit; change Nix.
+        // Override from ~/.openclaw/openclaw.json via sibling keys next to $include.
+        {
+          mode: "local",
+          port: 18789,
+          bind: "loopback", // WS control + Control UI on 127.0.0.1 only; Caddy fronts it
+          // Reverse-proxy requirements (verified vs v2026.10.5 docs: gateway/security/
+          // network-exposure.md, config-gateway.md, rate-limiting.md):
+          // - trustedProxies: without it, same-host proxy traffic gets 403
+          //   proxy_attribution_required (loopback socket + XFF from unlisted proxy).
+          // - publicOrigin: feeds controlUi.allowedOrigins — plato-splunk.media is NOT in
+          //   the auto-accepted set (loopback/RFC1918/.ts.net/.local/CGNAT), so browser
+          //   origin checks would reject the vhost without it.
+          publicOrigin: "https://openclaw.plato-splunk.media",
+          trustedProxies: ["127.0.0.1"],
+          auth: { mode: "token" }, // token supplied via OPENCLAW_GATEWAY_TOKEN env;
+          // NOT trusted-proxy mode: our Caddy is a plain TLS terminator, not identity-aware
+          // (docs: "When NOT to use trusted-proxy"). /v1/* bearer = full operator access —
+          // treat the vhost as admin-grade exposure on the tailnet.
+          reload: { mode: "hybrid" }, // user edits hot-apply; restarts only when critical
+        }
+        EOF
+
+        cat > "$out/logging.json5" <<'EOF'
+        // openclaw-config-base logging.json5 — Nix-managed logging section
+        // (nix-config modules/ai/ai-openclaw/service.nix). Do not edit; change Nix.
+        {
+          file: "/Users/jacob/Library/Logs/openclaw/gateway.log",
+        }
+        EOF
+
+        cat > "$out/mcp.json5" <<'EOF'
+        // openclaw-config-base mcp.json5 — Nix-managed MCP servers (nix-config
+        // modules/ai/ai-openclaw/service.nix). Do not edit; change Nix. Bearer/credential
+        // placeholders below are openclaw env substitutions resolved from the gateway
+        // process env at read time (wrapper exports them from sops).
+        {
+          servers: {
+            kagi: {
+              url: "https://mcp.kagi.com/mcp",
+              transport: "streamable-http",
+              headers: { Authorization: "Bearer ''${KAGI_API_KEY}" },
+              requestTimeoutMs: 20000,
+              toolFilter: { include: ["kagi_search_fetch", "kagi_extract"] },
+            },
+            protonmail: {
+              command: "${protonMailMcp}/bin/proton-mail-mcp",
+              env: {
+                PROTON_BRIDGE_USERNAME: "''${PROTON_BRIDGE_USERNAME}",
+                PROTON_BRIDGE_PASSWORD: "''${PROTON_BRIDGE_PASSWORD}",
+                // Read + label (jacob 2026-11-09). Whitelist = exact Proton label names
+                // (case-sensitive, comma-separated; spaces OK, slashes/NUL rejected at
+                // startup). Enforced 3x: tool visibility gates, handler checks, IMAP layer —
+                // see packages/proton-mail-mcp + docs/openclaw-mini-plan.md.
+                PROTON_MCP_OPERATIONS: "read,label",
+                PROTON_MCP_ALLOWED_LABELS: "Declined,Applied,Needs Follow-Up,Job Hunt",
+              },
+              toolFilter: { include: ["mail_*"] },
+            },
+          },
+        }
+        EOF
+
+        cat > "$out/skills.json5" <<'EOF'
+        // openclaw-config-base skills.json5 — Nix-managed skills wiring (nix-config
+        // modules/ai/ai-openclaw/service.nix). Do not edit; change Nix (repo-root
+        // openclaw-skills/ + the skillEnv attrset).
+        {
+          load: {
+            // Declarative skills packaged from the repo-root openclaw-skills/ directory
+            // (openclawSkills derivation in modules/ai/ai-openclaw/service.nix). Store
+            // path is a configured root itself, so no allowSymlinkTargets needed.
+            // Lowest precedence tier.
+            extraDirs: ["${openclawSkills}"],
+          },
+          entries: {
+            // Keyed by the skill's frontmatter name. env is injected into the host agent
+            // process per run (NOT a secret channel — never put credentials here).
+            "jellyfin-media-organizer": {
+              env: {
+                ${skillEnvJson5}
+              },
+            },
+          },
+        }
+        EOF
+
+        cat > "$out/update.json5" <<'EOF'
+        // openclaw-config-base update.json5 — Nix-managed update policy (nix-config
+        // modules/ai/ai-openclaw/service.nix). The package is Nix-managed, so the
+        // gateway's own update-check/auto-apply campaign must stay off (this also
+        // keeps the anonymous-stats ping that rides the daily update check silent —
+        // telemetry is off by default regardless).
+        {
+          checkOnStart: false,
+        }
+        EOF
+      '';
+
+      # One-time seed for the USER-OWNED config (~/.openclaw/openclaw.json), written only
+      # when that file is absent (or right after the one-time migration of the former
+      # Nix-rendered file — see gatewayWrapper), so later seed edits never clobber user
+      # data. NOTE: openclaw persists writes as plain JSON — the explanatory comments
+      # below are stripped the first time `config set`/Control UI writes this file; the
+      # override rules live durably in .opencode/skills/adding-openclaw-skills/SKILL.md.
+      # The first line must never match the migration pattern in gatewayWrapper.
+      openclawSeed = pkgs.writeText "openclaw-seed.json5" ''
+        // ~/.openclaw/openclaw.json — USER-OWNED OpenClaw config (seeded once by the
+        // nix-config gateway wrapper; safe to edit; `openclaw config set` writes here).
+        //
+        // Nix-managed sections load from /etc/openclaw/base via $include (read-only).
+        //   override a Nix key:  add it as a SIBLING next to the section's $include —
+        //                        siblings deep-merge over the base (arrays CONCATENATE)
+        //   own a whole section: delete its $include line and author the section here
+        //   `openclaw config set <nix-owned key>` refuses with a pointer message.
+        {
+          gateway: { $include: "/etc/openclaw/base/gateway.json5" },
+          logging: { $include: "/etc/openclaw/base/logging.json5" },
+          mcp: { $include: "/etc/openclaw/base/mcp.json5" },
+          skills: { $include: "/etc/openclaw/base/skills.json5" },
+          update: { $include: "/etc/openclaw/base/update.json5" },
+
+          // User-owned from the start: agent/model/session/channel preferences.
+          agents: {
+            defaults: {
+              model: { primary: "openrouter/auto" }, // OPENROUTER_API_KEY exported by wrapper
+            },
+          },
+        }
+      '';
+
       secretNames = [
         "openclaw_gateway_token"
         "openrouter_api_key"
@@ -109,8 +299,11 @@
       ];
       secretPath = name: config.sops.secrets.${name}.path;
 
-      # Waits for sops-install-secrets (boot race with the login agent), stages the Nix-rendered
-      # config as a real file, then execs the gateway.
+      # Waits for sops-install-secrets (boot race with the login agent), seeds the
+      # user-owned config on first run (with a one-time migration off the former
+      # Nix-rendered layout), then execs the gateway. The config file is never
+      # rewritten after seeding — base updates flow through the $include'd
+      # /etc/openclaw/base symlink + the OPENCLAW_NIX_CONFIG_BASE restart tie.
       gatewayWrapper = pkgs.writeShellScript "openclaw-gateway" ''
         set -eu
 
@@ -124,32 +317,52 @@
         done
 
         mkdir -p "$HOME/.openclaw" "$HOME/Library/Logs/openclaw"
-        # Real-file config: /etc/openclaw/openclaw.json is a store symlink; openclaw docs
-        # advise pointing OPENCLAW_CONFIG_PATH at a regular file even in read-only mode.
-        cat /etc/openclaw/openclaw.json > "$HOME/.openclaw/openclaw.json"
-        chmod 0600 "$HOME/.openclaw/openclaw.json"
+
+        config="$HOME/.openclaw/openclaw.json"
+        # One-time migration: under the former layout this file was re-copied from
+        # /etc/openclaw/openclaw.json at EVERY start and every openclaw writer refused
+        # (OPENCLAW_NIX_MODE=1), so a file carrying the old render marker provably
+        # contains no user data. Back it up and re-seed with the $include layout.
+        if [ -e "$config" ]; then
+          case "$(head -n 1 "$config")" in
+            "// Rendered by nix-config (modules/ai/ai-openclaw/service.nix)"*)
+              mv "$config" "$config.nix-rendered.bak"
+              ;;
+          esac
+        fi
+        # Seed only when absent: from here on the file is USER-OWNED and survives
+        # deploys and restarts.
+        if [ ! -e "$config" ]; then
+          cat "${openclawSeed}" > "$config"
+          chmod 0600 "$config"
+        fi
 
         # The launchd plist gives us a coreutils-only PATH; broaden it for the gateway and
-        # any stdio MCP servers it spawns (NIX_MODE also folds in NIX_PROFILES at runtime).
+        # any stdio MCP servers it spawns (NIX_PROFILES also folds in at runtime).
         export PATH="$HOME/.nix-profile/bin:/run/current-system/sw/bin:${openclaw}/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
         export OPENCLAW_CONFIG_PATH="$HOME/.openclaw/openclaw.json"
-        # Restart tie: the rendered config embeds the ${openclawSkills} store path
-        # (skills.load.extraDirs) but gateway reload mode is "off", so a new skills
-        # generation only takes effect after the gateway re-reads the config at start.
-        # Exporting the path here makes THIS wrapper's derivation hash change whenever
-        # the skills change → the launchd plist command changes → nix-darwin reloads the
-        # agent. (Also handy for debugging: the live skills root is in the process env.)
-        export OPENCLAW_SKILLS_DIR="${openclawSkills}"
-        # Nix owns config + the launchd plist: immutable config, doctor diagnostic-only,
-        # NIX_PROFILES PATH discovery for stdio MCP commands.
-        export OPENCLAW_NIX_MODE=1
+        # $include confinement: openclaw resolves include paths only inside the config
+        # directory plus OPENCLAW_INCLUDE_ROOTS. The lexical check needs /etc/openclaw;
+        # the realpath recheck needs /nix/store (/etc entries are store symlinks).
+        # Includes under these roots are read-only for openclaw's writers. Also set
+        # system-wide (environment.variables) so the interactive CLI resolves them.
+        export OPENCLAW_INCLUDE_ROOTS="/etc/openclaw:/nix/store"
+        # Restart tie: the user config $includes from /etc/openclaw/base, a symlink
+        # swapped at activation, but the gateway re-resolves includes only at startup.
+        # Embedding the base derivation here changes THIS wrapper's hash whenever the
+        # base changes (skills and proton-mail-mcp included — both are base inputs) →
+        # the launchd plist command changes → nix-darwin reloads the agent.
+        export OPENCLAW_NIX_CONFIG_BASE="${openclawBase}"
+        # OPENCLAW_NIX_MODE is deliberately NOT set (it would make the whole config
+        # immutable). Service lifecycle stays external so doctor never installs its own
+        # LaunchAgent; the update campaign is off via base update.json5.
         export OPENCLAW_SERVICE_REPAIR_POLICY=external
         export OPENCLAW_GATEWAY_TOKEN="$(cat "${secretPath "openclaw_gateway_token"}")"
         export OPENROUTER_API_KEY="$(cat "${secretPath "openrouter_api_key"}")"
         export KAGI_API_KEY="$(cat "${secretPath "kagi_api_key"}")"
         # Proton Mail Bridge mailbox creds (Bridge GUI → "Mailbox details"); consumed by the
-        # proton-mail-mcp stdio server via ''${PROTON_*} substitution in the rendered config.
+        # proton-mail-mcp stdio server via ''${PROTON_*} substitution in the rendered base.
         export PROTON_BRIDGE_USERNAME="$(cat "${secretPath "proton_bridge_username"}")"
         export PROTON_BRIDGE_PASSWORD="$(cat "${secretPath "proton_bridge_password"}")"
 
@@ -162,84 +375,17 @@
         protonMailMcp
       ];
 
-      # JSON5 skeleton. Secrets are NEVER rendered here — only ${VAR} env substitution
-      # (uppercase names; wrapper exports them). ''${ escapes Nix interpolation.
-      environment.etc."openclaw/openclaw.json".text = ''
-        // Rendered by nix-config (modules/ai/ai-openclaw/service.nix) — do not edit; change Nix.
-        // OPENCLAW_NIX_MODE=1: writers (onboard/doctor/config set) refuse; state dir stays writable.
-        {
-          gateway: {
-            mode: "local",
-            port: 18789,
-            bind: "loopback", // WS control + Control UI on 127.0.0.1 only; Caddy fronts it
-            // Reverse-proxy requirements (verified vs v2026.10.5 docs: gateway/security/
-            // network-exposure.md, config-gateway.md, rate-limiting.md):
-            // - trustedProxies: without it, same-host proxy traffic gets 403
-            //   proxy_attribution_required (loopback socket + XFF from unlisted proxy).
-            // - publicOrigin: feeds controlUi.allowedOrigins — plato-splunk.media is NOT in
-            //   the auto-accepted set (loopback/RFC1918/.ts.net/.local/CGNAT), so browser
-            //   origin checks would reject the vhost without it.
-            publicOrigin: "https://openclaw.plato-splunk.media",
-            trustedProxies: ["127.0.0.1"],
-            auth: { mode: "token" }, // token supplied via OPENCLAW_GATEWAY_TOKEN env;
-            // NOT trusted-proxy mode: our Caddy is a plain TLS terminator, not identity-aware
-            // (docs: "When NOT to use trusted-proxy"). /v1/* bearer = full operator access —
-            // treat the vhost as admin-grade exposure on the tailnet.
-            reload: { mode: "off" }, // Nix generations swap the file; no hot reload
-          },
-          logging: {
-            file: "/Users/jacob/Library/Logs/openclaw/gateway.log",
-          },
-          agents: {
-            defaults: {
-              model: { primary: "openrouter/auto" }, // OPENROUTER_API_KEY env; refine model later
-            },
-          },
-          mcp: {
-            servers: {
-              kagi: {
-                url: "https://mcp.kagi.com/mcp",
-                transport: "streamable-http",
-                headers: { Authorization: "Bearer ''${KAGI_API_KEY}" },
-                requestTimeoutMs: 20000,
-                toolFilter: { include: ["kagi_search_fetch", "kagi_extract"] },
-              },
-              protonmail: {
-                command: "${protonMailMcp}/bin/proton-mail-mcp",
-                env: {
-                  PROTON_BRIDGE_USERNAME: "''${PROTON_BRIDGE_USERNAME}",
-                  PROTON_BRIDGE_PASSWORD: "''${PROTON_BRIDGE_PASSWORD}",
-                  // Read + label (jacob 2026-11-09). Whitelist = exact Proton label names
-                  // (case-sensitive, comma-separated; spaces OK, slashes/NUL rejected at
-                  // startup). Enforced 3x: tool visibility gates, handler checks, IMAP layer —
-                  // see packages/proton-mail-mcp + docs/openclaw-mini-plan.md.
-                  PROTON_MCP_OPERATIONS: "read,label",
-                  PROTON_MCP_ALLOWED_LABELS: "Declined,Applied,Needs Follow-Up,Job Hunt",
-                },
-                toolFilter: { include: ["mail_*"] },
-              },
-            },
-          },
-          skills: {
-            load: {
-              // Declarative skills packaged from the repo-root openclaw-skills/ directory
-              // (openclawSkills derivation in modules/ai/ai-openclaw/service.nix). Store
-              // path is a configured root itself, so no allowSymlinkTargets needed.
-              // Lowest precedence tier.
-              extraDirs: ["${openclawSkills}"],
-            },
-            entries: {
-              // Keyed by the skill's frontmatter name. env is injected into the host agent
-              // process per run (NOT a secret channel — never put credentials here).
-              "jellyfin-media-organizer": {
-                env: {
-                  ${skillEnvJson5}
-                },
-              },
-            },
-          },
-        }
-      '';
+      # Nix-managed base config sections, exposed as /etc/openclaw/base (a symlink into
+      # the store) and $included by the user-owned ~/.openclaw/openclaw.json — see
+      # openclawBase/openclawSeed above for the merge + override semantics.
+      environment.etc."openclaw/base".source = openclawBase;
+
+      # Every openclaw process on mini (gateway via the wrapper, interactive CLI via the
+      # login environment) must resolve $include paths under /etc/openclaw/base: includes
+      # are confined to the config directory unless OPENCLAW_INCLUDE_ROOTS lists extra
+      # roots. /nix/store covers the realpath recheck leg (/etc entries are store
+      # symlinks and the guarded reader re-validates canonical paths against the roots).
+      environment.variables.OPENCLAW_INCLUDE_ROOTS = "/etc/openclaw:/nix/store";
 
       # Per-service sops file (module-local secrets/<host>.yaml), consumed by the
       # gateway wrapper's ${VAR} exports below.

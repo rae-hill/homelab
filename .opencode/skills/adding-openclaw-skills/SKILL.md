@@ -16,11 +16,14 @@ should never require editing mini by hand.
 openclaw-skills/<name>/SKILL.md          (repo root, git-tracked — one dir per skill)
   └─ openclawSkills derivation           (nix-config/modules/ai/ai-openclaw/service.nix,
                                           runCommand copies the dir into the store)
-      └─ skills.load.extraDirs: ["<store path>"]   (rendered into /etc/openclaw/openclaw.json)
-          └─ skills.entries."<name>".env: { … }    (non-secret runtime env, injected per run)
-              └─ gateway restart tie: the wrapper exports OPENCLAW_SKILLS_DIR=<store path>,
-                 so any skills change changes the launchd command → nix-darwin reloads
-                 the agent → the new extraDirs path is picked up (config reload is "off")
+      └─ skills.load.extraDirs: ["<store path>"]   (rendered into /etc/openclaw/base/skills.json5,
+          └─ skills.entries."<name>".env: { … }     one of the Nix-owned base sections that the
+             (non-secret runtime env,               user-owned ~/.openclaw/openclaw.json pulls
+              injected per run)                     in via $include — sibling keys there override)
+              └─ gateway restart tie: the wrapper exports OPENCLAW_NIX_CONFIG_BASE=<openclawBase
+                 store path>, and openclawBase embeds openclawSkills — so any skills change
+                 changes the launchd command → nix-darwin reloads the agent → the gateway
+                 re-resolves includes against the new /etc/openclaw/base symlink
 ```
 
 `extraDirs` is the **lowest precedence** skill source: a bundled or workspace skill with
@@ -88,17 +91,20 @@ Authoritative references (prefer over web docs — pinned to the deployed versio
    # whole mini config still evaluates (catches Nix errors + strict-schema typos in let)
    nix eval .#darwinConfigurations.mini.config.system.build.toplevel.drvPath
 
-   # rendered config is valid JSON5 (schema is STRICT — unknown keys = exit 78 crash-loop;
-   # JSON5 allows only // and /* */ comments, never #)
-   nix eval --raw '.#darwinConfigurations.mini.config.environment.etc."openclaw/openclaw.json".text' > /tmp/opencode/openclaw-rendered.json5
-   nix develop --command zsh -c "node -e \"require('json5').parse(require('fs').readFileSync('/tmp/opencode/openclaw-rendered.json5','utf8'));console.log('PARSE_OK')\""
+   # rendered base sections are valid JSON5 (schema is STRICT — unknown keys = exit 78
+   # crash-loop; JSON5 allows only // and /* */ comments, never #). The base is a darwin
+   # derivation (can't build on Linux) — extract its buildCommand and run it locally:
+   nix derivation show '.#darwinConfigurations.mini.config.environment.etc."openclaw/base".source' \
+     | nix shell nixpkgs#jq --command sh -c 'jq -r ".derivations[].env.buildCommand"' > /tmp/opencode/openclaw-base.sh
+   mkdir -p /tmp/opencode/openclaw-base && out=/tmp/opencode/openclaw-base bash /tmp/opencode/openclaw-base.sh
+   # then parse /tmp/opencode/openclaw-base/*.json5 with any JSON5 parser (e.g. json5 via npm)
    ```
    No hash refreshing needed (the skills derivation is a local copy, not a fetch).
 5. Deploy: on mini, `darwin-rebuild switch --flake ~/git/homelab#mini` (the aedilis-first
    DNS ordering rule only applies to new vhosts — not needed for skill changes). The
-   gateway restarts automatically when the skills derivation changed (wrapper hash →
-   plist reload). If you edited ONLY an existing SKILL.md's body without a Nix change…
-   that still changes the store path, so the same tie applies.
+   gateway restarts automatically when the skills derivation changed (skills → openclawBase
+   → wrapper hash → plist reload). If you edited ONLY an existing SKILL.md's body without
+   a Nix change… that still changes the store path, so the same tie applies.
 6. Verify on mini:
    ```sh
    openclaw skills check          # readiness/gating diagnostics
@@ -109,9 +115,15 @@ Authoritative references (prefer over web docs — pinned to the deployed versio
 
 ## Gotchas
 
-- **Never hand-edit** `~/.openclaw/openclaw.json` or `/etc/openclaw/openclaw.json` on
-  mini — `OPENCLAW_NIX_MODE=1` makes writers refuse; config changes flow through
-  nix-config only. Same for the store copy of the skills.
+- `~/.openclaw/openclaw.json` on mini is **user-owned** (seeded once by the wrapper):
+  hand edits, `openclaw config set`, and Control UI writes all land there, and sibling
+  keys next to a section's `$include` deep-merge OVER the Nix base (arrays concatenate,
+  not replace). `/etc/openclaw/base/*.json5` stays **Nix-only** — openclaw's writers
+  refuse include-owned keys ("would flatten $include-owned config"), so skills wiring
+  changes flow through nix-config only. `OPENCLAW_NIX_MODE` is NOT set anymore.
+- openclaw persists config writes as plain JSON — JSON5 comments in the user file are
+  stripped by the first `config set`/UI save. Base files keep their comments (never
+  written). Same for the store copy of the skills: never hand-edit.
 - `skills.load.watch` rescans roots on file events, but store paths are immutable, so
   watching buys nothing here — the restart tie is what deploys changes.
 - A skill whose `requires.env` you gate on MUST have the matching `skills.entries` env

@@ -5,6 +5,71 @@ Newest entries first. Agents: append, don't rewrite history.
 
 ---
 
+## 2026-12-05 — Session 11: immutable config REPLACED with Nix base + user-override model ($include); OPENCLAW_NIX_MODE dropped (implemented, NOT yet deployed)
+
+- **Ask (jacob):** remove the config immutability ("annoying"); keep a declarative Nix base
+  but let user preferences override it. Research done against vendored `repos/openclaw`
+  @ v2026.10.5 (initialized the submodule shallow at the pinned tag) + bundled docs.
+- **Native mechanism = `$include`** (src/config/includes.ts, docs gateway/configuration/
+  common-tasks.md "Split config into multiple files"):
+  - Section-level `{ $include: "<file>" }`; sibling keys deep-merge AFTER the include and
+    WIN (objects recurse; **arrays CONCATENATE** — a base array can't be replaced by a
+    sibling, only by dropping the `$include`). Env `${VAR}` substitution runs AFTER include
+    resolution (src/config/io.read-helpers.ts resolveConfigForRead), so the sops pattern
+    keeps working inside base files.
+  - Confinement: includes resolve only inside the config dir **plus `OPENCLAW_INCLUDE_ROOTS`**
+    (src/config/paths.ts resolveIncludeRoots). Lexical check + realpath recheck → we allow
+    `"/etc/openclaw:/nix/store"` (/etc entries are store symlinks).
+  - Write semantics: includes admitted via INCLUDE_ROOTS are **read-only for openclaw
+    writers**; `config set` on a Nix-owned key refuses with "would flatten $include-owned
+    config at <section>" (src/config/include-write-boundary.ts, io.write-prepare.ts). Writes
+    to non-owned sections persist to the root file with directives preserved
+    (preserveUntouchedIncludes). A ROOT-level `$include` would refuse ALL writes (test:
+    io.write-config.test.ts "rejects root-include partial writes") → chose section-level.
+  - **Hardlink landmine:** the guarded include reader (fs-safe `openRootFileSync`, default
+    `rejectHardlinks=true`; src/infra/boundary-file-read.ts) rejects nlink>1 files — and nix
+    store auto-optimisation hardlinks byte-identical store files. Every base section file
+    therefore carries a file-specific header comment (store-unique content).
+  - First-party `nix-openclaw` (HM module) offers NO base+override model — it's the same
+    fully-immutable NIX_MODE approach we had.
+- **Implementation (nix-config/modules/ai/ai-openclaw/service.nix, rewritten):**
+  - `openclawBase` runCommand renders 5 JSON5 sections (gateway/logging/mcp/skills/update)
+    → `environment.etc."openclaw/base".source` (dir symlink; the old
+    `environment.etc."openclaw/openclaw.json"` is gone). `gateway.reload.mode` off→**hybrid**
+    (user edits hot-apply); base `update.checkOnStart=false` suppresses the update campaign
+    - its telemetry ping that NIX_MODE used to suppress (schema key verified:
+      src/config/zod-schema.root-shape.ts:81-98).
+  - `openclawSeed` (writeText) = user-file skeleton: 5 section `$include`s of
+    `/etc/openclaw/base/*.json5` + user-owned `agents.defaults.model.primary: openrouter/auto`.
+  - Wrapper: **seeds `~/.openclaw/openclaw.json` only when absent** (never clobbers again) +
+    one-time migration: old layout re-copied the /etc render at every start and ALL writers
+    refused, so a file whose first line is the old `// Rendered by nix-config (…)` marker
+    provably has no user data → `mv` to `openclaw.json.nix-rendered.bak` + reseed. Exports
+    `OPENCLAW_INCLUDE_ROOTS` and `OPENCLAW_NIX_CONFIG_BASE="${openclawBase}"` (new restart
+    tie — replaces OPENCLAW_SKILLS_DIR; skills+mcp derivations are base inputs). **Dropped
+    `OPENCLAW_NIX_MODE=1`**; kept `OPENCLAW_SERVICE_REPAIR_POLICY=external` (doctor won't
+    install its own LaunchAgent). `environment.variables.OPENCLAW_INCLUDE_ROOTS` set
+    system-wide so the interactive CLI resolves includes too.
+  - Consequences of dropping NIX_MODE (accepted): `openclaw update` would attempt npm
+    self-update (don't run it; darwin-rebuild owns updates); plugins install now allowed
+    (writes ~/.openclaw); doctor --fix can repair USER sections (include-owned ones still
+    refuse); $include configs are exempt from openclaw's automatic startup migrations
+    (schema bumps = manual nix-config work, same as before).
+- **Validation (this worktree; darwin build not possible on Linux):** nixfmt --check ✓;
+  `nix eval .#darwinConfigurations.mini.config.system.build.toplevel.drvPath` ✓; extracted
+  the base buildCommand from `nix derivation show` and executed it locally → all 5 JSON5
+  files parse (json5 npm) ✓; seed parses ✓; wrapper text extracted from its drv + reviewed,
+  shellcheck shows only pre-existing SC2155 warnings ✓; **composition proof:** merged
+  seed+base with openclaw's include semantics and diffed vs the old flat render — only
+  intended deltas (`reload.mode` hybrid, new `update`, proton-mail-mcp path differs solely
+  because `${self}/missing-hashes.json` rehashes on any dirty-tree eval) ✓.
+- **NOT yet done:** commit; deploy on mini (`darwin-rebuild switch`); live smoke test
+  (gateway start, `$include` resolution through /etc symlink chain, Control UI config tab,
+  `openclaw config set agents.defaults.userTimezone …` lands in the user file, a Nix-owned
+  key refuses with the flatten message, migration backup created). Note: openclaw persists
+  writes as plain JSON — the seed's explanatory comments vanish on first `config set`;
+  durable docs live in .opencode/skills/adding-openclaw-skills/SKILL.md.
+
 ## 2026-12-03 — Session 10: `gateway auth-token --show` / `doctor --generate-gateway-token` failures diagnosed as by-design; interactive CLI token wrapper added
 
 - **Symptom (jacob, on mini, trying to sign into the Control UI):** `openclaw gateway
