@@ -171,6 +171,7 @@ let
     openclaw = mkCatalogDns "openclaw" "openclaw" "mini";
     # nixos services
     opencode = mkCatalogDns "opencode" "opencode" "nixos";
+    t3 = mkCatalogDns "t3" "t3" "nixos";
     # aedilis services
     dns-admin = mkCatalogDns "dns-admin" "dns-admin" "aedilis";
     dns-metrics = mkCatalogDns "dns-metrics" "dns-metrics" "aedilis";
