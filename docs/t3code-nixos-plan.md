@@ -40,7 +40,7 @@ jacob's existing provider credentials and model catalog.
   the Rust resource-monitor sidecar.
 
 So: **no custom packaging needed** — `pkgs-unstable.t3code.override { enableOpencode = true; }`
-is the whole driver wiring on the Nix side, and the `opencode` it injects is the *same*
+is the whole driver wiring on the Nix side, and the `opencode` it injects is the _same_
 `pkgs-unstable.opencode` (v2.1.4) that `programs.opencode` already installs.
 
 ### 2.2 How T3 drives OpenCode
@@ -55,16 +55,16 @@ From `repos/t3code/packages/provider-opencode/` and `docs/user/providers-opencod
   Startup **retries while the error is `databaseLocked`** (SQLITE_BUSY) — so it tolerates
   coexisting opencode servers sharing `~/.local/share/opencode`.
 - **External server mode** (Server URL set): uses only the configured password. Caveat: when the
-  URL matches a *local* opencode background service (exact `127.0.0.1`/`[::1]` host/port), T3's
+  URL matches a _local_ opencode background service (exact `127.0.0.1`/`[::1]` host/port), T3's
   update flow tries to **upgrade the CLI and restart that service** — both wrong under Nix
   (read-only store; lifecycle owned by systemd). → **Prefer managed local server; do NOT point T3
   at the existing `opencode-web` unit on 127.0.0.1:49375.**
 - `OPENCODE_CONFIG_CONTENT` env var can override opencode config for spawned servers (escape
   hatch; not needed here).
 - **Provider enablement is a one-time UI step** (Settings → Providers → OpenCode), stored in T3
-  state under `~/.t3/userdata`. A managed policy can pin provider *fields*
+  state under `~/.t3/userdata`. A managed policy can pin provider _fields_
   (`limits.providers.instances.opencode.binaryPath` etc.) and restrict `allowedDrivers`, but
-  cannot *create* the provider instance ("A default cannot add an entry").
+  cannot _create_ the provider instance ("A default cannot add an entry").
 
 ### 2.3 Credentials need no extra wiring
 
@@ -138,11 +138,11 @@ phone / laptop browser (mTLS client cert)       workstation GUI / browser (optio
 
 ### 3.1 Access-mode options (decision point ①)
 
-| Option | Mechanism | Pros | Cons |
-| ------ | --------- | ---- | ---- |
-| B — tailnet direct (fallback) | `t3 serve --lan` + firewall rule opening :3773 on **tailscale0 only** (NixOS default-deny keeps it off the LAN even though t3 binds LAN addrs) | Supported upstream path (`docs/user/remote-access.md` "Pair over a LAN or private network"); pairing-gated; WireGuard-encrypted; zero new cert/DNS machinery; `t3 pair` works as documented | No mTLS/client-cert gate (pairing codes + T3 session auth instead); plain `http://` URLs (fine over tailnet) |
-| **A — Caddy mTLS vhost (chosen)** | loopback bind + catalog entry `t3.plato-splunk.media` mirroring the opencode vhost (step-ca cert, mTLS trust pool, tailscale0-only :443) | Matches homelab idiom exactly; device client-cert gate | **Reverse proxy is not an upstream-supported topology**: pairing links, WebSocket origin checks (`EnvironmentAuth`), and absolute-URL generation need a smoke test; more moving parts (DNS, ACME, catalog) |
-| C — T3 Connect | `t3 up --connect` (cloudflared tunnel → app.t3.codes; wrapper already pins nixpkgs cloudflared) | Reachable off-tailnet (phone on cellular); no firewall/DNS work | Cloud relay dependency + T3 account; weakest privacy posture of the three |
+| Option                            | Mechanism                                                                                                                                      | Pros                                                                                                                                                                                        | Cons                                                                                                                                                                                                       |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| B — tailnet direct (fallback)     | `t3 serve --lan` + firewall rule opening :3773 on **tailscale0 only** (NixOS default-deny keeps it off the LAN even though t3 binds LAN addrs) | Supported upstream path (`docs/user/remote-access.md` "Pair over a LAN or private network"); pairing-gated; WireGuard-encrypted; zero new cert/DNS machinery; `t3 pair` works as documented | No mTLS/client-cert gate (pairing codes + T3 session auth instead); plain `http://` URLs (fine over tailnet)                                                                                               |
+| **A — Caddy mTLS vhost (chosen)** | loopback bind + catalog entry `t3.plato-splunk.media` mirroring the opencode vhost (step-ca cert, mTLS trust pool, tailscale0-only :443)       | Matches homelab idiom exactly; device client-cert gate                                                                                                                                      | **Reverse proxy is not an upstream-supported topology**: pairing links, WebSocket origin checks (`EnvironmentAuth`), and absolute-URL generation need a smoke test; more moving parts (DNS, ACME, catalog) |
+| C — T3 Connect                    | `t3 up --connect` (cloudflared tunnel → app.t3.codes; wrapper already pins nixpkgs cloudflared)                                                | Reachable off-tailnet (phone on cellular); no firewall/DNS work                                                                                                                             | Cloud relay dependency + T3 account; weakest privacy posture of the three                                                                                                                                  |
 
 Recommendation was B; **decision (2026-12-04): Option A** — the Caddy mTLS vhost, mirroring the
 opencode idiom exactly. Consequences:
@@ -154,7 +154,7 @@ opencode idiom exactly. Consequences:
   called done. **Documented fallback: Option B** (`--lan` + tailscale0-only :3773 rule) if the
   smoke test fails.
 - The **T3 mobile app cannot present an mTLS client cert** — phone access goes through the
-  mobile *browser* (which can carry the device cert, same as the opencode vhost today), or T3
+  mobile _browser_ (which can carry the device cert, same as the opencode vhost today), or T3
   Connect (Option C) stays available later as an opt-in mobile path without touching the vhost.
 - Host prerequisites are already in place from the opencode work: nixos is an apphost,
   `services.caddy.useInternalCA = true`, and tailscale0 :80/:443 are open — a second vhost needs
@@ -281,12 +281,12 @@ environment.etc."t3code/policy.json".text = builtins.toJSON {
 
 ### 3.3 Registry, docs, host wiring
 
-| Change | Where |
-| ------ | ----- |
-| `t3code = { subdomain = "t3"; domain/url; port = 3773; };` constants (near the opencode entry) | `nix-config/service-registry.nix` |
-| Nixos table row: `3773 \| T3 Code server \| TCP \| 127.0.0.1 \| t3 serve user service (behind Caddy mTLS vhost)` | `docs/port-assignments.md` |
-| import `hm.t3code` (next to `hm.opencode`) | `nix-config/home-configs/jacob-nixos.nix` |
-| import `nixos.t3code` (catalog + policy) | `nix-config/system-configs/nixos/default.nix` |
+| Change                                                                                                           | Where                                         |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `t3code = { subdomain = "t3"; domain/url; port = 3773; };` constants (near the opencode entry)                   | `nix-config/service-registry.nix`             |
+| Nixos table row: `3773 \| T3 Code server \| TCP \| 127.0.0.1 \| t3 serve user service (behind Caddy mTLS vhost)` | `docs/port-assignments.md`                    |
+| import `hm.t3code` (next to `hm.opencode`)                                                                       | `nix-config/home-configs/jacob-nixos.nix`     |
+| import `nixos.t3code` (catalog + policy)                                                                         | `nix-config/system-configs/nixos/default.nix` |
 
 ### 3.4 Explicit non-goals
 
@@ -348,7 +348,7 @@ nix build .#checks.x86_64-linux.formatting
 ```
 
 Runtime: `t3 status`; `curl -s http://127.0.0.1:3773` responds locally while :3773 is
-**unreachable from every non-loopback interface** (LAN *and* tailnet — the vhost's :443 is the
+**unreachable from every non-loopback interface** (LAN _and_ tailnet — the vhost's :443 is the
 only network face); pairing + one real opencode turn through the vhost; `t3 policy check` +
 `t3 policy show` after phase 3.
 

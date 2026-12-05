@@ -57,7 +57,7 @@ nix-config/
 │                               #   sops.secrets.<name>.sopsFile — see
 │                               #   docs/secretspec-migration-plan.md)
 │   ├── ai/                     # AI modules (ai-opencode/, ai-openclaw/, ai-openwebui/,
-│   │                           #   ai-ollama, ai-wyoming)
+│   │                           #   ai-ollama, ai-t3code/, ai-wyoming)
 │   ├── apps/                   # App modules (apps-habitsync/, apps-home-assistant/,
 │   │                           #   apps-it-tools/, apps-jellyfin/, apps-minecraft,
 │   │                           #   apps-planka/)

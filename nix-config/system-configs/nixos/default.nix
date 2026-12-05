@@ -51,6 +51,7 @@ in
       nixos.system-cifs
       nixos.homelab-service-apphost
       nixos.opencode
+      nixos.t3code
 
       nixos.host-nixos-hardware
       nixos.host-nixos-filesystems

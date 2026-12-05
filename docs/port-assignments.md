@@ -2,7 +2,7 @@
 
 This document tracks all port assignments across homelab hosts to prevent conflicts.
 
-Last updated: 2026-12-02
+Last updated: 2026-12-04
 
 ---
 
@@ -80,8 +80,9 @@ Last updated: 2026-12-02
 | Port  | Service               | Protocol | Bind Address    | Notes                                        |
 | ----- | --------------------- | -------- | --------------- | -------------------------------------------- |
 | 22    | OpenSSH               | TCP      | tailscale0 only | SSH access                                   |
-| 80    | Caddy (ACME HTTP-01)  | TCP      | tailscale0 only | step-ca challenge for opencode cert          |
-| 443   | Caddy (HTTPS)         | TCP      | tailscale0 only | opencode mTLS vhost (firewall generator)     |
+| 80    | Caddy (ACME HTTP-01)  | TCP      | tailscale0 only | step-ca challenge for opencode/t3 certs      |
+| 443   | Caddy (HTTPS)         | TCP      | tailscale0 only | opencode + t3 mTLS vhosts (firewall gen.)    |
+| 3773  | T3 Code server        | TCP      | 127.0.0.1       | `t3 serve` user service (behind Caddy)       |
 | 5252  | Tailscale metrics     | TCP      | tailscale0 only | Prometheus scrape target                     |
 | 5353  | Avahi (mDNS)          | UDP      | 0.0.0.0         | AirPlay/UxPlay discovery                     |
 | 10200 | Wyoming Piper (TTS)   | TCP      | 0.0.0.0         | Text-to-speech for Home Assistant            |

@@ -26,6 +26,7 @@ in
       hm.shell-zsh
       hm.themes-catppuccin
       hm.opencode
+      hm.t3code
       hm.rae-shell
 
       (

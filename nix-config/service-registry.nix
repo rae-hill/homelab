@@ -429,6 +429,18 @@ in
         port = 49375;
       };
 
+      # T3 Code agent control plane (nixos workstation) — a loopback `t3 serve`
+      # home-manager user service, reverse-proxied by Caddy (mTLS vhost,
+      # tailscale0-only :443): the same shape as opencode above. Port is the
+      # upstream default, pinned here so the registry stays the single source
+      # of truth for both the unit flag and the catalog backend.
+      t3code = {
+        subdomain = "t3";
+        domain = mkDomain "t3";
+        url = mkUrl "t3";
+        port = 3773;
+      };
+
       unpoller = {
         port = 9130;
       };
