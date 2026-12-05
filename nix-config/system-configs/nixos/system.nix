@@ -35,9 +35,11 @@
       networking.hosts = {
         "127.0.0.1" = [
           "opencode.plato-splunk.media"
+          "t3.plato-splunk.media"
         ];
         "::1" = [
           "opencode.plato-splunk.media"
+          "t3.plato-splunk.media"
         ];
       };
 
