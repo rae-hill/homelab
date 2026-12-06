@@ -20,7 +20,7 @@
 #    Loki, Tempo, alerting, dashboards) and dropping Grafana-Cloud-only and
 #    raw-API categories (incident, oncall, asserts, pyroscope, rendering,
 #    snapshot, plugin, api, config, provisioning). Under these flags v2.3.0
-#    registers exactly the 37 read/diagnosis tools enumerated in the openclaw
+#    registers exactly the 38 read/diagnosis tools enumerated in the openclaw
 #    toolFilter (tools/list verified 2026-12-06). Query execution is KEPT
 #    (--disable-query NOT set): running PromQL/LogQL/TraceQL queries is the
 #    whole point of production diagnosis; the Grafana service account's
@@ -37,8 +37,10 @@
 #      already in env — mini's path: the openclaw gateway wrapper exports the
 #      token from its sops secret (same pattern as OP_SERVICE_ACCOUNT_TOKEN);
 #   b. GRAFANA_TOKEN_FILE — the workstation path: opencode's MCP `environment`
-#      points it at the HM sops secret (/run/user/1000/secrets/grafana_sa_token);
-#   c. that same HM sops-nix default path as a drift-proof fallback.
+#      points it at the HM sops secret's live path;
+#   c. the HM sops-nix default path (~/.config/sops-nix/secrets/grafana_sa_token,
+#      repos/sops-nix modules/home-manager/sops.nix `defaultSecretsDir`) as a
+#      fallback for manual runs.
 #
 # In cases (b)/(c) the wrapper exports GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE (NOT
 # the value): mcp-grafana ≥2.x reads the file fresh on every request, so token
@@ -91,7 +93,7 @@ let
         # The file path (never the value) is handed to mcp-grafana, which
         # re-reads it on every request. Runbook: docs/grafana-mcp.md.
         if [[ -z "''${GRAFANA_SERVICE_ACCOUNT_TOKEN:-}" && -z "''${GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE:-}" ]]; then
-          token_file="''${GRAFANA_TOKEN_FILE:-/run/user/1000/secrets/grafana_sa_token}"
+          token_file="''${GRAFANA_TOKEN_FILE:-$HOME/.config/sops-nix/secrets/grafana_sa_token}"
           if [[ ! -r "$token_file" ]]; then
             echo "mcp-grafana: no Grafana service-account token available." >&2
             echo "mcp-grafana: set GRAFANA_SERVICE_ACCOUNT_TOKEN(_FILE) or GRAFANA_TOKEN_FILE, or" >&2

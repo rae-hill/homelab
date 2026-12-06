@@ -58,7 +58,7 @@
     {
       # Gate on the encrypted file existing: sops-nix checks sopsFile with
       # builtins.pathExists at eval time, and activation would fail trying to
-      # decrypt a missing file. Defaults: /run/user/1000/secrets/grafana_sa_token,
+      # decrypt a missing file. Defaults: ~/.config/sops-nix/secrets/grafana_sa_token,
       # mode 0400, owner jacob — readable by owner and agent shells alike.
       sops.secrets = lib.optionalAttrs hasGrafanaToken {
         grafana_sa_token = {

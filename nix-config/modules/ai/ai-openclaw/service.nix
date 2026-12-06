@@ -204,7 +204,7 @@
       # — sops-nix FAILS ACTIVATION on a declared secret whose key is missing
       # from the yaml, so flip this only after the sops key exists. Full
       # runbook: docs/grafana-mcp.md.
-      grafanaMcpEnabled = false;
+      grafanaMcpEnabled = false; # flip to true AFTER the sops key exists (docs/grafana-mcp.md)
       grafanaMcp = inputs.self.packages.aarch64-darwin.mcp-grafana;
 
       grafanaMcpJson5 = lib.optionalString grafanaMcpEnabled (indent4 ''
@@ -220,7 +220,7 @@
             GRAFANA_SERVICE_ACCOUNT_TOKEN: "''${GRAFANA_SERVICE_ACCOUNT_TOKEN}",
           },
           // Second fence on top of the wrapper's server-side read-only scoping
-          // (--disable-write): the exact 37 tools mcp-grafana v2.3.0 registers
+          // (--disable-write): the exact 38 tools mcp-grafana v2.3.0 registers
           // under the wrapper's flags (tools/list verified 2026-12-06). All are
           // read/diagnosis: dashboard + datasource browsing, PromQL/LogQL/
           // TraceQL queries, alert rule/silence/routing READS, annotation reads,
@@ -263,6 +263,7 @@
             "search_dashboards",
             "search_docs",
             "search_folders",
+            "search_tempo_traces",
             "user_info",
           ] },
         },
