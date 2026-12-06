@@ -139,6 +139,61 @@
       });
       protonMailMcp = inputs.self.packages.aarch64-darwin.proton-mail-mcp;
 
+      # 1Password MCP server for mini — the community SA-token server
+      # (@takescake/1password-mcp, packaged in modules/ai/mcp-1password/package.nix):
+      # the official desktop-app relay cannot run headless, and a service-account
+      # token is the only auth 1Password offers without the app. Gated OFF until the
+      # owner provisions the homelab-mini vault + service account and stores the
+      # token in modules/ai/ai-openclaw/secrets/mini.yaml under the key
+      # op_service_account_token — sops-nix FAILS ACTIVATION on a declared secret
+      # whose key is missing from the yaml, so flip this only after the sops key
+      # exists. Full runbook: docs/1password-agent-integration.md.
+      onepasswordMcpEnabled = false;
+      onepasswordMcpSa = inputs.self.packages.aarch64-darwin.onepassword-mcp-sa;
+
+      # Re-indent the gated mcp.json5 block so it lines up with its sibling
+      # server entries: Nix strips a nested ''…'' literal's common indent, and
+      # an interpolation result is spliced into the outer heredoc verbatim.
+      indent4 =
+        s:
+        lib.concatMapStringsSep "\n" (line: if line == "" then line else "    " + line) (
+          lib.splitString "\n" s
+        );
+
+      onepasswordMcpJson5 = lib.optionalString onepasswordMcpEnabled (indent4 ''
+        // 1Password — community @takescake/1password-mcp (SA-token auth; the official
+        // desktop-app relay cannot run headless). Gated by onepasswordMcpEnabled in
+        // modules/ai/ai-openclaw/service.nix; provisioning runbook:
+        // docs/1password-agent-integration.md. The token reaches the rendered config
+        // only as an env substitution resolved from the gateway process env (wrapper
+        // exports it from sops).
+        "1password": {
+          command: "${onepasswordMcpSa}/bin/1password-mcp",
+          env: {
+            OP_SERVICE_ACCOUNT_TOKEN: "''${OP_SERVICE_ACCOUNT_TOKEN}",
+            // Second fence on top of the SA's own vault scoping (1Password web UI):
+            // the server refuses vaults outside this list even if the token could
+            // reach them. Vault naming per docs/secretspec-migration-plan.md §4.4.
+            OP_MCP_ALLOWED_VAULTS: "homelab-mini",
+          },
+          // Conservative allowlist: metadata browsing + secret PROVISIONING only.
+          // Deliberately excludes value-revealing tools (item_get/password_read/
+          // op_run can put plaintext in model context) and destructive ones
+          // (item_delete/item_archive) — openclaw is an autonomous gateway.
+          // Owner-tunable; tool semantics: github.com/CakeRepository/1Password-MCP.
+          toolFilter: { include: [
+            "vault_list",
+            "item_list",
+            "item_lookup",
+            "op_check_ref",
+            "note_create",
+            "password_create",
+            "password_update",
+            "item_edit",
+          ] },
+        },
+      '');
+
       # Nix-managed BASE config sections, exposed at /etc/openclaw/base (environment.etc
       # below) and pulled into the user-owned ~/.openclaw/openclaw.json via $include.
       # Read-only from openclaw's side: includes admitted through OPENCLAW_INCLUDE_ROOTS
@@ -218,6 +273,7 @@
               },
               toolFilter: { include: ["mail_*"] },
             },
+        ${onepasswordMcpJson5}
           },
         }
         EOF
@@ -296,7 +352,8 @@
         "kagi_api_key"
         "proton_bridge_username"
         "proton_bridge_password"
-      ];
+      ]
+      ++ lib.optional onepasswordMcpEnabled "op_service_account_token";
       secretPath = name: config.sops.secrets.${name}.path;
 
       # Waits for sops-install-secrets (boot race with the login agent), seeds the
@@ -365,6 +422,12 @@
         # proton-mail-mcp stdio server via ''${PROTON_*} substitution in the rendered base.
         export PROTON_BRIDGE_USERNAME="$(cat "${secretPath "proton_bridge_username"}")"
         export PROTON_BRIDGE_PASSWORD="$(cat "${secretPath "proton_bridge_password"}")"
+        ${lib.optionalString onepasswordMcpEnabled ''
+          # 1Password service-account token (mini-scoped SA) — consumed by the
+          # "1password" stdio MCP server in the rendered base mcp.json5 via env
+          # substitution from this process env. Gated: docs/1password-agent-integration.md.
+          export OP_SERVICE_ACCOUNT_TOKEN="$(cat "${secretPath "op_service_account_token"}")"
+        ''}
 
         exec ${openclaw}/bin/openclaw gateway run
       '';
@@ -373,7 +436,8 @@
       environment.systemPackages = [
         openclaw
         protonMailMcp
-      ];
+      ]
+      ++ lib.optional onepasswordMcpEnabled onepasswordMcpSa;
 
       # Nix-managed base config sections, exposed as /etc/openclaw/base (a symlink into
       # the store) and $included by the user-owned ~/.openclaw/openclaw.json — see
