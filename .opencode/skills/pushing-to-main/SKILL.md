@@ -7,6 +7,15 @@ description: Pushing local main to origin — ONLY for the top-level T3 supervis
 
 ## Who may use this
 
+- **T3 has no native skill mechanism** (checked vendored `repos/t3code`
+  v0.1.8 `docs/user/`): the composer's `$` menu surfaces the _provider's_
+  skills, so T3-driven threads load this opencode skill from
+  `.opencode/skills/` (a supervisor can pull it explicitly with
+  `$pushing-to-main`). The managed policy
+  (`nix-config/modules/ai/ai-t3code/policy.nix`) constrains
+  telemetry/updates/drivers only — nothing git-related, so no policy change
+  is needed or possible for push gating; the opencode permission ask +
+  this skill + AGENTS.md are the mechanism.
 - **The top-level T3 supervisor thread ONLY** — the thread that lands
   worktree branches onto local `main` (AGENTS.md → Shared-repo git safety).
   The owner granted a standing authorization for the supervisor to publish

@@ -11,16 +11,16 @@
 
 Hardware (verified live via read-only `ykman`, 2026-12-06):
 
-| Item | Value |
-| --- | --- |
-| Key | YubiKey 5C Nano, serial **34699974**, firmware 5.7.4, OTP+FIDO+CCID, plugged into workstation `nixos` |
-| FIDO2 PIN | **set but value UNKNOWN — 8 attempts remaining.** NEVER guess/try values: FIDO2 PIN lockout after 8 failures is permanent until `ykman fido reset` (which wipes credentials). This is why step 2 resets before setting the new PIN |
-| FIDO2 storage | `Credential storage remaining: 100` → no resident credentials exist → **`ykman fido reset` loses nothing** |
-| FIDO2 min PIN length | 4 (our new PIN is 8 digits) |
-| PIV | PIN locked (0/3), management key + PUK factory default, slot 9C holds a dead personal PKI key (owner confirmed dead, full PIV reset approved) — **out of scope for this runbook**; PIV reset belongs to the CA/client-cert workstream, do NOT run `ykman piv reset` here |
-| Retired key | YubiKey 5C NFC FIPS (27193970) removed from service; its sk key files (`~/.ssh/yk_ssh_keys/id_ed25519_sk{,_yk3_backup}`) are stale references elsewhere in the ssh config — untouched here |
-| Workstation ssh | OpenSSH **10.6p2** (nixpkgs-unstable), built `--with-security-key-builtin=yes` + libfido2 1.17.0 (sk ops run in the sandboxed `ssh-sk-helper`, `libexec/ssh-sk-helper` links libfido2). `ssh -Q key` lists `sk-ssh-ed25519@openssh.com` |
-| Agent shell env | opencode/T3 spawn `$SHELL` = zsh with `-c`; `~/.zshenv` sources HM `hm-session-vars.sh`, so `home.sessionVariables` reach **every** agent shell (verified live: `CA_URL`, `SSH_AUTH_SOCK` present) |
+| Item                 | Value                                                                                                                                                                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Key                  | YubiKey 5C Nano, serial **34699974**, firmware 5.7.4, OTP+FIDO+CCID, plugged into workstation `nixos`                                                                                                                                                                    |
+| FIDO2 PIN            | **set but value UNKNOWN — 8 attempts remaining.** NEVER guess/try values: FIDO2 PIN lockout after 8 failures is permanent until `ykman fido reset` (which wipes credentials). This is why step 2 resets before setting the new PIN                                       |
+| FIDO2 storage        | `Credential storage remaining: 100` → no resident credentials exist → **`ykman fido reset` loses nothing**                                                                                                                                                               |
+| FIDO2 min PIN length | 4 (our new PIN is 8 digits)                                                                                                                                                                                                                                              |
+| PIV                  | PIN locked (0/3), management key + PUK factory default, slot 9C holds a dead personal PKI key (owner confirmed dead, full PIV reset approved) — **out of scope for this runbook**; PIV reset belongs to the CA/client-cert workstream, do NOT run `ykman piv reset` here |
+| Retired key          | YubiKey 5C NFC FIPS (27193970) removed from service; its sk key files (`~/.ssh/yk_ssh_keys/id_ed25519_sk{,_yk3_backup}`) are stale references elsewhere in the ssh config — untouched here                                                                               |
+| Workstation ssh      | OpenSSH **10.6p2** (nixpkgs-unstable), built `--with-security-key-builtin=yes` + libfido2 1.17.0 (sk ops run in the sandboxed `ssh-sk-helper`, `libexec/ssh-sk-helper` links libfido2). `ssh -Q key` lists `sk-ssh-ed25519@openssh.com`                                  |
+| Agent shell env      | opencode/T3 spawn `$SHELL` = zsh with `-c`; `~/.zshenv` sources HM `hm-session-vars.sh`, so `home.sessionVariables` reach **every** agent shell (verified live: `CA_URL`, `SSH_AUTH_SOCK` present)                                                                       |
 
 Design decisions (owner-approved):
 
@@ -308,11 +308,11 @@ git log --show-signature -1     # expect: Good "git" signature for github.scouti
 
 ## Failure-mode quick reference
 
-| Symptom | Cause / fix |
-| --- | --- |
-| `git commit` fails: `error: ssh-keygen -Y sign failed` | nano unplugged, PIN secret missing, or HM not activated. Emergency escape (surface to owner, do not make habitual): `git -c commit.gpgsign=false commit --no-verify …` |
-| PIN file error from askpass (`PIN file not readable`) | step 4b/6 not done: no `/run/user/1000/secrets/ssh_sk_pin`. Never type PINs by hand into agent shells |
-| Agent shell shows seahorse `SSH_ASKPASS` | shell isn't zsh or `.zshenv` not sourced — check `zsh -c 'echo $SSH_ASKPASS'` vs the ambient env |
-| `ssh -T git@github.com` hangs / publickey denied although PIN fed | GitHub user-presence enforcement → §8 Plan B |
-| `Confirm user presence` prompt seen | touch-required key in use (Plan B auth key) — owner touches; this never appears for the no-touch signing key |
-| FIDO PIN locked (0 attempts) | do NOT retry; `ykman fido reset` (wipes credentials) → redo §2, rotate the sops secret + 1Password note |
+| Symptom                                                           | Cause / fix                                                                                                                                                            |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `git commit` fails: `error: ssh-keygen -Y sign failed`            | nano unplugged, PIN secret missing, or HM not activated. Emergency escape (surface to owner, do not make habitual): `git -c commit.gpgsign=false commit --no-verify …` |
+| PIN file error from askpass (`PIN file not readable`)             | step 4b/6 not done: no `/run/user/1000/secrets/ssh_sk_pin`. Never type PINs by hand into agent shells                                                                  |
+| Agent shell shows seahorse `SSH_ASKPASS`                          | shell isn't zsh or `.zshenv` not sourced — check `zsh -c 'echo $SSH_ASKPASS'` vs the ambient env                                                                       |
+| `ssh -T git@github.com` hangs / publickey denied although PIN fed | GitHub user-presence enforcement → §8 Plan B                                                                                                                           |
+| `Confirm user presence` prompt seen                               | touch-required key in use (Plan B auth key) — owner touches; this never appears for the no-touch signing key                                                           |
+| FIDO PIN locked (0 attempts)                                      | do NOT retry; `ykman fido reset` (wipes credentials) → redo §2, rotate the sops secret + 1Password note                                                                |
