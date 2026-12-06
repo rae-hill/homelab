@@ -2,8 +2,10 @@
 
 > The reusable pattern for declaring an MCP (Model Context Protocol) server for the
 > homelab's three agent stacks. **Adding a server = follow §4 verbatim.** The
-> 1Password integration (`docs/1password-agent-integration.md`) is the worked example;
-> the Grafana MCP server is the next one to follow this.
+> 1Password integration (`docs/1password-agent-integration.md`) is the first worked
+> example; the Grafana MCP server (`docs/grafana-mcp.md`) is the second — a local
+> stdio server with a sops-delivered service-account token, exercised on all three
+> stacks.
 
 ## 1. The three stacks
 
@@ -89,7 +91,10 @@ programs.opencode.settings.mcp.servers = {
     command = [ "${onepasswordMcp}/bin/1password-mcp" ]; # local: LIST of argv
     # environment = { FOO = "bar"; };                    # local only, plain strings
   };
-  # Remote example (this is what Grafana will look like):
+  # Remote-form example: Grafana's BUILT-IN /api/mcp endpoint. NOT how the
+  # homelab's grafana server is wired — we run standalone mcp-grafana over
+  # stdio with a wrapper instead (why: docs/grafana-mcp.md §2). This block
+  # stays as the canonical shape for a future remote server.
   # "grafana" = {
   #   type = "remote";
   #   url = "https://grafana.plato-splunk.media/api/mcp";
@@ -194,8 +199,14 @@ Then run the repo gates (`nix build .#checks.x86_64-linux.formatting`, `yarn lin
   change flips the wrapper hash → launchd reloads the gateway → it re-resolves the
   `$include`d `mcp.json5`.
 
-## 7. Worked example
+## 7. Worked examples
 
-`modules/ai/mcp-1password/` (packages) + `modules/ai/ai-opencode/mcp.nix` (opencode) +
-the gated block in `modules/ai/ai-openclaw/service.nix` (openclaw) + t3 inheritance. Full
-runbook and owner steps: `docs/1password-agent-integration.md`.
+- **1Password:** `modules/ai/mcp-1password/` (packages) + `modules/ai/ai-opencode/mcp.nix`
+  (opencode) + the gated block in `modules/ai/ai-openclaw/service.nix` (openclaw) + t3
+  inheritance. Full runbook and owner steps: `docs/1password-agent-integration.md`.
+- **Grafana (read-only diagnosis):** `modules/ai/mcp-grafana/` (wrapper package +
+  secretspec) + a pathExists-gated entry in `modules/ai/ai-opencode/mcp.nix` (opencode,
+  secret via HM sops → `environment.GRAFANA_TOKEN_FILE`) + the gated `grafanaMcpJson5`
+  block in `modules/ai/ai-openclaw/service.nix` (openclaw, token via wrapper export →
+  `${VAR}` substitution) + t3 inheritance. Full runbook and owner steps:
+  `docs/grafana-mcp.md`.
