@@ -121,7 +121,14 @@
       "D2TN90JVJV"
       "W9PRY4JLCY"
       "C0WR4XR52G"
+      # YubiKey 5C NFC FIPS — RETIRED 2026-12 (superseded by the Nano below).
+      # Kept only until the MBP launchd renewer is decommissioned at cutover;
+      # the step-ca `client` provisioner's devices map already fails closed on
+      # it (docs/yubikey-client-cert-runbook.md §10).
       "27193970"
+      # YubiKey 5C Nano — workstation mTLS client identity (serial = cert CN;
+      # docs/yubikey-client-cert-runbook.md).
+      "34699974"
     ];
 
     nvidia = {

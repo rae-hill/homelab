@@ -47,6 +47,7 @@ in
       nixos.desktop-virtualization
       nixos.desktop-restic
       nixos.identity-kanidm-client
+      nixos.yubikey-client-cert
       nixos.games-steam
       nixos.system-cifs
       nixos.homelab-service-apphost

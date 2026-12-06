@@ -36,6 +36,13 @@ in
       darwin.homelab-service-apphost
       darwin.mini-jellyfin
       darwin.openclaw
+      # YubiKey-attested step-ca client-cert renewal (launchd counterpart of the
+      # nixos workstation module; docs/yubikey-client-cert-runbook.md). No token
+      # is enrolled on mini — the module is imported for parity and stays inert
+      # (enable = false default, no serial → no scripts). The retired MBP
+      # launchd job it supersedes is decommissioned manually (runbook §10; the
+      # MBP is not nix-managed).
+      darwin.yubikey-client-cert
 
       darwin.host-mini-programs
       ./sops.nix

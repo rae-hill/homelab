@@ -5,6 +5,26 @@ let
 
   dbClientCert = "/var/lib/step-ca/certs/db-client.crt";
   dbClientKey = "/var/lib/step-ca/certs/db-client.key";
+
+  # Fail-closed device serial → kanidm-user map (docs/step-client-certs-plan.md
+  # §4.2), consumed by the `client` ACME provisioner template as `.User.devices`:
+  # the issued cert's OU is stamped from this lookup and issuance FAILS on any
+  # serial not listed here — a template-level allowlist on top of the x509 name
+  # policy (constants.x509PermittedCommonNames). Only YubiKey serials for now;
+  # the Apple device serials join this map when the `eap` provisioner template
+  # gains the same OU stamping (plan Phase 3 / RADIUS workstream — separate).
+  devicesMap = {
+    # YubiKey 5C Nano (fw 5.7.4) — workstation (nixos) mTLS client identity,
+    # permanently plugged in; later RADIUS EAP-TLS. Enrolled per
+    # docs/yubikey-client-cert-runbook.md.
+    "34699974" = "jacob";
+    # YubiKey 5C NFC FIPS — RETIRED 2026-12 (superseded by the Nano; physically
+    # removed). Comment-marked rather than silently dropped: the fail-closed
+    # template blocks any re-issuance for it immediately, while its entry in
+    # constants.x509PermittedCommonNames stays until the MBP launchd renewer is
+    # decommissioned at cutover (runbook §10).
+    # "27193970" = "jacob";
+  };
 in
 {
   flake.modules.nixos.step-ca =
@@ -187,7 +207,31 @@ in
                   "step"
                 ];
                 options = {
-                  x509 = { };
+                  x509 = {
+                    # Model A client certs (YubiKey-attested): CN = the attested
+                    # device serial (verified against the order identifier,
+                    # repos/step-ca/acme/challenge.go:903), OU = the owning
+                    # kanidm user from the fail-closed devices map above, EKU
+                    # clientAuth only. Unregistered serials fail at template
+                    # render time (sprig `fail`), so the map doubles as an
+                    # issuance allowlist independent of the x509 name policy.
+                    # Template shape per .opencode/skills/adding-client-certs
+                    # (ACME device-attest reads the CSR via .Insecure.CR).
+                    template = ''
+                      {
+                        "subject": {
+                          "commonName": {{ toJson .Insecure.CR.Subject.CommonName }},
+                          "organizationalUnit": {{ $cn := .Insecure.CR.Subject.CommonName }}{{ $u := index .User.devices $cn }}{{ if not $u }}{{ fail (printf "unknown device serial %q" $cn) }}{{ end }}{{ toJson $u }}
+                        },
+                        "sans": {{ toJson .SANs }},
+                        "keyUsage": ["digitalSignature"],
+                        "extKeyUsage": ["clientAuth"]
+                      }
+                    '';
+                    templateData = {
+                      devices = devicesMap;
+                    };
+                  };
                 };
               }
               {

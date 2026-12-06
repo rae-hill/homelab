@@ -52,6 +52,23 @@
       };
       users.users.rae.extraGroups = [ "podman" ];
 
+      # YubiKey-attested step-ca client-cert renewal (identity-yubikey-client-cert
+      # module; docs/yubikey-client-cert-runbook.md). The YubiKey 5C Nano
+      # (serial 34699974) lives permanently in this machine; the renewed leaf is
+      # re-imported into its PIV slot 9a after every renewal.
+      #
+      # KEPT DISABLED until live enrollment provisions
+      # modules/identity/identity-yubikey-client-cert/secrets/nixos.yaml
+      # (yk_client_pin → the pinFile default /run/secrets/yk_client_pin) and the
+      # bootstrap cert exists — flipping enable = true earlier would fail the
+      # build (sops-nix requires the encrypted file at eval time). Everything
+      # else is the module default (slot 9a, provisioner `client`, ca.url /
+      # ca.rootCert from constants). Flip per runbook §8.
+      services.yubikey-client-cert = {
+        enable = false;
+        serial = "34699974";
+      };
+
       nixpkgs = {
         overlays = [
           (self: super: {
