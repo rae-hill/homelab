@@ -5,6 +5,7 @@
     {
       imports = with inputs.self.modules.homeManager; [
         opencode-formatter
+        opencode-mcp
         opencode-permissions
         opencode-theme
         opencode-web
