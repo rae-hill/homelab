@@ -56,16 +56,16 @@ step ca renew yk-34699974.crt 'yubikey:slot-id=9a?serial=34699974&pin-source=…
 
 Nix surface (committed, disabled until §8):
 
-| Artifact                                              | Purpose                                                                          |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `modules/identity/identity-yubikey-client-cert/lib.nix` | shared options schema + the three generated wrappers (import/renew/bootstrap)       |
-| `…/nixos.nix` → `flake.modules.nixos.yubikey-client-cert`   | systemd `yubikey-client-cert.service` + sops PIN + tmpfiles stateDir                |
-| `…/darwin.nix` → `flake.modules.darwin.yubikey-client-cert` | launchd `yubikey-client-cert` daemon (KeepAlive + ThrottleInterval)                 |
-| `…/shellcheck.nix`                                    | harvests the wrappers into `flake.lintedShellScripts` (ShellCheck gate)             |
-| `…/secretspec.toml`                                   | declares `yk_client_pin` (runtime) + `yk_client_puk` / `yk_client_mgmt_key` (enroll) |
-| `system-configs/nixos/system.nix`                     | instance: `serial = "34699974"`, `enable = false` (flip in §8)                      |
-| `identity-step-ca.nix` `devicesMap`                   | `"34699974" = "jacob"` (added); `"27193970"` comment-marked for removal (§10)      |
-| `constants.nix` `x509PermittedCommonNames`            | `"34699974"` added; `"27193970"` kept until MBP cutover (§10)                      |
+| Artifact                                                    | Purpose                                                                              |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `modules/identity/identity-yubikey-client-cert/lib.nix`     | shared options schema + the three generated wrappers (import/renew/bootstrap)        |
+| `…/nixos.nix` → `flake.modules.nixos.yubikey-client-cert`   | systemd `yubikey-client-cert.service` + sops PIN + tmpfiles stateDir                 |
+| `…/darwin.nix` → `flake.modules.darwin.yubikey-client-cert` | launchd `yubikey-client-cert` daemon (KeepAlive + ThrottleInterval)                  |
+| `…/shellcheck.nix`                                          | harvests the wrappers into `flake.lintedShellScripts` (ShellCheck gate)              |
+| `…/secretspec.toml`                                         | declares `yk_client_pin` (runtime) + `yk_client_puk` / `yk_client_mgmt_key` (enroll) |
+| `system-configs/nixos/system.nix`                           | instance: `serial = "34699974"`, `enable = false` (flip in §8)                       |
+| `identity-step-ca.nix` `devicesMap`                         | `"34699974" = "jacob"` (added); `"27193970"` comment-marked for removal (§10)        |
+| `constants.nix` `x509PermittedCommonNames`                  | `"34699974"` added; `"27193970"` kept until MBP cutover (§10)                        |
 
 Key-absence design: the renew wrapper polls `ykman list --serials` (plus the cert file and
 PIN secret) every 60s and only `exec`s `step` once the expected token is present — so an
@@ -485,15 +485,15 @@ until cutover but the fail-closed template already blocks issuance for it. Commi
 
 ## Appendix A — troubleshooting
 
-| Symptom                                          | Cause / fix                                                                                                                                     |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Service logs "PIN file … missing" forever        | §7 secret not provisioned or `enable` not flipped (§8b/c). Check `/run/secrets/yk_client_pin` exists, mode 0400.                                  |
-| Service logs "certificate … missing" forever     | Bootstrap (§8d) not run, or cicero CA side (§8a) not deployed. Run `sudo yubikey-client-cert-bootstrap`; check its output.                        |
-| Bootstrap: "permanent identifier does not match" | subject ≠ attested serial. `certPath`/subject must be exactly `34699974`; re-run §8d.                                                            |
-| Bootstrap: "unknown device serial"               | devices map not deployed to cicero, or serial missing. Redeploy §8a; confirm `step ca provisioner list` shows `client` with the new template.     |
-| Bootstrap: attestation verify failure            | Wrong firmware root / clock skew. fw 5.7.4 needs "Yubico Attestation Root 1" (embedded in step-ca v0.29.0). Confirm cicero runs v0.29.0.         |
-| Daemon not renewing after unplug→replug          | Expected: daemon retries every 1m (`renew.go:549`). If it exited, `systemctl restart yubikey-client-cert` (Restart=on-failure also covers it).   |
-| `ykman piv reset` refuses                        | PIN or PUK not fully blocked, or card not power-cycled after blocking. Re-run §4 steps 1-3.                                                      |
+| Symptom                                          | Cause / fix                                                                                                                                    |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Service logs "PIN file … missing" forever        | §7 secret not provisioned or `enable` not flipped (§8b/c). Check `/run/secrets/yk_client_pin` exists, mode 0400.                               |
+| Service logs "certificate … missing" forever     | Bootstrap (§8d) not run, or cicero CA side (§8a) not deployed. Run `sudo yubikey-client-cert-bootstrap`; check its output.                     |
+| Bootstrap: "permanent identifier does not match" | subject ≠ attested serial. `certPath`/subject must be exactly `34699974`; re-run §8d.                                                          |
+| Bootstrap: "unknown device serial"               | devices map not deployed to cicero, or serial missing. Redeploy §8a; confirm `step ca provisioner list` shows `client` with the new template.  |
+| Bootstrap: attestation verify failure            | Wrong firmware root / clock skew. fw 5.7.4 needs "Yubico Attestation Root 1" (embedded in step-ca v0.29.0). Confirm cicero runs v0.29.0.       |
+| Daemon not renewing after unplug→replug          | Expected: daemon retries every 1m (`renew.go:549`). If it exited, `systemctl restart yubikey-client-cert` (Restart=on-failure also covers it). |
+| `ykman piv reset` refuses                        | PIN or PUK not fully blocked, or card not power-cycled after blocking. Re-run §4 steps 1-3.                                                    |
 
 ## Appendix B — re-enrollment (cert expired / new token)
 
