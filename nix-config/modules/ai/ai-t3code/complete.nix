@@ -12,6 +12,16 @@
 # and the tailscale0 :80/:443 openings are already in place on this host from
 # the opencode feature — no caddy-host twin here.
 #
+# MCP servers: T3 gets them by INHERITANCE, not declaration. Its opencode
+# driver spawns `opencode serve` with extendEnv:true and no custom environment
+# (repos/t3code v0.1.8, packages/provider-opencode/src/server/OpenCodeRuntime.ts
+# — `env: { OPENCODE_SERVER_PASSWORD?, OPENCODE_CONFIG_CONTENT? }, extendEnv:
+# input.environment === undefined`), so the agent reads jacob's
+# ~/.config/opencode/opencode.json and picks up every server declared in
+# modules/ai/ai-opencode/mcp.nix (e.g. 1password). Do NOT add a T3-side MCP
+# declaration; keep the T3 provider settings' custom environment / shadow home
+# EMPTY or inheritance breaks. Details: docs/mcp-servers.md.
+#
 # See docs/t3code-nixos-plan.md.
 { inputs, ... }:
 {
