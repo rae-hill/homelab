@@ -21,6 +21,7 @@ in
       inputs.sops-nix.homeManagerModules.sops
 
       hm.desktop-git
+      hm.shell-ssh-sk
       hm.nixvim-complete
       hm.vscode
       hm.shell-zsh
@@ -246,7 +247,24 @@ in
               };
               "github.com" = {
                 user = "git";
-                identityFile = "~/.ssh/yk_ssh_keys/id_ed25519_sk";
+                # YubiKey 5C Nano (serial 34699974) FIDO2 sk key, non-resident,
+                # enrolled per docs/nano-yubikey-ssh-enrollment.md. Replaces the
+                # retired 5C NFC FIPS key (yk_ssh_keys/id_ed25519_sk). PIN is
+                # fed non-interactively via SSH_ASKPASS (modules/shell/
+                # shell-ssh-sk.nix); the trailing global extraConfig below
+                # applies IdentitiesOnly + IdentityAgent none here, so the key
+                # file is used directly (agent caching never bypasses the PIN).
+                identityFile = "~/.ssh/yk_ssh_keys/id_ed25519_sk_nano";
+                # Connection multiplexing: GitHub requires a physical touch per
+                # NEW authentication for sk keys unless it accepts
+                # no-touch-required signatures (unverified — see runbook §7
+                # "GitHub user-presence risk"). One touch opens a master
+                # connection that every later git fetch/push reuses for the
+                # ControlPersist window — that is what makes agent git
+                # operations practical. mkdir ~/.ssh/sockets (runbook step 3).
+                controlMaster = "auto";
+                controlPath = "~/.ssh/sockets/github-%C";
+                controlPersist = "15m";
               };
               "*" = {
                 forwardAgent = false;
@@ -265,6 +283,48 @@ in
               IdentitiesOnly yes
               IdentityAgent none
             '';
+          };
+
+          # Git identity + SSH commit signing (per the desktop-git header
+          # convention: base settings there, per-user identity/signing here).
+          # Signing uses the YubiKey 5C Nano sk key (same key as github.com
+          # auth, see the ssh block above): gpg.format=ssh makes git invoke
+          # `ssh-keygen -Y sign -f <signingkey> -n git`, the key is
+          # no-touch-required, and its verify-required PIN is fed
+          # non-interactively via SSH_ASKPASS (modules/shell/shell-ssh-sk.nix)
+          # — so agent commits are signed with no human present. gpg itself
+          # is NOT installed (the previous hand-edited `gpg.format=openpgp`
+          # with no user.signingkey was the broken state this replaces).
+          # If signing ever fails (key unplugged, PIN secret missing), git
+          # commit fails loudly — surface it; the documented emergency
+          # escape is `git -c commit.gpgsign=false commit …`.
+          programs.git.settings = {
+            user = {
+              name = "Jacob Alford";
+              email = "github.scouting378@passmail.net";
+              # Absolute path — git passes the value verbatim to
+              # `ssh-keygen -Y sign -f …`.
+              signingkey = "/home/jacob/.ssh/yk_ssh_keys/id_ed25519_sk_nano";
+            };
+            gpg = {
+              format = "ssh";
+              # Local `git log --show-signature` verification; created at
+              # enrollment (runbook step 9).
+              ssh.allowedSignersFile = "/home/jacob/.ssh/allowed_signers";
+            };
+            commit.gpgsign = true;
+            # Preserved from the previously-deployed (hand-extended) git
+            # config so the kitty difftool setup survives HM activation.
+            diff = {
+              tool = "kitty";
+              guitool = "kitty.gui";
+            };
+            difftool = {
+              prompt = false;
+              trustExitCode = true;
+              "kitty".cmd = "kitten diff $LOCAL $REMOTE";
+              "kitty.gui".cmd = "kitten diff $LOCAL $REMOTE";
+            };
           };
 
           programs.starship = {

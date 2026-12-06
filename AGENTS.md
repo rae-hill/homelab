@@ -247,8 +247,14 @@ git commit --no-verify -m "..."
 - `--no-verify` is **not** a license to skip checks — run validation first, then commit.
 - Do not disable or edit the husky hook itself; human commits still rely on it.
 - Usual guardrails apply: only commit when asked, stage specific files, **never run
-  `git push`** (pushing is owner-exclusive — see Shared-repo git safety below), flag
-  secret-bearing files.
+  `git push`** (exception: the top-level T3 supervisor thread, under the owner's
+  standing authorization — see Shared-repo git safety below and the
+  `pushing-to-main` skill), flag secret-bearing files.
+- On the workstation, commits are **SSH-signed** (`gpg.format=ssh`) with the YubiKey
+  5C Nano sk key (`commit.gpgsign=true`; PIN fed non-interactively via SSH_ASKPASS —
+  see `docs/nano-yubikey-ssh-enrollment.md`). Signing needs the nano plugged in. If
+  a commit fails with `ssh-keygen -Y sign failed`, surface it — do not silently work
+  around it; the documented emergency escape is `git -c commit.gpgsign=false commit …`.
 
 ### Shared-repo git safety (multiple agents + worktrees)
 
@@ -257,22 +263,31 @@ human works in the primary checkout. History loss has already happened twice (20
 a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
 --update-head-ok` force-synced the checked-out `main` back to a stale `origin/main`). Rules:
 
-- **Only the owner pushes — agents never run `git push`.** Local `main` (NOT `origin/main`) is
-  the source of truth for all agent work: rebase onto it, land onto it, stop there. After
-  landing, tell the owner plainly that `main` is N commits ahead of `origin/main`; the owner
-  decides when to publish. Agents do not push and do not ask to push. An unpushed `main` is
-  the accepted steady state — what keeps it safe is the `--update-head-ok`/force-refspec ban
-  below, which is what would otherwise let a stale `origin/main` re-anchor local history.
+- **Only the owner and the T3 supervisor push — no one else, ever.** Local `main`
+  (NOT `origin/main`) is the source of truth for all agent work: rebase onto it,
+  land onto it, stop there. The single exception (owner-authorized, 2026-12): the
+  **top-level T3 supervisor thread** — the thread that lands work onto `main` —
+  may run `git push origin main` after completing the pre-push checklist in
+  `.opencode/skills/pushing-to-main/SKILL.md` (worktrees landed/current, validation
+  green on the pushed tree, log reviewed, ff-only, no plaintext secrets). The
+  opencode `git push` permission ask (owner approves) plus the YubiKey touch/PIN
+  auth are the human gates on every push. Subagents and child threads never push
+  and never solicit the ask; after landing they tell the supervisor plainly that
+  `main` is N commits ahead of `origin/main`. An unpushed `main` is the accepted
+  steady state — what keeps it safe is the `--update-head-ok`/force-refspec ban
+  below, which is what would otherwise let a stale `origin/main` re-anchor local
+  history. That ban (and every other bullet here) applies to the supervisor too;
+  the ONLY thing the exception lifts is who may run a fast-forward `git push`.
 - **Merge worktree work by rebasing onto local `main`, then fast-forwarding.** To land a
   worktree's commits: `git rebase --onto <main-tip> <merge-base>` inside the worktree, re-run
   validation on the rebased tree, then `git merge --ff-only <rebased-sha>` from the PRIMARY
   checkout (where `main` is checked out). Never a merge commit, never a direct ref move from a
   linked worktree, never a rewrite of already-landed history.
 - **Every active worktree must be up to date with `main` before a push.** A worktree sitting
-  on a stale `main` base is the divergence window. Before the owner pushes, all active
-  worktrees get rebased onto current `main` (finished work landed or dropped), so the history
-  being published is history every worktree already shares. Agents: keep your worktree rebased
-  onto `main` as it moves, and land or park finished work promptly.
+  on a stale `main` base is the divergence window. Before any push (owner or supervisor),
+  all active worktrees get rebased onto current `main` (finished work landed or dropped), so
+  the history being published is history every worktree already shares. Agents: keep your
+  worktree rebased onto `main` as it moves, and land or park finished work promptly.
 - **Never move a branch that another worktree has checked out.** No `--update-head-ok`, no
   `git branch -f main`, no `git update-ref refs/heads/main` from a linked worktree. To
   unshallow, use plain `git fetch --unshallow` (it touches only remote-tracking refs).
@@ -304,3 +319,4 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
 | `nix-hashes`             | `yarn.lock` changed or "fetchYarnDeps hash is out of date" build error                                                     |
 | `nix-services`           | systemd services, OCI containers, or failure-notifs in `nix-config/`                                                       |
 | `port-assignments`       | Adding/changing ports, firewall rules, or `service-registry.nix`                                                           |
+| `pushing-to-main`        | TOP-LEVEL T3 SUPERVISOR ONLY: publishing local `main` to origin (pre-push checklist, YubiKey auth mechanics, reporting)    |
