@@ -10,11 +10,11 @@
 Each stack has its OWN config format and its OWN Nix entry point. There is no single
 shared MCP file — the "pattern" is a convention plus one declaration per relevant stack.
 
-| Stack                 | Host           | Runs as        | Config mechanism                                                              | Nix entry point                                       | Format                                    |
-| --------------------- | -------------- | -------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------- |
-| **openclaw**          | mini           | jacob (launchd) | Nix-rendered read-only BASE `mcp.json5`, `$include`d by `~/.openclaw/openclaw.json` | `modules/ai/ai-openclaw/service.nix` (`openclawBase`) | JSON5, `servers.<name>`                   |
-| **opencode**          | nixos          | jacob (HM)     | `~/.config/opencode/opencode.json` `mcp.servers`                                | `modules/ai/ai-opencode/mcp.nix`                      | JSON, `mcp.servers.<name>`                |
-| **t3code**            | nixos          | jacob (systemd user) | **inherits opencode** — no separate declaration                          | (none — see §3)                                       | (opencode's)                              |
+| Stack        | Host  | Runs as              | Config mechanism                                                                    | Nix entry point                                       | Format                     |
+| ------------ | ----- | -------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------- | -------------------------- |
+| **openclaw** | mini  | jacob (launchd)      | Nix-rendered read-only BASE `mcp.json5`, `$include`d by `~/.openclaw/openclaw.json` | `modules/ai/ai-openclaw/service.nix` (`openclawBase`) | JSON5, `servers.<name>`    |
+| **opencode** | nixos | jacob (HM)           | `~/.config/opencode/opencode.json` `mcp.servers`                                    | `modules/ai/ai-opencode/mcp.nix`                      | JSON, `mcp.servers.<name>` |
+| **t3code**   | nixos | jacob (systemd user) | **inherits opencode** — no separate declaration                                     | (none — see §3)                                       | (opencode's)               |
 
 **Key consequence:** a server you want on BOTH mini and the workstation must be declared
 TWICE (once in openclaw's `mcp.json5`, once in opencode's `mcp.nix`) — the two configs
@@ -45,7 +45,7 @@ writes — and picks up every `mcp.servers` entry.
 **Do not** add a T3-side MCP declaration. **Do** keep T3's provider settings
 `environment` / `shadowHomePath` EMPTY (a custom environment flips `extendEnv` to false
 and breaks inheritance). Note also that T3 has its OWN separate 1Password integration
-for T3's stored *credentials* (`repos/t3code` → `packages/secret-provider-onepassword`,
+for T3's stored _credentials_ (`repos/t3code` → `packages/secret-provider-onepassword`,
 Settings → Secrets, reads via the `op` CLI on the server machine) — that is unrelated to
 MCP servers and needs no Nix wiring.
 
