@@ -194,6 +194,80 @@
         },
       '');
 
+      # Grafana MCP server for mini — mcp-grafana (nixpkgs-unstable) wrapped
+      # READ-ONLY by flake package `mcp-grafana` (modules/ai/mcp-grafana/package.nix:
+      # --disable-write + curated diagnosis categories + GRAFANA_URL baked in),
+      # giving the gateway dashboards/Prometheus/Loki/Tempo/alerting READ access
+      # for diagnosing production issues. Gated OFF until the owner creates the
+      # `agents-mcp` Grafana service account (Viewer role) and stores the token in
+      # modules/ai/ai-openclaw/secrets/mini.yaml under the key `grafana_sa_token`
+      # — sops-nix FAILS ACTIVATION on a declared secret whose key is missing
+      # from the yaml, so flip this only after the sops key exists. Full
+      # runbook: docs/grafana-mcp.md.
+      grafanaMcpEnabled = false;
+      grafanaMcp = inputs.self.packages.aarch64-darwin.mcp-grafana;
+
+      grafanaMcpJson5 = lib.optionalString grafanaMcpEnabled (indent4 ''
+        // Grafana — mcp-grafana read-only wrapper (flake package modules/ai/
+        // mcp-grafana: --disable-write + curated categories; GRAFANA_URL baked in).
+        // Gated by grafanaMcpEnabled in modules/ai/ai-openclaw/service.nix;
+        // provisioning runbook: docs/grafana-mcp.md. The service-account token
+        // reaches the rendered config only as an env substitution resolved from
+        // the gateway process env (wrapper exports it from sops).
+        "grafana": {
+          command: "${grafanaMcp}/bin/mcp-grafana",
+          env: {
+            GRAFANA_SERVICE_ACCOUNT_TOKEN: "''${GRAFANA_SERVICE_ACCOUNT_TOKEN}",
+          },
+          // Second fence on top of the wrapper's server-side read-only scoping
+          // (--disable-write): the exact 37 tools mcp-grafana v2.3.0 registers
+          // under the wrapper's flags (tools/list verified 2026-12-06). All are
+          // read/diagnosis: dashboard + datasource browsing, PromQL/LogQL/
+          // TraceQL queries, alert rule/silence/routing READS, annotation reads,
+          // docs search, deeplinks, and identity (user_info). Re-enumerate
+          // after a version bump (docs/grafana-mcp.md §Caveats).
+          toolFilter: { include: [
+            "alerting_manage_routing",
+            "alerting_rules_read",
+            "alerting_silences_read",
+            "analyze_loki_labels",
+            "check_datasources_health",
+            "diff_tempo_traces",
+            "generate_deeplink",
+            "get_annotation_tags",
+            "get_annotations",
+            "get_dashboard_by_uid",
+            "get_dashboard_panel_queries",
+            "get_dashboard_property",
+            "get_dashboard_summary",
+            "get_datasource",
+            "get_doc",
+            "get_tempo_trace",
+            "get_tempo_traceql_docs",
+            "list_dashboard_versions",
+            "list_datasources",
+            "list_loki_label_names",
+            "list_loki_label_values",
+            "list_prometheus_label_names",
+            "list_prometheus_label_values",
+            "list_prometheus_metric_metadata",
+            "list_prometheus_metric_names",
+            "list_tempo_attribute_names",
+            "list_tempo_attribute_values",
+            "query_loki_logs",
+            "query_loki_patterns",
+            "query_loki_stats",
+            "query_prometheus",
+            "query_prometheus_histogram",
+            "query_tempo_metrics",
+            "search_dashboards",
+            "search_docs",
+            "search_folders",
+            "user_info",
+          ] },
+        },
+      '');
+
       # Nix-managed BASE config sections, exposed at /etc/openclaw/base (environment.etc
       # below) and pulled into the user-owned ~/.openclaw/openclaw.json via $include.
       # Read-only from openclaw's side: includes admitted through OPENCLAW_INCLUDE_ROOTS
@@ -274,6 +348,7 @@
               toolFilter: { include: ["mail_*"] },
             },
         ${onepasswordMcpJson5}
+        ${grafanaMcpJson5}
           },
         }
         EOF
@@ -353,7 +428,8 @@
         "proton_bridge_username"
         "proton_bridge_password"
       ]
-      ++ lib.optional onepasswordMcpEnabled "op_service_account_token";
+      ++ lib.optional onepasswordMcpEnabled "op_service_account_token"
+      ++ lib.optional grafanaMcpEnabled "grafana_sa_token";
       secretPath = name: config.sops.secrets.${name}.path;
 
       # Waits for sops-install-secrets (boot race with the login agent), seeds the
@@ -428,6 +504,12 @@
           # substitution from this process env. Gated: docs/1password-agent-integration.md.
           export OP_SERVICE_ACCOUNT_TOKEN="$(cat "${secretPath "op_service_account_token"}")"
         ''}
+        ${lib.optionalString grafanaMcpEnabled ''
+          # Grafana service-account token (agents-mcp SA, Viewer role on the augustus
+          # Grafana) — consumed by the "grafana" stdio MCP server in the rendered base
+          # mcp.json5 via env substitution from this process env. Gated: docs/grafana-mcp.md.
+          export GRAFANA_SERVICE_ACCOUNT_TOKEN="$(cat "${secretPath "grafana_sa_token"}")"
+        ''}
 
         exec ${openclaw}/bin/openclaw gateway run
       '';
@@ -437,7 +519,8 @@
         openclaw
         protonMailMcp
       ]
-      ++ lib.optional onepasswordMcpEnabled onepasswordMcpSa;
+      ++ lib.optional onepasswordMcpEnabled onepasswordMcpSa
+      ++ lib.optional grafanaMcpEnabled grafanaMcp;
 
       # Nix-managed base config sections, exposed as /etc/openclaw/base (a symlink into
       # the store) and $included by the user-owned ~/.openclaw/openclaw.json — see
