@@ -213,6 +213,29 @@ in
       inherit mkOidcEndpoint;
     };
 
+    # Browserless fleet-deploy SSH cert flow (docs/morph-deploy-plan.md):
+    # workstation token broker (Kanidm client-credentials) + on-demand
+    # step-ca SSH user certs for the YubiKey nano sk key.
+    deploy = {
+      # Unix socket of the socket-activated token broker on the workstation
+      # (modules/deploy/deploy-token-broker.nix). Group-locked; mints one
+      # fresh OIDC client-credentials token per connection (step-ca enforces
+      # single-use tokens, so there is deliberately no cache).
+      tokenSocketPath = "/run/deploy-token-broker/token.sock";
+      # Principals stamped into every deploy SSH user cert by the step-ca
+      # `kanidm-deploy` provisioner template (templateData). jacob logs into
+      # augustus/cicero/praeconinus/nixos/mini; admin into aedilis. One cert
+      # covers the fleet (sshd accepts any listed principal).
+      sshPrincipals = [
+        "jacob"
+        "admin"
+      ];
+      # Default key certified for deploys: the YubiKey 5C Nano sk key
+      # (docs/nano-yubikey-ssh-enrollment.md). Runtime-parameterized
+      # (--key / DEPLOY_SSH_CERT_KEY) — the file need not exist at eval time.
+      skKeyPath = "/home/jacob/.ssh/yk_ssh_keys/id_ed25519_sk_nano";
+    };
+
     # Kanidm POSIX (unix) identity provisioning. Kanidm uses a single
     # `gidnumber` per account/group that doubles as the UID for persons. We
     # allocate EXPLICIT numbers (rather than Kanidm's dynamic range) so UID/GID
@@ -349,6 +372,12 @@ in
         subdomain = "ca";
         domain = mkDomain "ca";
         clientId = "step-ca";
+        # Dedicated Kanidm M2M oauth2 client for the browserless deploy flow
+        # (OIDC client-credentials grant -> step-ca `kanidm-deploy` provisioner).
+        # Separate from `clientId` above (the interactive browser flow) so the
+        # M2M secret never touches the human login client. See
+        # docs/morph-deploy-plan.md §3/§6.
+        deployClientId = "step-deploy";
         port = 443;
       };
 

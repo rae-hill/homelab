@@ -92,6 +92,13 @@
           (
             pkgs:
             config.constants.shell.checkScriptText pkgs {
+              name = "deploy";
+              text = builtins.readFile ./scripts/deploy.sh;
+            }
+          )
+          (
+            pkgs:
+            config.constants.shell.checkScriptText pkgs {
               name = "husky-pre-push";
               text = builtins.readFile ./.husky/pre-push;
               shell = "sh";
@@ -150,6 +157,10 @@
                   sops
                   age
                   nixfmt
+                  # Fleet deployment dispatcher (scripts/deploy.sh -> morph for
+                  # the remote NixOS hosts; docs/morph-deploy-plan.md). morph
+                  # 1.8.0 is packaged in nixpkgs-26.05 (pkgs/by-name/mo/morph).
+                  morph
                   # TypeScript/Node development
                   dprint
                   nodejs_26
@@ -239,6 +250,18 @@
                   # flake.lintedShellScripts above; CI runs the file directly).
                   command = ''
                     exec "${self}/scripts/e2e.sh" "$@"
+                  '';
+                }
+                {
+                  name = "deploy";
+                  help = "Deploy <host|all|list> (morph for remote NixOS, local rebuild for nixos, ssh+darwin-rebuild for mini); gates on a fresh deploy SSH cert; extra args pass through to morph";
+                  # Dispatcher lives in scripts/deploy.sh (linted via
+                  # flake.lintedShellScripts above). PRJ_ROOT (devshell) keeps
+                  # morph/getFlake pointed at the live git checkout, not the
+                  # store copy of the script. Authorization + checklists:
+                  # .opencode/skills/deploying-hosts/SKILL.md.
+                  command = ''
+                    exec "${self}/scripts/deploy.sh" "$@"
                   '';
                 }
                 {

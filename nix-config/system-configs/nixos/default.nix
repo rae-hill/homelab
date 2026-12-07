@@ -12,6 +12,7 @@ in
     ./security.nix
     ./system.nix
     ./programs.nix
+    ./deploy.nix
   ];
 
   flake.nixosConfigurations.nixos = inputs.nixpkgs.lib.nixosSystem {
@@ -53,12 +54,15 @@ in
       nixos.homelab-service-apphost
       nixos.opencode
       nixos.t3code
+      nixos.deploy-token-broker
+      nixos.deploy-ssh-cert
 
       nixos.host-nixos-hardware
       nixos.host-nixos-filesystems
       nixos.host-nixos-security
       nixos.host-nixos-system
       nixos.host-nixos-programs
+      nixos.host-nixos-deploy
       ./sops.nix
 
       { networking.hostName = "nixos"; }

@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# deploy — unified fleet deployment dispatcher (docs/morph-deploy-plan.md).
+#
+#   deploy <host|all|list> [extra args -> morph]
+#
+#   morph hosts (remote NixOS): aedilis augustus cicero praeconinus
+#   nixos:  local nixos-rebuild switch (workstation itself)
+#   mini:   ssh + darwin-rebuild ON mini (morph has no nix-darwin support);
+#           mini pulls origin/main — push landed work first.
+#   all:    morph fleet in tag order (dns→idm→ca→app), then nixos, then mini.
+#
+# Before any remote operation the dispatcher gates on a fresh SSH user cert
+# (deploy-ssh-cert: needs-renewal check → broker token → step ssh certificate;
+# on-demand issuance, nothing long-lived at rest).
+#
+# sudo (plan §9): interactive TTYs get morph --passwd automatically; the T3
+# supervisor passes --passcmd 'cat <request_secret file>' explicitly. No
+# NOPASSWD anywhere. Legacy flake.nix remote-build-* commands remain available
+# until morph is proven (docs/deploy-runbook.md rollback notes).
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: deploy <host|all|list> [extra args -> morph]
+
+hosts:
+  aedilis | augustus | cicero | praeconinus   morph (remote NixOS)
+  nixos                                       local nixos-rebuild switch
+  mini                                        ssh + darwin-rebuild (on mini)
+  all                                         fleet (tag order) + nixos + mini
+
+examples:
+  deploy augustus                        # TTY: morph --passwd added for you
+  deploy augustus --passwd               # human, explicit
+  deploy augustus --passcmd 'cat /tmp/sudo-pass'   # supervisor one-shot
+  deploy all --dry-run                   # eval+print only (morph global flag)
+
+env:
+  DEPLOY_SKIP_CERT=1   skip the cert freshness gate (migration/emergency only)
+  PRJ_ROOT             repo root (devshell sets it; else derived from script path)
+EOF
+}
+
+die() {
+  echo "deploy: $*" >&2
+  exit 1
+}
+
+REPO_ROOT="${PRJ_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+FLEET="$REPO_ROOT/deploy/fleet.nix"
+
+# nix/morph evaluate the COMMITTED git tree (builtins.getFlake in fleet.nix);
+# a nix-store copy of this script (devshell exec via ${self}) has no .git.
+git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1 ||
+  die "not running from a git checkout (REPO_ROOT=$REPO_ROOT) — run from the devshell inside the repo"
+
+ensure_cert() {
+  if [[ "${DEPLOY_SKIP_CERT:-0}" == "1" ]]; then
+    echo "deploy: DEPLOY_SKIP_CERT=1 — skipping the cert freshness gate" >&2
+    return 0
+  fi
+  local helper
+  if command -v deploy-ssh-cert >/dev/null 2>&1; then
+    helper="deploy-ssh-cert"
+  else
+    echo "deploy: deploy-ssh-cert not on PATH — building it from the flake" >&2
+    helper="$(nix build --no-link --print-out-paths \
+      "$REPO_ROOT#nixosConfigurations.nixos.config.services.deploy-ssh-cert.package")/bin/deploy-ssh-cert"
+  fi
+  "$helper" || die "SSH cert issuance failed — see docs/deploy-runbook.md (enrollment/broker/provisioning state)"
+}
+
+has_sudo_flag() {
+  local a
+  for a in "$@"; do
+    case "$a" in
+      --passwd | --passcmd) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+morph_deploy() { # <on-glob|""> [extra morph args...]
+  local on="$1"
+  shift
+  local -a args=(deploy "$FLEET" switch)
+  if [[ -n "$on" ]]; then
+    args+=(--on "$on")
+  fi
+  # Humans at a TTY get the interactive sudo prompt; agents/supervisors pass
+  # --passcmd explicitly (deploying-hosts skill). Never NOPASSWD (plan §9).
+  if ! has_sudo_flag "$@" && [[ -t 0 && -t 2 ]]; then
+    args+=(--passwd)
+  fi
+  args+=("$@")
+  (
+    cd "$REPO_ROOT"
+    morph "${args[@]}"
+  )
+}
+
+deploy_nixos() {
+  echo "deploy: workstation (nixos) — local nixos-rebuild switch" >&2
+  (
+    cd "$REPO_ROOT"
+    nixos-rebuild switch --flake ".#nixos"
+  )
+}
+
+deploy_mini() {
+  echo "deploy: mini — darwin-rebuild over ssh; mini pulls origin/main," >&2
+  echo "deploy:   so pushed state is what lands (supervisor: push BEFORE mini)" >&2
+  ssh jacob@mini.plato-splunk.media \
+    'set -e; cd ~/git/homelab && git pull --ff-only && darwin-rebuild switch --flake ".#mini"'
+}
+
+target="${1:-}"
+if [[ $# -gt 0 ]]; then shift; fi
+
+case "$target" in
+  "" | -h | --help | help)
+    usage
+    exit 0
+    ;;
+  list)
+    echo "morph hosts: aedilis augustus cicero praeconinus"
+    echo "local:       nixos"
+    echo "darwin/ssh:  mini"
+    echo "aggregate:   all   (fleet in tag order: aedilis augustus cicero praeconinus, then nixos, mini)"
+    ;;
+  all)
+    ensure_cert
+    morph_deploy "" "$@"
+    deploy_nixos
+    deploy_mini
+    ;;
+  nixos)
+    deploy_nixos
+    ;;
+  mini)
+    ensure_cert
+    deploy_mini
+    ;;
+  aedilis | augustus | cicero | praeconinus)
+    ensure_cert
+    morph_deploy "$target" "$@"
+    ;;
+  *)
+    usage >&2
+    die "unknown host: $target"
+    ;;
+esac

@@ -5,6 +5,7 @@
     imports = with inputs.self.modules.nixos; [
       kanidm-catalog
       kanidm-service
+      kanidm-deploy-client
     ];
   };
 }

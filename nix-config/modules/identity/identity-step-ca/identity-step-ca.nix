@@ -254,6 +254,52 @@ in
                   defaultUserSSHCertDuration = "2h";
                 };
               }
+              # Browserless M2M deploy provisioner (docs/morph-deploy-plan.md).
+              # Consumes Kanidm client-credentials tokens (RFC 9068 JWTs: sub
+              # set, NO email/groups/azp) from the workstation token broker.
+              # Deliberate differences from the interactive `kanidm` entry:
+              #   - clientSecret "": step-ca never uses it for validation
+              #     (JWKS-only, oidc.go:80/214-298); only step-cli's browser
+              #     flow reads it. Empty => no secret material on cicero.
+              #   - no listenAddress/domains/groups/admins: CC tokens have no
+              #     email (domains filter skipped, oidc.go:231), no groups
+              #     (setting `groups` would fail-closed every token,
+              #     oidc.go:246-259); empty `admins` pins the non-admin path
+              #     to USER certs only (oidc.go:450-454) — no host certs.
+              #   - custom SSH template: with email absent step-ca would render
+              #     NIL principals (oidc.go:396-402 + DefaultTemplate), so the
+              #     fixed principal list comes from templateData (merged
+              #     top-level into the template data map, ssh_options.go:113-126;
+              #     PascalCase keys per crypto/sshutil/templates.go:6-19).
+              #     The fleet ssh user policy (allow principal "*") still applies.
+              {
+                type = "OIDC";
+                name = "kanidm-deploy";
+                clientID = svc.deployClientId;
+                clientSecret = "";
+                configurationEndpoint = c.idm.mkOidcEndpoint svc.deployClientId;
+                claims = {
+                  enableSSHCA = true;
+                  defaultUserSSHCertDuration = "2h";
+                  maxUserSSHCertDuration = "8h";
+                };
+                options.ssh = {
+                  # DefaultTemplate shape (crypto/sshutil/templates.go:182-189);
+                  # .CriticalOptions may be absent from the data map (renders null).
+                  template = ''
+                    {
+                      "type": {{ toJson .Type }},
+                      "keyId": {{ toJson .KeyID }},
+                      "principals": {{ toJson .Principals }},
+                      "extensions": {{ toJson .Extensions }},
+                      "criticalOptions": {{ toJson .CriticalOptions }}
+                    }
+                  '';
+                  templateData = {
+                    Principals = c.deploy.sshPrincipals;
+                  };
+                };
+              }
               {
                 type = "JWK";
                 name = "augustus.${c.baseDomain}";
