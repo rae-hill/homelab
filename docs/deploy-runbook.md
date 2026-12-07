@@ -184,11 +184,11 @@ deploy all        # morph tag order: aedilis(dns) → augustus(idm) → cicero(c
 
 ## Rollback / failure notes
 
-| Situation | Action |
-| --- | --- |
-| morph misbehaves | Legacy `remote-build-<host>` devshell commands are untouched and keep working (they use the same ssh identity — keep a valid cert via `deploy-ssh-cert`) |
-| Broker dead / secret wrong | `systemctl restart deploy-token-broker.socket`; `journalctl -u 'deploy-token-broker@*.service'`; re-check Phase 1–2 (secret equal on both ends) |
-| Cert expired mid-session | Established connections survive (cert checked at auth only); run `deploy-ssh-cert` and reconnect |
-| Broker + cert both unavailable, deploy urgent | Emergency interactive path: `step ssh login --provisioner kanidm <host>` (browser OIDC — the OLD flow, intentionally left working) |
-| Revert everything | Revert the branch commits; deploy augustus (kanidm-provision `autoRemove = true` deletes the `step-deploy` client when its declaration disappears), cicero (provisioner gone), nixos (broker/helper gone); HM generation rollback restores the old ssh config |
-| Bad activation on a host | morph stops the fleet on a failed health check; roll back that host: `ssh <host> sudo nixos-rebuild switch --rollback` (or the generation picker in `/nix/var/nix/profiles/system`) |
+| Situation                                     | Action                                                                                                                                                                                                                                                        |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| morph misbehaves                              | Legacy `remote-build-<host>` devshell commands are untouched and keep working (they use the same ssh identity — keep a valid cert via `deploy-ssh-cert`)                                                                                                      |
+| Broker dead / secret wrong                    | `systemctl restart deploy-token-broker.socket`; `journalctl -u 'deploy-token-broker@*.service'`; re-check Phase 1–2 (secret equal on both ends)                                                                                                               |
+| Cert expired mid-session                      | Established connections survive (cert checked at auth only); run `deploy-ssh-cert` and reconnect                                                                                                                                                              |
+| Broker + cert both unavailable, deploy urgent | Emergency interactive path: `step ssh login --provisioner kanidm <host>` (browser OIDC — the OLD flow, intentionally left working)                                                                                                                            |
+| Revert everything                             | Revert the branch commits; deploy augustus (kanidm-provision `autoRemove = true` deletes the `step-deploy` client when its declaration disappears), cicero (provisioner gone), nixos (broker/helper gone); HM generation rollback restores the old ssh config |
+| Bad activation on a host                      | morph stops the fleet on a failed health check; roll back that host: `ssh <host> sudo nixos-rebuild switch --rollback` (or the generation picker in `/nix/var/nix/profiles/system`)                                                                           |

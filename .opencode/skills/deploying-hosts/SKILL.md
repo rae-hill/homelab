@@ -83,6 +83,7 @@ never a standing grant**:
    `--ask-sudo-password`).
 3. `shred -u <secret-file>` immediately after; never `cat` it to output,
    never reuse across sessions.
+
 - Humans at a TTY just run `deploy <host>` (morph `--passwd` is added
   automatically when stdin/stderr are TTYs and no sudo flag was given).
 - **NOPASSWD sudo is NOT configured anywhere and must not be added** without
