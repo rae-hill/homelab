@@ -34,7 +34,26 @@ let
   self = builtins.getFlake (toString ./..);
 
   hostCfg = name: self.nixosConfigurations.${name};
-  hostArgs = name: (hostCfg name)._module.args;
+  # The flake's per-host module list, exposed by nixpkgs 26.05's eval-config
+  # (nixos/lib/eval-config.nix:118-130 modulesModule). NOTE: specialArgs are
+  # NOT part of _module.args (they are externally-provided module args), so
+  # `inputs`/`pkgs-unstable` are reconstructed below — identical expressions to
+  # every system-configs/<host>/default.nix, hence identical values.
+  hostModules = name: (hostCfg name)._module.args.modules;
+
+  # flake.nix's outputs bind `outputs = { self, ... }@inputs`, so the internal
+  # `inputs` = the locked input flakes + self. getFlake exposes the locked
+  # inputs as `.inputs`; adding self reconstructs the exact attrset.
+  inputs = self.inputs // {
+    inherit self;
+  };
+
+  mkPkgsUnstable =
+    system:
+    import inputs.nixpkgs-unstable {
+      inherit system;
+      config.allowUnfree = true;
+    };
 
   # Per-host morph entry: the flake's exact modules + args + pkgs, plus the
   # deployment metadata morph needs. The generic post-activation health check
@@ -48,24 +67,37 @@ let
       buildOnly ? false,
       substituteOnDestination ? false,
     }:
+    let
+      system = (hostCfg name).pkgs.stdenv.hostPlatform.system;
+    in
     {
-      imports = (hostArgs name).modules ++ [
+      imports = hostModules name ++ [
         (
-          { lib, ... }:
+          { ... }:
           {
-            # The flake's specialArgs, verbatim (modules here take `inputs` /
-            # `pkgs-unstable` as module args — same values as the flake eval).
-            _module.args = {
-              inputs = (hostArgs name).inputs;
-              pkgs-unstable = (hostArgs name)."pkgs-unstable";
-            };
+            # `pkgs-unstable` per host system (praeconinus is aarch64-linux),
+            # identical to the flake's specialArgs construction. Config-level
+            # `_module.args` is safe for it (value depends only on `system`,
+            # never back on this config). `inputs` must NOT be provided this
+            # way: modules like desktop-restic use `inputs.self.modules…` in
+            # their IMPORTS lists, which are expanded before any config
+            # exists — resolving `inputs` through config._module.args then
+            # cycles (config → imports → inputs → config). `inputs` therefore
+            # comes from network.specialArgs below (externally provided, same
+            # for every host — it is the same flake).
+            _module.args.pkgs-unstable = mkPkgsUnstable system;
 
-            # Same nixpkgs (per-host system: praeconinus is aarch64-linux) and
-            # the platform morph's evaluator must be told explicitly (it
+            # The platform morph's evaluator must be told explicitly (it
             # evaluates with system = null; the flake passes `system =` to
-            # nixosSystem, which never lands in _module.args.modules).
-            nixpkgs.pkgs = (hostCfg name).pkgs;
-            nixpkgs.hostPlatform = (hostCfg name).pkgs.stdenv.hostPlatform.system;
+            # nixosSystem, which turns it into this same assignment). pkgs is
+            # deliberately NOT injected as an external instance: hosts set
+            # nixpkgs.config/overlays in their own modules, and the nixpkgs
+            # module asserts against mixing those with an externally created
+            # pkgs. Each host therefore constructs its pkgs exactly like the
+            # flake eval does (same nixpkgs source via network.evalConfig,
+            # same overlays/config modules) — identical value, identical
+            # toplevel.
+            nixpkgs.hostPlatform = system;
 
             deployment = {
               inherit
@@ -94,9 +126,25 @@ let
 in
 {
   network = {
-    # Pin morph's evaluator (lib, eval-config.nix, runCommand) to OUR
-    # nixpkgs-26.05 — not morph's bundled default (data/eval-machines.nix head).
-    pkgs = (hostCfg "nixos").pkgs;
+    # Pin morph's evaluator to OUR nixpkgs-26.05 (data/eval-machines.nix head):
+    # lib + eval-config.nix + phase-2 runCommand all come from the same
+    # nixpkgs source the flake evaluates with. Deliberately NOT setting
+    # network.pkgs: eval-machines would mkDefault it into every host's
+    # nixpkgs.pkgs, tripping the "externally created instance" assertion for
+    # hosts that set nixpkgs.config/overlays (augustus, nixos, aedilis, …).
+    lib = (hostCfg "nixos").lib;
+    # inputs.nixpkgs.outPath, NOT pkgs.path: the latter is a fingerprinted
+    # wrapper path that is never materialized in the store ("path is not
+    # valid" at eval); the input's outPath is the real nixpkgs-26.05 source
+    # the flake's pkgs are built from.
+    evalConfig = "${inputs.nixpkgs.outPath}/nixos/lib/eval-config.nix";
+    runCommand = (hostCfg "nixos").pkgs.runCommand;
+    # Externally-provided module args (eval-machines passes these straight to
+    # eval-config, like nixosSystem's specialArgs). `inputs` MUST live here,
+    # not in config._module.args — see the mkHost comment. Same attrset for
+    # every host: it is the same flake; only pkgs-unstable is per-host and
+    # lives in each host's shim module.
+    specialArgs = { inherit inputs; };
     description = "Homelab NixOS fleet (docs/morph-deploy-plan.md)";
     # Deploy-order constraints (docs/morph-deploy-plan.md §8):
     #   dns  aedilis FIRST — Technitium records must exist before any host
