@@ -30,8 +30,14 @@
 # deploying (same semantics as every other nix command in this repo).
 let
   # Repo root (this file lives in deploy/). Legacy (non-flake) evaluation keeps
-  # the original path, so getFlake resolves the repo's git tree.
-  self = builtins.getFlake (toString ./..);
+  # the original path. The git+file:// flakeref is REQUIRED (vs a plain path):
+  # a plain-path getFlake carries no git metadata in this nix version, so
+  # `self.rev` would be absent and homelab-api's dirty-tree deploy guard
+  # (modules/homelab/homelab-api/systemd-service.nix) would throw even on a
+  # clean tree. git+file:// mirrors flake-CLI semantics: clean tree → .rev
+  # (HEAD), dirty tree → .dirtyRev and no .rev → the guard blocks the deploy,
+  # exactly as intended.
+  self = builtins.getFlake ("git+file://" + toString ./..);
 
   hostCfg = name: self.nixosConfigurations.${name};
   # The flake's per-host module list, exposed by nixpkgs 26.05's eval-config
