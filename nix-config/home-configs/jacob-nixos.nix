@@ -41,6 +41,17 @@ in
         }:
         let
           identityAgent = "/run/user/1000/ssh-agent";
+          # Server-fleet identity: the YubiKey 5C Nano sk key (enrollment:
+          # docs/nano-yubikey-ssh-enrollment.md) + its short-lived step-ca SSH
+          # user certificate, issued on demand by `deploy-ssh-cert`
+          # (modules/deploy/deploy-ssh-cert.nix, docs/morph-deploy-plan.md).
+          # Replaces BOTH the retired yk1/yk3 static key files AND the
+          # interactive `step ssh proxycommand` browser-OIDC flow. A missing
+          # cert file never hard-fails ssh: OpenSSH 10.6p2 ignores an absent
+          # CertificateFile and offers the plain key (verified locally), which
+          # cert-only servers simply reject.
+          nanoSkKey = "~/.ssh/yk_ssh_keys/id_ed25519_sk_nano";
+          nanoSkCert = "${nanoSkKey}-cert.pub";
           vivaldi-nvidia = pkgs.vivaldi.override {
             commandLineArgs = [
               "--ozone-platform=x11"
@@ -173,21 +184,24 @@ in
                 user = "admin";
                 addKeysToAgent = "yes";
                 forwardAgent = true;
-                identityFile = "~/.ssh/yk_ssh_keys/id_ed25519_sk";
+                identityFile = nanoSkKey;
+                certificateFile = nanoSkCert;
               };
               "aedilis.neko-bicolor.ts.net" = {
                 inherit identityAgent;
                 user = "admin";
                 addKeysToAgent = "yes";
                 forwardAgent = true;
-                identityFile = "~/.ssh/yk_ssh_keys/id_ed25519_sk";
+                identityFile = nanoSkKey;
+                certificateFile = nanoSkCert;
               };
               "augustus.plato-splunk.media" = {
                 inherit identityAgent;
                 user = "jacob";
                 forwardAgent = true;
                 userKnownHostsFile = "~/.step/known_hosts";
-                proxyCommand = "step ssh proxycommand %r %h %p --provisioner \"kanidm\"";
+                identityFile = nanoSkKey;
+                certificateFile = nanoSkCert;
                 identitiesOnly = false;
               };
               "cicero.plato-splunk.media" = {
@@ -195,7 +209,8 @@ in
                 user = "jacob";
                 forwardAgent = true;
                 userKnownHostsFile = "~/.step/known_hosts";
-                proxyCommand = "step ssh proxycommand %r %h %p --provisioner \"kanidm\"";
+                identityFile = nanoSkKey;
+                certificateFile = nanoSkCert;
                 identitiesOnly = false;
               };
               "mini.plato-splunk.media" = {
@@ -203,15 +218,23 @@ in
                 user = "jacob";
                 forwardAgent = true;
                 userKnownHostsFile = "~/.step/known_hosts";
-                proxyCommand = "step ssh proxycommand %r %h %p --provisioner \"kanidm\"";
+                identityFile = nanoSkKey;
+                certificateFile = nanoSkCert;
                 identitiesOnly = false;
               };
+              # Catch-all for step-CA-managed hosts (the `step ssh config`
+              # pattern): check-host verifies the server's HOST certificate
+              # against ~/.step/known_hosts, and the nano sk key + its
+              # deploy cert are offered. The former proxyCommand here ran the
+              # interactive browser-OIDC login on EVERY such connection —
+              # removed with the browserless flow (docs/morph-deploy-plan.md).
               "exec \"step ssh check-host %h\"" = {
                 inherit identityAgent;
                 user = "jacob";
                 forwardAgent = true;
                 userKnownHostsFile = "~/.step/known_hosts";
-                proxyCommand = "step ssh proxycommand %r %h %p --provisioner \"kanidm\"";
+                identityFile = nanoSkKey;
+                certificateFile = nanoSkCert;
                 identitiesOnly = false;
               };
               "augustus.neko-bicolor.ts.net" = {
@@ -219,31 +242,32 @@ in
                 user = "jacob";
                 addKeysToAgent = "yes";
                 forwardAgent = true;
-                identityFile = "~/.ssh/yk_ssh_keys/id_ed25519_sk_yk3_backup";
+                identityFile = nanoSkKey;
+                certificateFile = nanoSkCert;
               };
               "cicero.neko-bicolor.ts.net" = {
                 inherit identityAgent;
                 user = "jacob";
                 addKeysToAgent = "yes";
                 forwardAgent = true;
-                identityFile = "~/.ssh/yk_ssh_keys/id_ed25519_sk_yk3_backup";
+                identityFile = nanoSkKey;
+                certificateFile = nanoSkCert;
               };
               "praeconinus.neko-bicolor.ts.net" = {
                 inherit identityAgent;
                 user = "jacob";
                 addKeysToAgent = "yes";
                 forwardAgent = true;
-                identityFile = [
-                  "~/.ssh/yk_ssh_keys/id_ed25519_sk"
-                  # "~/.ssh/yk_ssh_keys/id_ed25519_sk_yk3_backup"
-                ];
+                identityFile = nanoSkKey;
+                certificateFile = nanoSkCert;
               };
               "mini.neko-bicolor.ts.net" = {
                 inherit identityAgent;
                 user = "jacob";
                 addKeysToAgent = "yes";
                 forwardAgent = true;
-                identityFile = "~/.ssh/yk_ssh_keys/id_ed25519_sk";
+                identityFile = nanoSkKey;
+                certificateFile = nanoSkCert;
               };
               "github.com" = {
                 user = "git";
