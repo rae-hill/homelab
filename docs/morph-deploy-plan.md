@@ -30,12 +30,12 @@ socket-activated token broker on the workstation, and drive fleet deploys with
 The owner's preferred option (a) — certify the existing YubiKey 5C Nano
 `sk-ssh-ed25519@openssh.com` key — is fully supported end to end:
 
-| Layer | Evidence (vendored, pinned tags) |
-| --- | --- |
-| step-cli parses sk `.pub` files like any other | `repos/step-cli/command/ssh/certificate.go:318-334` — `--sign` mode reads the pubkey file via `ssh.ParseAuthorizedKey` (x/crypto/ssh supports `sk-ssh-ed25519@openssh.com`) |
-| step-ca accepts sk pubkeys for signing | `repos/step-ca/authority/provisioner/sign_ssh_options.go:359-383` — `sshDefaultPublicKeyValidator` rejects only DSA and RSA < 2048; **all other key types (incl. sk) pass** via the `default:` branch |
-| cert signing handles the sk cert algorithm | `repos/crypto/sshutil/certificate.go:84-129` — signs `cert.Marshal()`; x/crypto/ssh derives `sk-ssh-ed25519-cert-v01@openssh.com` from the key type. `repos/crypto/sshutil/sshutil.go:40-80` (`cryptoSKPublicKey`) shows explicit sk-key support in go.step.sm/crypto |
-| runtime signing works headless | key is `no-touch-required` + `verify-required` (`docs/nano-yubikey-ssh-enrollment.md`): every signature needs only the FIDO2 PIN, fed non-interactively by `SSH_ASKPASS` → `ssh-sk-askpass` (`nix-config/modules/shell/shell-ssh-sk.nix`, landed) — for owner shells and agent shells alike |
+| Layer                                          | Evidence (vendored, pinned tags)                                                                                                                                                                                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| step-cli parses sk `.pub` files like any other | `repos/step-cli/command/ssh/certificate.go:318-334` — `--sign` mode reads the pubkey file via `ssh.ParseAuthorizedKey` (x/crypto/ssh supports `sk-ssh-ed25519@openssh.com`)                                                                                                                 |
+| step-ca accepts sk pubkeys for signing         | `repos/step-ca/authority/provisioner/sign_ssh_options.go:359-383` — `sshDefaultPublicKeyValidator` rejects only DSA and RSA < 2048; **all other key types (incl. sk) pass** via the `default:` branch                                                                                       |
+| cert signing handles the sk cert algorithm     | `repos/crypto/sshutil/certificate.go:84-129` — signs `cert.Marshal()`; x/crypto/ssh derives `sk-ssh-ed25519-cert-v01@openssh.com` from the key type. `repos/crypto/sshutil/sshutil.go:40-80` (`cryptoSKPublicKey`) shows explicit sk-key support in go.step.sm/crypto                       |
+| runtime signing works headless                 | key is `no-touch-required` + `verify-required` (`docs/nano-yubikey-ssh-enrollment.md`): every signature needs only the FIDO2 PIN, fed non-interactively by `SSH_ASKPASS` → `ssh-sk-askpass` (`nix-config/modules/shell/shell-ssh-sk.nix`, landed) — for owner shells and agent shells alike |
 
 Option (b) (dedicated software keypair) was rejected: a plaintext deploy key on
 disk is strictly weaker than a hardware-backed key whose private half never
@@ -85,7 +85,7 @@ All line refs are `repos/step-ca` @ v0.29.0 (= nixpkgs-26.05 pin) and
 
 - With `email` present (interactive flow): principals come from
   `GetIdentity(email)` (the `*.user` provisioner option).
-- With `email` **empty** (client-credentials): 
+- With `email` **empty** (client-credentials):
   `data = sshutil.CreateTemplateData(sshutil.UserCert, claims.Subject, nil)` —
   KeyID = token `sub`, **Principals = nil** (`oidc.go:396-402`). The default
   template (`repos/crypto/sshutil/templates.go:182-189`) would render
@@ -141,7 +141,7 @@ dropped (cited above).
 step-ca **never uses** the OIDC provisioner's `clientSecret` for validation
 (token checks are pure JWKS; `oidc.go:80`: "ClientSecret is mandatory, but it
 can be an empty string"; the only references are config round-trips,
-`authority/provisioners.go:918,1070`). It exists for the *interactive*
+`authority/provisioners.go:918,1070`). It exists for the _interactive_
 step-cli flow, which fetches provisioner details from the CA and passes
 `--client-secret` to `step oauth`
 (`repos/step-cli/utils/cautils/token_generator.go:144-147`). The M2M flow gets
@@ -238,15 +238,15 @@ writes <key>-cert.pub (state path = next to the key file)
 Modeled on `provisioners-technitium/token.nix` (see §3.3 for the one
 deviation):
 
-| Property | Value |
-| --- | --- |
-| Socket | `/run/deploy-token-broker/token.sock`, `Accept=yes`, mode 0660, user `deploy-token-broker`, group `deploy-token-broker` |
-| Group members | `jacob` only (owner + agents run as jacob) |
-| Per-connection unit | `deploy-token-broker@.service`, `Type=oneshot`, dedicated system user `deploy-token-broker`, stdin/stdout on the socket, stderr→journal |
-| Secret | sops `step_deploy_oidc_client_secret` (Kanidm basic secret), file owner `deploy-token-broker` 0400 — **only the broker reads it**; consumers get tokens, never the secret |
-| Mint | `curl` POST `${idm.url}/oauth2/token`, `grant_type=client_credentials`, HTTP Basic header fed via `curl --config` on stdin (secret never on argv — the technitium `api_call` trick, `provisioners-technitium/lib.nix:55-70`) |
-| Cache | **none** — fresh token per connection (step-ca single-use, §3.3) |
-| Consumer read | `socat - UNIX-CONNECT:<sock>` (same as technitium provisioning units) |
+| Property            | Value                                                                                                                                                                                                                        |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Socket              | `/run/deploy-token-broker/token.sock`, `Accept=yes`, mode 0660, user `deploy-token-broker`, group `deploy-token-broker`                                                                                                      |
+| Group members       | `jacob` only (owner + agents run as jacob)                                                                                                                                                                                   |
+| Per-connection unit | `deploy-token-broker@.service`, `Type=oneshot`, dedicated system user `deploy-token-broker`, stdin/stdout on the socket, stderr→journal                                                                                      |
+| Secret              | sops `step_deploy_oidc_client_secret` (Kanidm basic secret), file owner `deploy-token-broker` 0400 — **only the broker reads it**; consumers get tokens, never the secret                                                    |
+| Mint                | `curl` POST `${idm.url}/oauth2/token`, `grant_type=client_credentials`, HTTP Basic header fed via `curl --config` on stdin (secret never on argv — the technitium `api_call` trick, `provisioners-technitium/lib.nix:55-70`) |
+| Cache               | **none** — fresh token per connection (step-ca single-use, §3.3)                                                                                                                                                             |
+| Consumer read       | `socat - UNIX-CONNECT:<sock>` (same as technitium provisioning units)                                                                                                                                                        |
 
 Nix: `nix-config/modules/deploy/deploy-token-broker.nix`
 (`services.deploy-token-broker.*`), wired for the `nixos` host in
@@ -350,9 +350,9 @@ semantics as every other nix command here (commit before deploying).
 
 - `~/.ssh/config` is honored in full (OpenSSH reads it by default; morph adds
   `-F` only when `SSH_CONFIG_FILE` is set) ⇒ our `IdentityFile` (nano sk key)
-  + `CertificateFile` (issued cert) entries are used for every morph
-  connection. Go's x/crypto/ssh cannot sign with FIDO2 keys — shelling out
-  sidesteps that entirely.
+  - `CertificateFile` (issued cert) entries are used for every morph
+    connection. Go's x/crypto/ssh cannot sign with FIDO2 keys — shelling out
+    sidesteps that entirely.
 - `SSH_ASKPASS`/`SSH_ASKPASS_REQUIRE=force` (HM session vars) are inherited by
   the ssh child ⇒ PIN fed non-interactively; `no-touch-required` ⇒ no touch.
   Empirically verified on the workstation (OpenSSH 10.6p2): a **missing**
@@ -393,14 +393,14 @@ covering all six hosts, with morph used for the four remote NixOS servers.
 
 ## 8. Deployment topology
 
-| Host | User | Target (morph) | Mechanism | Tag/order |
-| --- | --- | --- | --- | --- |
-| aedilis | admin | `aedilis.neko-bicolor.ts.net` | morph | `dns` (FIRST — Technitium records must precede any vhost/ACME changes, `docs/openclaw-mini-progress.md` 2026-11-09 lesson) |
-| augustus | jacob | `augustus.plato-splunk.media` | morph | `idm` (before cicero — Kanidm client must exist before step-ca Init, §3.6) |
-| cicero | jacob | `cicero.plato-splunk.media` | morph | `ca` |
-| praeconinus | jacob | `praeconinus.neko-bicolor.ts.net` | morph (aarch64-linux cross-eval; build on workstation, push) | `app` |
-| nixos | jacob | localhost | `nixos-rebuild switch --flake .#nixos` (dispatcher; sudo interactive) | after fleet |
-| mini | jacob | `mini.plato-splunk.media` | ssh → `cd ~/git/homelab && git pull --ff-only && darwin-rebuild switch --flake .#mini` | last |
+| Host        | User  | Target (morph)                    | Mechanism                                                                              | Tag/order                                                                                                                  |
+| ----------- | ----- | --------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| aedilis     | admin | `aedilis.neko-bicolor.ts.net`     | morph                                                                                  | `dns` (FIRST — Technitium records must precede any vhost/ACME changes, `docs/openclaw-mini-progress.md` 2026-11-09 lesson) |
+| augustus    | jacob | `augustus.plato-splunk.media`     | morph                                                                                  | `idm` (before cicero — Kanidm client must exist before step-ca Init, §3.6)                                                 |
+| cicero      | jacob | `cicero.plato-splunk.media`       | morph                                                                                  | `ca`                                                                                                                       |
+| praeconinus | jacob | `praeconinus.neko-bicolor.ts.net` | morph (aarch64-linux cross-eval; build on workstation, push)                           | `app`                                                                                                                      |
+| nixos       | jacob | localhost                         | `nixos-rebuild switch --flake .#nixos` (dispatcher; sudo interactive)                  | after fleet                                                                                                                |
+| mini        | jacob | `mini.plato-splunk.media`         | ssh → `cd ~/git/homelab && git pull --ff-only && darwin-rebuild switch --flake .#mini` | last                                                                                                                       |
 
 `network.ordering.tags = [ "dns" "idm" "ca" "app" ]` makes bare
 `morph deploy deploy/fleet.nix switch` roll the fleet in constraint order;
@@ -416,11 +416,11 @@ morph is proven (runbook phase gate).
 
 ## 9. Sudo strategy — options & recommendation (nothing implemented)
 
-| Option | Mechanics | Tradeoff |
-| --- | --- | --- |
-| **A. Interactive password (RECOMMENDED default)** | human: `deploy <host> -- --passwd`; supervisor: `request_secret` (file delivery) → `deploy <host> -- --passcmd "cat <file>"`, shred after | Zero standing privilege; matches the pushing-to-main human-gate philosophy; supervisor path is one-shot and auditable. Cost: a human/secret round-trip per deploy session |
-| B. Narrow NOPASSWD sudoers | `sudoers.d` allowing jacob/admin only `nix-env --profile /nix/var/nix/profiles/system --set *`, `switch-to-configuration *`, `mkdir/chown/chmod/mv` (secrets upload) | Fully unattended deploys; but any code running as jacob (any agent, any compromised process) can rewrite the system profile ⇒ effectively root-equivalent without a human gate. **Owner decision — not implemented** |
-| C. Root SSH via cert principals `root` | add `root` to template principals | Rejected outright: fleet sshd policy denies `root` principal (`identity-step-ca.nix` policy) and `PermitRootLogin no` |
+| Option                                            | Mechanics                                                                                                                                                            | Tradeoff                                                                                                                                                                                                             |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A. Interactive password (RECOMMENDED default)** | human: `deploy <host> -- --passwd`; supervisor: `request_secret` (file delivery) → `deploy <host> -- --passcmd "cat <file>"`, shred after                            | Zero standing privilege; matches the pushing-to-main human-gate philosophy; supervisor path is one-shot and auditable. Cost: a human/secret round-trip per deploy session                                            |
+| B. Narrow NOPASSWD sudoers                        | `sudoers.d` allowing jacob/admin only `nix-env --profile /nix/var/nix/profiles/system --set *`, `switch-to-configuration *`, `mkdir/chown/chmod/mv` (secrets upload) | Fully unattended deploys; but any code running as jacob (any agent, any compromised process) can rewrite the system profile ⇒ effectively root-equivalent without a human gate. **Owner decision — not implemented** |
+| C. Root SSH via cert principals `root`            | add `root` to template principals                                                                                                                                    | Rejected outright: fleet sshd policy denies `root` principal (`identity-step-ca.nix` policy) and `PermitRootLogin no`                                                                                                |
 
 Recommendation: **A**, with the supervisor's `request_secret` →
 `--passcmd <(file)` flow documented in the deploying-hosts skill. Revisit B
@@ -429,22 +429,22 @@ list + `Defaults !env_reset`-style hardening, per-host review).
 
 ## 10. Files delivered (this thread)
 
-| File | What |
-| --- | --- |
-| `deploy/fleet.nix` | morph deployment (4 NixOS servers + `nixos` buildOnly entry), `_module.args` flake bridge (§7.2), tag ordering, health checks |
-| `scripts/deploy.sh` | dispatcher: cert-freshness gate → morph / nixos-rebuild / ssh+darwin-rebuild; `deploy <host>|all|list`, extra args pass through to morph |
-| `flake.nix` | devshell: `morph` package, `deploy` command, `scripts/deploy.sh` in `flake.lintedShellScripts`; legacy `remote-build-*` untouched |
-| `nix-config/modules/deploy/deploy-token-broker.nix` | broker socket/service/options + sops wiring hook |
-| `nix-config/modules/deploy/deploy-ssh-cert.nix` | `deploy-ssh-cert` helper (needs-renewal → broker token → `step ssh certificate`) |
-| `nix-config/modules/deploy/shellcheck.nix` | harvests both scripts into the ShellCheck gate |
-| `nix-config/modules/identity/identity-kanidm/deploy-client.nix` | Kanidm M2M oauth2 client `step-deploy` (+ `complete.nix` import) |
-| `nix-config/modules/identity/identity-step-ca/identity-step-ca.nix` | NEW `kanidm-deploy` OIDC provisioner (provisioners section only; devices map untouched) |
-| `nix-config/service-registry.nix` | `services.step-ca.deployClientId`, `constants.deploy.*` |
-| `nix-config/system-configs/nixos/{deploy.nix,default.nix,secretspec.toml,sops.nix}` | workstation wiring: broker+helper enable, sops declaration (pathExists-gated), secretspec profile/scope |
-| `nix-config/modules/identity/identity-kanidm/secretspec.toml` | same secret under the augustus profile |
-| `nix-config/home-configs/jacob-nixos.nix` | server ssh host entries → nano key + `CertificateFile`; retired yk1/yk3 refs fixed; `step ssh proxycommand` removed (check-host Match block kept) |
-| `docs/deploy-runbook.md` | ordered live steps + rollback |
-| `.opencode/skills/deploying-hosts/SKILL.md` + AGENTS.md | supervisor-only deploy authorization, checklists |
+| File                                                                                | What                                                                                                                                              |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deploy/fleet.nix`                                                                  | morph deployment (4 NixOS servers + `nixos` buildOnly entry), `_module.args` flake bridge (§7.2), tag ordering, health checks                     |
+| `scripts/deploy.sh`                                                                 | dispatcher: cert-freshness gate → morph / nixos-rebuild / ssh+darwin-rebuild; `deploy <host>                                                      |
+| `flake.nix`                                                                         | devshell: `morph` package, `deploy` command, `scripts/deploy.sh` in `flake.lintedShellScripts`; legacy `remote-build-*` untouched                 |
+| `nix-config/modules/deploy/deploy-token-broker.nix`                                 | broker socket/service/options + sops wiring hook                                                                                                  |
+| `nix-config/modules/deploy/deploy-ssh-cert.nix`                                     | `deploy-ssh-cert` helper (needs-renewal → broker token → `step ssh certificate`)                                                                  |
+| `nix-config/modules/deploy/shellcheck.nix`                                          | harvests both scripts into the ShellCheck gate                                                                                                    |
+| `nix-config/modules/identity/identity-kanidm/deploy-client.nix`                     | Kanidm M2M oauth2 client `step-deploy` (+ `complete.nix` import)                                                                                  |
+| `nix-config/modules/identity/identity-step-ca/identity-step-ca.nix`                 | NEW `kanidm-deploy` OIDC provisioner (provisioners section only; devices map untouched)                                                           |
+| `nix-config/service-registry.nix`                                                   | `services.step-ca.deployClientId`, `constants.deploy.*`                                                                                           |
+| `nix-config/system-configs/nixos/{deploy.nix,default.nix,secretspec.toml,sops.nix}` | workstation wiring: broker+helper enable, sops declaration (pathExists-gated), secretspec profile/scope                                           |
+| `nix-config/modules/identity/identity-kanidm/secretspec.toml`                       | same secret under the augustus profile                                                                                                            |
+| `nix-config/home-configs/jacob-nixos.nix`                                           | server ssh host entries → nano key + `CertificateFile`; retired yk1/yk3 refs fixed; `step ssh proxycommand` removed (check-host Match block kept) |
+| `docs/deploy-runbook.md`                                                            | ordered live steps + rollback                                                                                                                     |
+| `.opencode/skills/deploying-hosts/SKILL.md` + AGENTS.md                             | supervisor-only deploy authorization, checklists                                                                                                  |
 
 ## 11. Open items / risks
 
