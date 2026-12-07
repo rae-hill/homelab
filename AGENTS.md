@@ -305,6 +305,25 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
   survived months exactly that way. Eval the hosts you touched; `nix flake check` runs the
   `option-decls` check that forces every option declaration.
 
+## Fleet deploys (owner + T3 supervisor only)
+
+Deploys publish state to the LIVE fleet (augustus = Kanidm IDM, cicero = step CA) — same
+authorization shape as pushing `main`:
+
+- **Only the owner and the top-level T3 supervisor thread deploy.** Subagents, child threads, and
+  ordinary coding-agent sessions NEVER run `deploy`, `morph`, `nixos-rebuild switch`,
+  `darwin-rebuild switch`, or the legacy `remote-build-*` commands against a host, and never
+  solicit a sudo password. They stop at committed/landed work and report that a deploy is pending.
+- The mechanism: devshell `deploy <host|all>` (`scripts/deploy.sh` → morph for the remote NixOS
+  hosts via `deploy/fleet.nix`, local rebuild for the workstation, ssh + darwin-rebuild for mini),
+  gated on a browserless short-lived step-ca SSH user cert (`deploy-ssh-cert` + the socket-activated
+  token broker; design + citations in `docs/morph-deploy-plan.md`, live provisioning in
+  `docs/deploy-runbook.md`).
+- Pre-deploy checklist, order constraints (aedilis-first for DNS/vhost changes, augustus before
+  cicero for identity changes, mini only after `main` is pushed), the one-shot `request_secret` →
+  `--passcmd` sudo mechanics, and post-deploy reporting: `.opencode/skills/deploying-hosts/SKILL.md`.
+- No NOPASSWD sudo anywhere; `DEPLOY_SKIP_CERT=1` is an emergency-only escape, not for production.
+
 ## Skill Index (detailed, loads on demand)
 
 | Skill                    | Use when                                                                                                                   |
@@ -320,3 +339,4 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
 | `nix-services`           | systemd services, OCI containers, or failure-notifs in `nix-config/`                                                       |
 | `port-assignments`       | Adding/changing ports, firewall rules, or `service-registry.nix`                                                           |
 | `pushing-to-main`        | TOP-LEVEL T3 SUPERVISOR ONLY: publishing local `main` to origin (pre-push checklist, YubiKey auth mechanics, reporting)    |
+| `deploying-hosts`        | OWNER + TOP-LEVEL T3 SUPERVISOR ONLY: deploying hosts (`deploy <host>`, morph, deploy order, sudo via request_secret)      |
