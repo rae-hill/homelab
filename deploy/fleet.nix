@@ -5,15 +5,20 @@
 #
 # ── Flake bridge (ZERO duplication of the per-host module lists) ─────────────
 # morph evaluates each host entry as a NixOS module through its own
-# eval-machines.nix, which honors `network.pkgs` for the nixpkgs pin. Instead
-# of re-listing every host's modules here (drift risk), each host imports the
-# EXACT module list, specialArgs and pkgs the flake itself evaluated, via
-# nixpkgs 26.05's `_module.args.{modules,inputs,…}` exposure
-# (repos/nixpkgs-26.05/nixos/lib/eval-config.nix:118-144) and the `.pkgs`
-# attribute added by `withExtraAttrs`. morph adds only its own `deployment.*`
-# options module on top (plus a healthcheck-commands.txt in
-# system.extraDependencies — the sole, content-neutral delta vs the flake's
-# toplevel drv).
+# eval-machines.nix. Instead of re-listing every host's modules here (drift
+# risk), each host imports the EXACT module list the flake itself evaluated
+# (nixpkgs 26.05's `_module.args.modules` exposure,
+# repos/nixpkgs-26.05/nixos/lib/eval-config.nix:118-144), with the flake's
+# specialArgs reconstructed verbatim (`inputs` via network.specialArgs,
+# per-host `pkgs-unstable` via a shim) and the evaluator pinned to the same
+# nixpkgs-26.05 source (network.lib/evalConfig/runCommand). Each host then
+# constructs its own pkgs from its own nixpkgs.config/overlays modules —
+# exactly like the flake eval. morph adds only its own `deployment.*` options
+# module on top (plus a healthcheck-commands.txt in system.extraDependencies
+# — the sole, content-neutral delta vs the flake's toplevel drv). Verified:
+# all five nodes' system.build.toplevel.drvPath evaluate through morph's
+# eval-machines.nix, and info.machines.<host> parses as morph's Go expects
+# (docs/morph-deploy-plan.md §7.2).
 #
 # ⚠️ SYNC: nothing here duplicates host module lists, so adding a module to
 # system-configs/<host>/default.nix needs NO change here. What DOES need manual
