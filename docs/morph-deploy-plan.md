@@ -319,15 +319,6 @@ defaults** unless overridden; `network` may set `pkgs`, `lib`, `evalConfig`,
 every evaluated `nixosConfigurations.<host>`, plus `.pkgs`/`.lib` via
 `withExtraAttrs`. `deploy/fleet.nix` therefore builds each morph host as:
 
-```nix
-imports = flake.nixosConfigurations.<host>._module.args.modules   # EXACT module list
-        ++ [ { _module.args = { inherit inputs pkgs-unstable; }    # EXACT specialArgs
-               nixpkgs.pkgs = flake.nixosConfigurations.<host>.pkgs;
-               nixpkgs.hostPlatform = <host system>;
-               deployment = { targetHost = …; targetUser = …; }; } ];
-network.pkgs = flake.nixosConfigurations.nixos.pkgs;               # pins morph's evaluator to OUR nixpkgs-26.05
-```
-
 ⇒ **No duplication of the per-host module lists** (no drift when
 `system-configs/<host>/default.nix` changes), same nixpkgs, same specialArgs.
 Known delta: morph injects its own `deployment.*` options module and adds a
@@ -338,6 +329,48 @@ content is identical. `deploy/fleet.nix` carries a sync warning comment; the
 `deploying-hosts` skill checklist includes verifying fleet.nix after any
 module-list change to a host `default.nix` (rare, and morph eval fails loudly
 if the list breaks).
+
+**Bridge gotchas (each one empirically verified against
+`nix-instantiate eval-machines.nix` during implementation — the final shape in
+`deploy/fleet.nix` encodes all of them):**
+
+1. **`inputs` must be a real specialArg** (`network.specialArgs`), NOT
+   `config._module.args`: modules like `desktop-restic.nix:11` expand
+   `imports = [ inputs.self.modules.nixos.… ]` BEFORE any config exists;
+   resolving `inputs` through `config._module.args` then cycles
+   (config → imports → inputs → config) — infinite recursion on exactly the
+   hosts importing desktop-restic (augustus, nixos). `pkgs-unstable` IS safe
+   in per-host `_module.args` (used in config bodies only, and its value
+   derives from the flake eval, never from the morph eval's config).
+2. **specialArgs are not exposed in `_module.args`** of an evaluated
+   `nixosConfigurations.<host>` (they are externally-provided args), so
+   fleet.nix reconstructs them: `inputs = self.inputs // { inherit self; }`
+   and per-host `pkgs-unstable = import inputs.nixpkgs-unstable { system = …;
+   config.allowUnfree = true; }` — the identical expressions every
+   `default.nix` uses, hence identical values.
+3. **`self` must be fetched via `git+file://`**: a plain-path `getFlake`
+   carries no git metadata in this nix version (`sourceInfo` lacks `rev`), so
+   `inputs.self.rev` would be missing and homelab-api's dirty-tree guard
+   (`homelab-api/systemd-service.nix:21-23`) would throw even on clean trees.
+   With `git+file://`, clean → `.rev` = HEAD (guard passes), dirty →
+   `.dirtyRev` and no `.rev` (guard blocks the deploy — intended). Note the
+   guard is the deploy-time enforcement of "commit before deploying";
+   submodule gitlink drift does NOT count as dirty (same as flake CLI).
+4. **Do NOT set `network.pkgs`**: eval-machines would `mkDefault` it into
+   every host's `nixpkgs.pkgs`, tripping nixpkgs' "externally created
+   instance" assertion for hosts that set `nixpkgs.config`/`overlays`
+   (augustus, nixos, aedilis…). Instead pin the evaluator via
+   `network.{lib,evalConfig,runCommand}` and let each host construct its own
+   pkgs from its modules — exactly what the flake eval does. Also use
+   `inputs.nixpkgs.outPath` for `evalConfig`, not `pkgs.path` (a fingerprinted
+   wrapper path that is never materialized: "path … is not valid").
+
+Verified end state: all five morph nodes evaluate
+`config.system.build.toplevel.drvPath`, and morph's phase-1
+`info.machines.<host>` JSON (targetHost/targetUser/tags/buildOnly/
+substituteOnDestination/healthChecks/nixosRelease) plus `info.deployment.meta`
+(description + tag ordering) parse exactly as morph's Go `GetMachines`
+expects.
 
 morph evaluates the deployment file with `nix-instantiate`/`nix-build`;
 `builtins.getFlake (toString ./..)` sees the **committed git tree** — same
