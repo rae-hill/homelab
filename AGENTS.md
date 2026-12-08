@@ -255,6 +255,12 @@ git commit --no-verify -m "..."
   see `docs/nano-yubikey-ssh-enrollment.md`). Signing needs the nano plugged in. If
   a commit fails with `ssh-keygen -Y sign failed`, surface it — do not silently work
   around it; the documented emergency escape is `git -c commit.gpgsign=false commit …`.
+- **Agent commits are auto-tagged.** `.husky/prepare-commit-msg` appends `Agent-Tool` /
+  `Agent-Session` / `Agent-Host` trailers whenever agent env vars are present — and it
+  runs even under `--no-verify` (that flag only skips `pre-commit`/`commit-msg`). Agents
+  SHOULD additionally include an `Agent-Model: <provider>/<model>` trailer in the commit
+  message itself. The T3 supervisor verifies trailers when reviewing branches for landing
+  and surfaces missing metadata. Never remove, edit around, or bypass the hook.
 
 ### Shared-repo git safety (multiple agents + worktrees)
 

@@ -1,0 +1,36 @@
+# Auto-tag AI-agent commits with traceability trailers.
+#
+# Runs even when the commit uses --no-verify: that flag bypasses the
+# pre-commit and commit-msg hooks, but NOT prepare-commit-msg. Agent shells
+# (opencode / T3 children) export OPENCODE_SESSION_ID / AI_AGENT; human
+# terminals don't, so owner commits are untouched.
+#
+# Trailers injected (mechanical, minimal):
+#   Agent-Tool:    $AI_AGENT (opencode etc.)
+#   Agent-Session: $OPENCODE_SESSION_ID (maps back to the T3 thread/task)
+#   Agent-Host:    machine the commit was made on
+# Richer metadata (Agent-Model, Agent-Thread) is added by agents per
+# AGENTS.md; the T3 supervisor verifies trailers before landing branches.
+#
+# Idempotent (skips when Agent-Session already present, e.g. amends) and
+# best-effort: never fails the commit. Written with if-guards so it is safe
+# under `sh -e` (husky v9 runner).
+
+MSG_FILE="${1:-}"
+if [ ! -f "$MSG_FILE" ]; then
+  exit 0
+fi
+if [ -z "${OPENCODE_SESSION_ID:-}" ] && [ -z "${AI_AGENT:-}" ]; then
+  exit 0
+fi
+if grep -q '^Agent-Session:' "$MSG_FILE"; then
+  exit 0
+fi
+
+{
+  printf '\n'
+  printf 'Agent-Tool: %s\n' "${AI_AGENT:-opencode}"
+  printf 'Agent-Session: %s\n' "${OPENCODE_SESSION_ID:-unknown}"
+  printf 'Agent-Host: %s\n' "$(hostname 2>/dev/null || echo unknown)"
+} >> "$MSG_FILE"
+exit 0
