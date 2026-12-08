@@ -119,7 +119,7 @@ github.com block in `home-configs/jacob-nixos.nix`.)
 
 ```sh
 ssh-keygen -t ed25519-sk -O no-touch-required -O verify-required \
-  -C "github.scouting378@passmail.net nano-34699974" \
+  -C "violet@rae-hill.dev nano-34699974" \
   -f ~/.ssh/yk_ssh_keys/id_ed25519_sk_nano
 ```
 
@@ -234,7 +234,7 @@ touch-required **auth** key:
 
 ```sh
 ssh-keygen -t ed25519-sk -O verify-required \
-  -C "github.scouting378@passmail.net nano-34699974 auth" \
+  -C "violet@rae-hill.dev nano-34699974 auth" \
   -f ~/.ssh/yk_ssh_keys/id_ed25519_sk_nano_auth      # touch-required = default
 ```
 
@@ -266,7 +266,7 @@ ssh-keygen -t ed25519-sk -O verify-required \
 
 ```sh
 # allowed_signers for local verification (once):
-echo "github.scouting378@passmail.net $(cat ~/.ssh/yk_ssh_keys/id_ed25519_sk_nano.pub)" \
+echo "violet@rae-hill.dev $(cat ~/.ssh/yk_ssh_keys/id_ed25519_sk_nano.pub)" \
   > ~/.ssh/allowed_signers
 chmod 600 ~/.ssh/allowed_signers
 
@@ -274,7 +274,7 @@ chmod 600 ~/.ssh/allowed_signers
 cd "$(mktemp -d)" && git init -q sign-test && cd sign-test
 echo ok > f && git add f
 zsh -c 'git commit --no-verify -q -m "ssh signing smoke test" < /dev/null'
-git log --show-signature -1     # expect: Good "git" signature for github.scouting378@passmail.net
+git log --show-signature -1     # expect: Good "git" signature for violet@rae-hill.dev
 ```
 
 - The commit must succeed with no touch and no visible PIN prompt (askpass

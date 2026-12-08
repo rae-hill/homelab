@@ -325,7 +325,7 @@ in
           programs.git.settings = {
             user = {
               name = "Jacob Alford";
-              email = "github.scouting378@passmail.net";
+              email = "violet@rae-hill.dev";
               # Absolute path — git passes the value verbatim to
               # `ssh-keygen -Y sign -f …`.
               signingkey = "/home/jacob/.ssh/yk_ssh_keys/id_ed25519_sk_nano";
