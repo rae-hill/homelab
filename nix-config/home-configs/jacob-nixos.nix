@@ -271,20 +271,24 @@ in
               };
               "github.com" = {
                 user = "git";
-                # YubiKey 5C Nano (serial 34699974) FIDO2 sk key, non-resident,
-                # enrolled per docs/nano-yubikey-ssh-enrollment.md. Replaces the
-                # retired 5C NFC FIPS key (yk_ssh_keys/id_ed25519_sk). PIN is
-                # fed non-interactively via SSH_ASKPASS (modules/shell/
+                # GitHub AUTH key: YubiKey 5C Nano (serial 34699974) FIDO2 sk
+                # key, TOUCH-REQUIRED + PIN-verified (id_ed25519_sk_nano_auth).
+                # Plan B of docs/nano-yubikey-ssh-enrollment.md §8, executed
+                # 2026-12-08: GitHub accepts the no-touch key's registration
+                # but HANGS on its auth signatures (user-presence enforcement,
+                # orgs/community#10593), so auth uses this touch-required key
+                # while commit SIGNING stays on the no-touch
+                # id_ed25519_sk_nano (programs.git user.signingkey below) —
+                # agent signing remains fully headless. PIN is fed
+                # non-interactively via SSH_ASKPASS (modules/shell/
                 # shell-ssh-sk.nix); the trailing global extraConfig below
                 # applies IdentitiesOnly + IdentityAgent none here, so the key
                 # file is used directly (agent caching never bypasses the PIN).
-                identityFile = "~/.ssh/yk_ssh_keys/id_ed25519_sk_nano";
-                # Connection multiplexing: GitHub requires a physical touch per
-                # NEW authentication for sk keys unless it accepts
-                # no-touch-required signatures (unverified — see runbook §7
-                # "GitHub user-presence risk"). One touch opens a master
-                # connection that every later git fetch/push reuses for the
-                # ControlPersist window — that is what makes agent git
+                identityFile = "~/.ssh/yk_ssh_keys/id_ed25519_sk_nano_auth";
+                # Connection multiplexing: GitHub needs a physical touch per
+                # NEW authentication (touch-required sk key). One touch opens
+                # a master connection that every later git fetch/push reuses
+                # for the ControlPersist window — that is what makes agent git
                 # operations practical. mkdir ~/.ssh/sockets (runbook step 3).
                 controlMaster = "auto";
                 controlPath = "~/.ssh/sockets/github-%C";
