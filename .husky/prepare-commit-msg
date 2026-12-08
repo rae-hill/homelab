@@ -27,8 +27,16 @@ if grep -q '^Agent-Session:' "$MSG_FILE"; then
   exit 0
 fi
 
+# If the message already ends with a trailer-like line (e.g. an agent-added
+# Agent-Model trailer), append into that SAME block so git's trailer parser
+# sees one contiguous block; otherwise start a new trailer paragraph.
+PREFIX='\n'
+if tail -n 1 "$MSG_FILE" | grep -qE '^[A-Za-z][A-Za-z0-9-]*: .+'; then
+  PREFIX=''
+fi
+
 {
-  printf '\n'
+  printf '%s' "$PREFIX"
   printf 'Agent-Tool: %s\n' "${AI_AGENT:-opencode}"
   printf 'Agent-Session: %s\n' "${OPENCODE_SESSION_ID:-unknown}"
   printf 'Agent-Host: %s\n' "$(hostname 2>/dev/null || echo unknown)"
