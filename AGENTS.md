@@ -226,10 +226,12 @@ Permission policy (ordered rules, last match wins):
 
 - `edit` allowed in the project; external directories ask, except `~/git/*` (allowed)
 - `shell` asks by default; the allowlist covers read-only inspection, `cp`/`mv`/`mkdir`/
-  `touch`/`ln`, git inspection + `git add` + `git commit --no-verify`, and nix/yarn/dprint
-  tooling
-- `sops`/`sudo` shell commands are denied; `webfetch` asks; plain `git commit`/`git push`,
-  `rm`, and anything else not allowlisted asks
+  `touch`/`ln`, git inspection + `git add` + `git commit --no-verify` + the worktree/sync
+  plumbing `git switch`, `git merge --ff-only`, and `git worktree` (detached throwaway
+  checkouts), read-only `gh` (`pr view`/`pr diff`/`pr list`/`pr checks`/`repo view`/
+  `run view`/`run list`), and nix/yarn/dprint tooling
+- `sops`/`sudo` shell commands are denied; `webfetch` asks; plain `git commit`/`git push`, the
+  `gh` writes (`pr create`/`pr merge`/`pr review`), `rm`, and anything else not allowlisted asks
 
 If an action is asked/denied, surface it to the user — do not try to route around it.
 
@@ -246,10 +248,10 @@ git commit --no-verify -m "..."
   midway. Agents run the validation steps (above) themselves, so the hook is redundant.
 - `--no-verify` is **not** a license to skip checks — run validation first, then commit.
 - Do not disable or edit the husky hook itself; human commits still rely on it.
-- Usual guardrails apply: only commit when asked, stage specific files, **never run
-  `git push`** (exception: the top-level T3 supervisor thread, under the owner's
-  standing authorization — see Shared-repo git safety below and the
-  `pushing-to-main` skill), flag secret-bearing files.
+- Usual guardrails apply: only commit when asked, stage specific files, flag secret-bearing
+  files. **Workers never run `git push`** (nor `gh pr create`/`gh pr merge`); the **Controller
+  agent** pushes branches and merges PRs per the `controller-workflow` skill — direct pushes to
+  `main` are gone, landing is PR-only (see Shared-repo git safety below).
 - On the workstation, commits are **SSH-signed** (`gpg.format=ssh`) with the YubiKey
   5C Nano sk key (`commit.gpgsign=true`; PIN fed non-interactively via SSH_ASKPASS —
   see `docs/nano-yubikey-ssh-enrollment.md`). Signing needs the nano plugged in. If
@@ -259,8 +261,8 @@ git commit --no-verify -m "..."
   `Agent-Session` / `Agent-Host` trailers whenever agent env vars are present — and it
   runs even under `--no-verify` (that flag only skips `pre-commit`/`commit-msg`). Agents
   SHOULD additionally include an `Agent-Model: <provider>/<model>` trailer in the commit
-  message itself. The T3 supervisor verifies trailers when reviewing branches for landing
-  and surfaces missing metadata. Never remove, edit around, or bypass the hook.
+  message itself. The Controller verifies trailers when reviewing worker branches/PRs before
+  merge and surfaces missing metadata. Never remove, edit around, or bypass the hook.
 
 ### Shared-repo git safety (multiple agents + worktrees)
 
@@ -269,31 +271,39 @@ human works in the primary checkout. History loss has already happened twice (20
 a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
 --update-head-ok` force-synced the checked-out `main` back to a stale `origin/main`). Rules:
 
-- **Only the owner and the T3 supervisor push — no one else, ever.** Local `main`
-  (NOT `origin/main`) is the source of truth for all agent work: rebase onto it,
-  land onto it, stop there. The single exception (owner-authorized, 2026-12): the
-  **top-level T3 supervisor thread** — the thread that lands work onto `main` —
-  may run `git push origin main` after completing the pre-push checklist in
-  `.opencode/skills/pushing-to-main/SKILL.md` (worktrees landed/current, validation
-  green on the pushed tree, log reviewed, ff-only, no plaintext secrets). The
-  opencode `git push` permission ask (owner approves) plus the YubiKey touch/PIN
-  auth are the human gates on every push. Subagents and child threads never push
-  and never solicit the ask; after landing they tell the supervisor plainly that
-  `main` is N commits ahead of `origin/main`. An unpushed `main` is the accepted
-  steady state — what keeps it safe is the `--update-head-ok`/force-refspec ban
-  below, which is what would otherwise let a stale `origin/main` re-anchor local
-  history. That ban (and every other bullet here) applies to the supervisor too;
-  the ONLY thing the exception lifts is who may run a fast-forward `git push`.
-- **Merge worktree work by rebasing onto local `main`, then fast-forwarding.** To land a
-  worktree's commits: `git rebase --onto <main-tip> <merge-base>` inside the worktree, re-run
-  validation on the rebased tree, then `git merge --ff-only <rebased-sha>` from the PRIMARY
-  checkout (where `main` is checked out). Never a merge commit, never a direct ref move from a
-  linked worktree, never a rewrite of already-landed history.
-- **Every active worktree must be up to date with `main` before a push.** A worktree sitting
-  on a stale `main` base is the divergence window. Before any push (owner or supervisor),
-  all active worktrees get rebased onto current `main` (finished work landed or dropped), so
-  the history being published is history every worktree already shares. Agents: keep your
-  worktree rebased onto `main` as it moves, and land or park finished work promptly.
+- **`origin/main` is the source of truth** (flipped 2026-12; it used to be local `main`), and
+  code enters `main` **ONLY via a GitHub pull request**, rebased-merged by a **Controller
+  agent** — a top-level T3-level thread the owner talks to — after a delegated review passes
+  (`.opencode/skills/controller-workflow/SKILL.md`). Local `main` is a **sync-only mirror**:
+  `git fetch` + `git merge --ff-only origin/main`, run from the PRIMARY checkout only; never
+  commit to it, never move its ref from a linked worktree. Rationale: the owner is setting up
+  GitHub Actions CI/CD that deploys the fleet on merge to `main`; until that lands, deploys
+  stay manual per the `deploying-hosts` skill (owner + Controller only).
+- **Controllers work in their own worktree; workers never publish.** Every Controller works in
+  its OWN git worktree (opencode `worktree_create` + session move, or T3 `workspaceStrategy`),
+  never in the primary checkout — the owner works on `main` there unperturbed. Workers
+  (opencode subagents / T3 delegates) either share the Controller's worktree when file sets are
+  disjoint (the Controller integrates + commits) or get their own sub-worktree/branch from the
+  Controller's HEAD for parallel or risky work; the Controller merges worker branches into its
+  integration branch, so **one task = one branch = one PR**. Workers NEVER push, create/merge
+  PRs, deploy, solicit secrets/sudo, or solicit an ask-prompt — they stop at finished
+  edits/commits in their worktree and report back (files changed, key decisions, validation
+  status).
+- **Publish flow (Controller):** branch from fresh `origin/main`; validate the exact tree being
+  published (`yarn lint`/`typecheck`/`test`, the shellcheck + formatting checks, `nix eval` of
+  touched host/home configs); review `git log --oneline origin/main..HEAD` and the diff for
+  plaintext secrets (encrypted sops `ENC[...]` yaml is fine); `git push -u origin <branch>`;
+  `gh pr create`; delegate a review (`reviewing-pull-requests` skill, stronger model); address
+  findings; `gh pr merge --rebase`; then sync local `main` ff-only. The opencode ask-prompts on
+  `git push`/`gh pr merge` **ARE the human gates** — GitHub auth is HTTPS + PAT via the `gh`
+  credential helper, so no YubiKey touch is involved and nothing else stops an unapproved
+  publish. Never squash (it destroys the per-commit `Agent-*` trailers), never a merge commit,
+  never force-push.
+- **Every active worktree must be current with `origin/main` before a push.** A worktree sitting
+  on a stale base is the divergence window. Before publishing, rebase active Controller/worker
+  branches onto the current `origin/main` (finished work landed via PR or dropped), so the
+  history being published is history every worktree already shares. Agents: keep your worktree
+  rebased as `origin/main` moves, and land or park finished work promptly.
 - **Never move a branch that another worktree has checked out.** No `--update-head-ok`, no
   `git branch -f main`, no `git update-ref refs/heads/main` from a linked worktree. To
   unshallow, use plain `git fetch --unshallow` (it touches only remote-tracking refs).
@@ -311,38 +321,43 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
   survived months exactly that way. Eval the hosts you touched; `nix flake check` runs the
   `option-decls` check that forces every option declaration.
 
-## Fleet deploys (owner + T3 supervisor only)
+## Fleet deploys (owner + Controller only)
 
 Deploys publish state to the LIVE fleet (augustus = Kanidm IDM, cicero = step CA) — same
-authorization shape as pushing `main`:
+authorization shape as publishing a PR:
 
-- **Only the owner and the top-level T3 supervisor thread deploy.** Subagents, child threads, and
-  ordinary coding-agent sessions NEVER run `deploy`, `morph`, `nixos-rebuild switch`,
-  `darwin-rebuild switch`, or the legacy `remote-build-*` commands against a host, and never
-  solicit a sudo password. They stop at committed/landed work and report that a deploy is pending.
+- **Only the owner and the Controller agent (top-level T3 thread) deploy.** Workers (subagents /
+  child threads) and ordinary coding-agent sessions NEVER run `deploy`, `morph`,
+  `nixos-rebuild switch`, `darwin-rebuild switch`, or the legacy `remote-build-*` commands
+  against a host, and never solicit a sudo password. They stop at committed work in their
+  worktree/branch and report that a deploy is pending.
+- GitHub Actions CI/CD that deploys the fleet on merge to `main` is planned; until it lands,
+  deploys remain manual per the `deploying-hosts` skill (owner + Controller only).
 - The mechanism: devshell `deploy <host|all>` (`scripts/deploy.sh` → morph for the remote NixOS
   hosts via `deploy/fleet.nix`, local rebuild for the workstation, ssh + darwin-rebuild for mini),
   gated on a browserless short-lived step-ca SSH user cert (`deploy-ssh-cert` + the socket-activated
   token broker; design + citations in `docs/morph-deploy-plan.md`, live provisioning in
   `docs/deploy-runbook.md`).
 - Pre-deploy checklist, order constraints (aedilis-first for DNS/vhost changes, augustus before
-  cicero for identity changes, mini only after `main` is pushed), the one-shot `request_secret` →
-  `--passcmd` sudo mechanics, and post-deploy reporting: `.opencode/skills/deploying-hosts/SKILL.md`.
+  cicero for identity changes, mini only after the work is merged to `origin/main`), the one-shot
+  `request_secret` → `--passcmd` sudo mechanics, and post-deploy reporting:
+  `.opencode/skills/deploying-hosts/SKILL.md`.
 - No NOPASSWD sudo anywhere; `DEPLOY_SKIP_CERT=1` is an emergency-only escape, not for production.
 
 ## Skill Index (detailed, loads on demand)
 
-| Skill                    | Use when                                                                                                                   |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `validation`             | Running checks, fixing lint/type/test failures, doing anything with Nix evaluation                                         |
-| `adding-endpoints`       | Adding/modifying homelab-api endpoints, handlers, schemas, tests                                                           |
-| `adding-client-certs`    | Adding step-ca client-cert uses: hand-coded provisioners, UUID extension, serial→user maps, sops secrets, issuance/renewal |
-| `adding-openclaw-skills` | Creating/editing OpenClaw agent skills in `openclaw-skills/`, wiring skill env vars, deploying skills to mini              |
-| `effect-services`        | Writing Effect services/layers, using vendored `./repos/` references                                                       |
-| `frontend`               | Editing `packages/homelab-frontend` (Astro, SolidJS, nanostores)                                                           |
-| `creating-libs`          | Standing up a new publishable lib under `lib/` (@rae-hill/* npm publishing, RsLib/TypeDoc/RsPress, semantic-release)       |
-| `nix-hashes`             | `yarn.lock` changed or "fetchYarnDeps hash is out of date" build error                                                     |
-| `nix-services`           | systemd services, OCI containers, or failure-notifs in `nix-config/`                                                       |
-| `port-assignments`       | Adding/changing ports, firewall rules, or `service-registry.nix`                                                           |
-| `pushing-to-main`        | TOP-LEVEL T3 SUPERVISOR ONLY: publishing local `main` to origin (pre-push checklist, YubiKey auth mechanics, reporting)    |
-| `deploying-hosts`        | OWNER + TOP-LEVEL T3 SUPERVISOR ONLY: deploying hosts (`deploy <host>`, morph, deploy order, sudo via request_secret)      |
+| Skill                     | Use when                                                                                                                                                          |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `validation`              | Running checks, fixing lint/type/test failures, doing anything with Nix evaluation                                                                                |
+| `adding-endpoints`        | Adding/modifying homelab-api endpoints, handlers, schemas, tests                                                                                                  |
+| `adding-client-certs`     | Adding step-ca client-cert uses: hand-coded provisioners, UUID extension, serial→user maps, sops secrets, issuance/renewal                                        |
+| `adding-openclaw-skills`  | Creating/editing OpenClaw agent skills in `openclaw-skills/`, wiring skill env vars, deploying skills to mini                                                     |
+| `effect-services`         | Writing Effect services/layers, using vendored `./repos/` references                                                                                              |
+| `frontend`                | Editing `packages/homelab-frontend` (Astro, SolidJS, nanostores)                                                                                                  |
+| `creating-libs`           | Standing up a new publishable lib under `lib/` (@rae-hill/* npm publishing, RsLib/TypeDoc/RsPress, semantic-release)                                              |
+| `nix-hashes`              | `yarn.lock` changed or "fetchYarnDeps hash is out of date" build error                                                                                            |
+| `nix-services`            | systemd services, OCI containers, or failure-notifs in `nix-config/`                                                                                              |
+| `port-assignments`        | Adding/changing ports, firewall rules, or `service-registry.nix`                                                                                                  |
+| `controller-workflow`     | CONTROLLER ONLY: operating as a Controller agent — worktrees, delegating workers, branch push, PR creation/delegated review/rebase-merge, GitHub PAT+YubiKey auth |
+| `reviewing-pull-requests` | Reviewing a GitHub PR — as a human-opened review session or a delegated stronger-model reviewer (findings contract, read-only rules)                              |
+| `deploying-hosts`         | OWNER + CONTROLLER ONLY: deploying hosts (`deploy <host>`, morph, deploy order, sudo via request_secret)                                                          |

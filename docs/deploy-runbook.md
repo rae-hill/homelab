@@ -2,7 +2,7 @@
 
 > Companion to `docs/morph-deploy-plan.md` (design + vendored-source citations)
 > and `.opencode/skills/deploying-hosts/SKILL.md` (who may deploy, checklists).
-> Every step that touches secrets or production is **owner/supervisor only** —
+> Every step that touches secrets or production is **owner/Controller only** —
 > `sops`/`sudo` are denied to coding agents by permission policy, and
 > augustus/cicero are LIVE production.
 >
@@ -11,8 +11,9 @@
 
 ## Phase 0 — Prerequisites
 
-- [ ] The deploy branch is landed on local `main` (supervisor rebase +
-      ff-only flow, AGENTS.md) and validation is green on the landed tree.
+- [ ] The deploy work is merged to `origin/main` (PR flow —
+      `.opencode/skills/controller-workflow/SKILL.md`) and validation is green
+      on the merged tree.
 - [ ] **Nano enrollment complete** — `docs/nano-yubikey-ssh-enrollment.md`
       steps 1–6 executed: `~/.ssh/yk_ssh_keys/id_ed25519_sk_nano{,.pub}`
       exists, `ssh_sk_pin` sops secret provisioned and activated (askpass
@@ -24,7 +25,7 @@
       a missing cert file is tolerated by ssh (plain key offered, cert-only
       servers refuse) — nothing breaks before Phase 5.
 
-## Phase 1 — Generate + provision the M2M client secret (owner/supervisor)
+## Phase 1 — Generate + provision the M2M client secret (owner/Controller)
 
 ONE secret, ONE sops file, two consumers (augustus `basicSecretFile`,
 workstation broker). `.sops.yaml`'s single key group (all six host age keys)
@@ -165,7 +166,7 @@ deploy all        # morph tag order: aedilis(dns) → augustus(idm) → cicero(c
 
 - **mini requires pushed state**: `deploy mini` sshes in and runs
   `git pull --ff-only && darwin-rebuild switch --flake .#mini` on mini —
-  the supervisor must have pushed `main` to origin first (pushing-to-main
+  the work must be merged to `origin/main` first (controller-workflow
   skill), otherwise mini builds stale config.
 - Per-host deploys remain available (`deploy <host>`); legacy
   `remote-build-*` devshell commands stay in place as the rollback path

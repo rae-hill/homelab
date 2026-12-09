@@ -6,6 +6,11 @@
 > the owner** (steps 2, 5, and every touch/PIN interaction need a human).
 > Coding agents must NOT run any step here that mutates the key or creates
 > secrets (`sops`/`sudo` are denied to agents by policy anyway).
+>
+> **2026-12 doctrine update:** GitHub auth is primarily **HTTPS + PAT** via the
+> `gh` credential helper (`.opencode/skills/controller-workflow/SKILL.md`); the
+> touch-gated SSH auth path in §7–§8 is the **break-glass fallback**. Commit
+> signing with the no-touch key (§4) is unchanged and remains the daily path.
 
 ## 0. Facts this runbook is built on
 
