@@ -359,16 +359,16 @@ provisioner's UUID** — generated once (`uuidgen`), hard-coded in the provision
 {
   "subject": {
     "commonName": {{ toJson .Subject.CommonName }},
-    "organizationalUnit": {{ toJson .User.owner }}
+    "organizationalUnit": {{ toJson .owner }}
   },
   "sans": {{ toJson .SANs }},
   "keyUsage": ["digitalSignature"],
   "extKeyUsage": ["clientAuth"],
   "extensions": [
     {
-      "id": {{ toJson .User.certIdOid }},
+      "id": {{ toJson .certIdOid }},
       "critical": false,
-      "value": {{ toJson (.User.uuid | b64enc) }}
+      "value": {{ toJson (.uuid | b64enc) }}
     }
   ]
 }
@@ -544,7 +544,7 @@ template + `.User` data (§3.1):
    with a different UUID; it can only mint certs _for that use_.
 2. **Serial→kanidm-user string map** for hardware-serial identities (Apple devices, YubiKeys):
    `templateData.devices = { "G1447DK9FP" = "jacob"; "12345678" = "jacob"; ... }`, and the
-   template stamps `organizationalUnit = index .User.devices <CN>` **failing closed** on unknown
+   template stamps `organizationalUnit = index .devices <CN>` **failing closed** on unknown
    serials (`{{ if not $u }}{{ fail "unknown device serial" }}{{ end }}` — sprig `fail`; verify
    rendering in Phase 0). The map thus doubles as an issuance allowlist _inside_ the template,
    on top of the name policy (§4.1) — two independent Nix-declarative gates.

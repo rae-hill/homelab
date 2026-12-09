@@ -67,20 +67,29 @@ step crypto jwk create client-<use>-pub.json client-<use>-priv.json \
 
 ### 2a. Standard x509 template (shared shape)
 
+> **Template-data gotcha (bit us live 2026-12-09):** provisioner `templateData`
+> is `json.Unmarshal`'d onto the template data map **TOP LEVEL**
+> (step-ca `authority/provisioner/options.go:150-155`) — reference it as
+> `.owner` / `.devices` / `.uuid`, **NOT** `.User.owner`. `.User` only ever
+> holds request-level data from `step ca certificate --set …`
+> (`x509util.TemplateData.SetUserData`, `UserKey = "User"`); with no `--set`
+> flags it is absent and `.User.x` renders `index of untyped nil`. (The SSH
+> side behaves analogously: top-level, PascalCase — `ssh_options.go`.)
+
 ```json
 {
   "subject": {
     "commonName": {{ toJson .Subject.CommonName }},
-    "organizationalUnit": {{ toJson .User.owner }}
+    "organizationalUnit": {{ toJson .owner }}
   },
   "sans": {{ toJson .SANs }},
   "keyUsage": ["digitalSignature"],
   "extKeyUsage": ["clientAuth"],
   "extensions": [
     {
-      "id": {{ toJson .User.certIdOid }},
+      "id": {{ toJson .certIdOid }},
       "critical": false,
-      "value": {{ toJson (.User.uuid | b64enc) }}
+      "value": {{ toJson (.uuid | b64enc) }}
     }
   ]
 }
@@ -95,7 +104,7 @@ step crypto jwk create client-<use>-pub.json client-<use>-priv.json \
   line with a fail-closed map lookup:
 
 ```json
-"organizationalUnit": {{ $cn := .Insecure.CR.Subject.CommonName }}{{ $u := index .User.devices $cn }}{{ if not $u }}{{ fail (printf "unknown device serial %q" $cn) }}{{ end }}{{ toJson $u }}
+"organizationalUnit": {{ $cn := .Insecure.CR.Subject.CommonName }}{{ $u := index .devices $cn }}{{ if not $u }}{{ fail (printf "unknown device serial %q" $cn) }}{{ end }}{{ toJson $u }}
 ```
 
 (ACME device-attest templates read the CSR via `.Insecure.CR`; keep the existing `eap`

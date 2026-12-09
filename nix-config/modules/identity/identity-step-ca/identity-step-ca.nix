@@ -7,7 +7,11 @@ let
   dbClientKey = "/var/lib/step-ca/certs/db-client.key";
 
   # Fail-closed device serial → kanidm-user map (docs/step-client-certs-plan.md
-  # §4.2), consumed by the `client` ACME provisioner template as `.User.devices`:
+  # §4.2), consumed by the `client` ACME provisioner template as `.devices`
+  # (TOP LEVEL: provisioner templateData is json.Unmarshal'd onto the template
+  # data map root — authority/provisioner/options.go:150-155; `.User` is ONLY
+  # request-level --set data via x509util SetUserData. First exercised live
+  # 2026-12-09: `.User.devices` rendered "index of untyped nil"):
   # the issued cert's OU is stamped from this lookup and issuance FAILS on any
   # serial not listed here — a template-level allowlist on top of the x509 name
   # policy (constants.x509PermittedCommonNames). Only YubiKey serials for now;
@@ -245,7 +249,7 @@ in
                       {
                         "subject": {
                           "commonName": {{ toJson .Insecure.CR.Subject.CommonName }},
-                          "organizationalUnit": {{ $cn := .Insecure.CR.Subject.CommonName }}{{ $u := index .User.devices $cn }}{{ if not $u }}{{ fail (printf "unknown device serial %q" $cn) }}{{ end }}{{ toJson $u }}
+                          "organizationalUnit": {{ $cn := .Insecure.CR.Subject.CommonName }}{{ $u := index .devices $cn }}{{ if not $u }}{{ fail (printf "unknown device serial %q" $cn) }}{{ end }}{{ toJson $u }}
                         },
                         "sans": {{ toJson .SANs }},
                         "keyUsage": ["digitalSignature"],
