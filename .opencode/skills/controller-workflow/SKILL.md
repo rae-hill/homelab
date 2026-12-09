@@ -83,7 +83,12 @@ description: Operating as a Controller agent — the top-level T3-level thread t
 3. **Review the log and diff being published**: `git log --oneline
    origin/main..HEAD` — every commit expected, no debugging/fixup debris, no
    worker branch you cannot account for, agent commits carry their
-   `Agent-Tool`/`Agent-Session`/`Agent-Host`/`Agent-Model` trailers. Then
+   `Agent-Tool`/`Agent-Session`/`Agent-Host`/`Agent-Model` trailers.
+   **Trailers missing?** Fresh worktrees lack the generated, self-ignored
+   `.husky/_` hooks dir (only `yarn install` creates it), so git finds no
+   hooks and skips them SILENTLY — fix with
+   `cp -r /home/jacob/git/homelab/.husky/_ <worktree>/.husky/_` before
+   committing (verified 2026-12-09). Then
    `git diff --stat origin/main..HEAD` for secrets: encrypted sops yaml
    (`ENC[AES256_GCM,…]`) is fine and expected; plaintext keys/tokens/PINs are
    a **hard stop** (unwind before pushing, tell the owner, rotate anything
@@ -140,6 +145,14 @@ park finished work promptly.
   warm window** (`~/.ssh/config`: `controlPersist 15m`,
   `nix-config/home-configs/jacob-nixos.nix`); within the window further
   pushes need no touch. Warm it ahead of a batch with `ssh -T git@github.com`.
+- **Signing fails with `agent refused operation`?** Desktop/T3-spawned
+  sessions can inherit GNOME seahorse as `SSH_ASKPASS` instead of the HM
+  session variable. Fix per-command (do NOT disable signing):
+  `export SSH_ASKPASS=$HOME/.nix-profile/bin/ssh-sk-askpass
+  SSH_ASKPASS_REQUIRE=force
+  SSH_SK_PIN_FILE=$HOME/.config/sops-nix/secrets/ssh_sk_pin` before the
+  `git commit` (proper fix — wiring these into the T3 service env — is a
+  pending follow-up; verified 2026-12-09).
 - **If an SSH push hangs, it is waiting for a touch**: tell the owner. Never
   kill/retry in a loop, never switch credentials silently.
 - **PAT expiry surfaces as 401/403 from `gh`**: re-run `gh auth login`; SSH
