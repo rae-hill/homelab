@@ -15,7 +15,22 @@
 #     principal) — hence the explicit entries.
 { inputs, ... }:
 let
-  certPrincipalsBase = [ "rae@plato-splunk.media" ];
+  # Per-line sshd options for authorized_principals entries (parsed by
+  # sshauthopt_parse, auth-options.c; valid in authorized_principals files
+  # per auth2-pubkeyfile.c auth_check_principals_line). REQUIRED for the
+  # no-touch nano keys: sshd defaults to REJECTING security-key signatures
+  # without the user-presence (touch) flag ("user presence requirement not
+  # met", auth2-pubkey.c) unless the matched entry opts out:
+  #   no-touch-required — accept signatures without the UP flag. Safe here:
+  #     the key still requires physical token possession AND its baked-in
+  #     verify-required means every signature carries the UV (PIN) flag.
+  #   verify-required   — server-side enforcement of that UV flag, so a
+  #     touch-less AND pin-less signature is rejected even if such a key
+  #     were ever certified.
+  # Touch-required keys (yk1/yk3 break-glass, the nano auth key) carry UP
+  # and/or UV and keep working under these options unchanged.
+  certPrincipalOpts = "no-touch-required,verify-required";
+  certPrincipalsBase = [ "${certPrincipalOpts} rae@plato-splunk.media" ];
   authorizedKeys = [
     "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIKpkbeZ6o6dX4eTh/Ak1i9rnb41XohfQdUISJ9QQepnkAAAABHNzaDo= yk3-ssh-ed25519"
     # OWNER BREAK-GLASS: YubiKey 5C NFC FIPS (serial 27193970) — raw-key auth
@@ -38,7 +53,7 @@ in
           "networkmanager"
           "wheel"
         ];
-        openssh.authorizedPrincipals = certPrincipalsBase ++ [ "jacob" ];
+        openssh.authorizedPrincipals = certPrincipalsBase ++ [ "${certPrincipalOpts} jacob" ];
         openssh.authorizedKeys.keys = authorizedKeys;
         shell = pkgs.zsh;
       };
@@ -70,7 +85,7 @@ in
           "networkmanager"
           "wheel"
         ];
-        openssh.authorizedPrincipals = certPrincipalsBase ++ [ "admin" ];
+        openssh.authorizedPrincipals = certPrincipalsBase ++ [ "${certPrincipalOpts} admin" ];
         openssh.authorizedKeys.keys = authorizedKeys;
         shell = pkgs.zsh;
       };
