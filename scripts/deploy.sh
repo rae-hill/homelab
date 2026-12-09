@@ -141,7 +141,13 @@ case "$target" in
     ensure_cert
     deploy_mini
     ;;
-  aedilis | augustus | cicero | praeconinus)
+  praeconinus)
+    # Tailscale-SSH host (network-isolated from step-ca): authenticates by
+    # tailnet identity, no deploy cert involved — and it must stay deployable
+    # during a step-ca/kanidm outage.
+    morph_deploy "$target" "$@"
+    ;;
+  aedilis | augustus | cicero)
     ensure_cert
     morph_deploy "$target" "$@"
     ;;
