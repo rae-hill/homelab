@@ -25,6 +25,30 @@ let
     # decommissioned at cutover (runbook §10).
     # "27193970" = "jacob";
   };
+
+  # SSH user-cert extensions stamped by BOTH OIDC provisioners below.
+  # templateData.Extensions REPLACES the step-ca default set wholesale
+  # (json.Unmarshal onto the TemplateData map, authority/provisioner/
+  # options.go:150-155), so the five defaults from repos/crypto/sshutil/
+  # templates.go DefaultExtensions(UserCert) must be restated here.
+  #
+  # `no-touch-required` is REQUIRED for the nano's touch-less sk keys to
+  # authenticate: sshd ANDs the cert extension with the principals-file
+  # option (openssh auth-options.c: OPTFLAG_AND(no_require_user_presence)),
+  # so BOTH this extension AND the no-touch-required option in
+  # users-human.nix authorizedPrincipals must be present. Touch-required
+  # keys are unaffected (their signatures always carry the UP flag
+  # regardless), and PIN verification stays enforced server-side by the
+  # `verify-required` principals option. Root-caused 2026-12-08:
+  # "rejected: user presence (authenticator touch) requirement not met".
+  sshUserCertExtensions = {
+    "permit-X11-forwarding" = "";
+    "permit-agent-forwarding" = "";
+    "permit-port-forwarding" = "";
+    "permit-pty" = "";
+    "permit-user-rc" = "";
+    "no-touch-required" = "";
+  };
 in
 {
   flake.modules.nixos.step-ca =
@@ -253,6 +277,12 @@ in
                   enableSSHCA = true;
                   defaultUserSSHCertDuration = "2h";
                 };
+                # Default template stays in use; templateData merges on top of
+                # the generated data and its Extensions replace the defaults
+                # (see sshUserCertExtensions comment).
+                options.ssh.templateData = {
+                  Extensions = sshUserCertExtensions;
+                };
               }
               # Browserless M2M deploy provisioner (docs/morph-deploy-plan.md).
               # Consumes Kanidm client-credentials tokens (RFC 9068 JWTs: sub
@@ -297,6 +327,7 @@ in
                   '';
                   templateData = {
                     Principals = c.deploy.sshPrincipals;
+                    Extensions = sshUserCertExtensions;
                   };
                 };
               }
