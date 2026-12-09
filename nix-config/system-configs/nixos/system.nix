@@ -65,7 +65,7 @@
       # else is the module default (slot 9a, provisioner `client`, ca.url /
       # ca.rootCert from constants). Flip per runbook §8.
       services.yubikey-client-cert = {
-        enable = false;
+        enable = true;
         serial = "34699974";
       };
 

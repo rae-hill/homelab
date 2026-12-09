@@ -307,18 +307,20 @@ values so they are resolvable for enrollment/recovery. **Create and encrypt the 
    $EDITOR secrets/nixos.yaml        # then `sops secrets/nixos.yaml` to encrypt in place
    ```
 
-   Keys (flat, lowercase — match secretspec verbatim):
+   Keys (flat, lowercase — match secretspec verbatim; **QUOTE the value** — sops
+   stores unquoted digits as `type:int` and sops-install-secrets rejects non-string
+   values):
 
    ```yaml
    yk_client_pin: "<NEW_PIN from §5b>"
-   yk_client_puk: "<NEW_PUK from §5c>"
-   yk_client_mgmt_key: "<NEW_MGMT_KEY from §5a>"
    ```
 
-   > `yk_client_pin` is the ONLY value rendered at runtime (→ `/run/secrets/yk_client_pin`,
-   > consumed via `pin-source=`). `yk_client_puk` / `yk_client_mgmt_key` are archived for
-   > recovery and are NOT declared as runtime sops secrets — resolve them on demand with
-   > `secretspec run --profile nixos --scope yubikey-client-cert …` when needed.
+   > `yk_client_pin` is the ONLY value in this file and the only one rendered at
+   > runtime (→ `/run/secrets/yk_client_pin`, consumed via `pin-source=`).
+   > `yk_client_puk` / `yk_client_mgmt_key` are kept ONLY in the owner's password
+   > manager (owner decision 2026-12-09) — recovery material, never needed at
+   > runtime (the management key lives PIN-protected on-card, slot 9b), and
+   > deliberately not declared in secretspec.
 
 3. Verify resolution (no value printed): **[READ-ONLY-ish]**
 

@@ -73,10 +73,10 @@ in
           # at live enrollment — see docs/yubikey-client-cert-runbook.md §7).
           # Rendered to the pinFile default /run/secrets/yk_client_pin, which
           # the yubikey: URI consumes via pin-source=. The management key and
-          # PUK live in the SAME sops file but are deliberately NOT declared
-          # here: they are enrollment-time-only material resolved via
-          # secretspec (modules/identity/identity-yubikey-client-cert/
-          # secretspec.toml), never rendered to /run/secrets on every boot.
+          # PUK live ONLY in the owner's password manager (owner decision
+          # 2026-12-09): they are recovery material, needed by no runtime
+          # path — the steady-state service authenticates with the PIN alone
+          # (management key stored PIN-protected on-card, slot 9b).
           sops.secrets.yk_client_pin = {
             sopsFile = ./secrets + "/${config.networking.hostName}.yaml";
             owner = cfg.user;
