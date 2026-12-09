@@ -422,6 +422,19 @@ in
           PGSSLROOTCERT = toString c.ca.rootCert;
           PGSSLMODE = "verify-full";
         };
+        # OIDC provisioners fetch their well-known configuration at Init; a
+        # fleet reboot or deploy can bring step-ca up before kanidm (augustus)
+        # is reachable, which hard-fails CA startup ("failed to initialize
+        # provisioner") and leaves the unit down until a manual restart
+        # (owner-observed 2026-12-09). Self-heal: retry every 15s for up to
+        # ~10 minutes (startLimit*), then give up loudly — by then a human is
+        # warranted. nixpkgs' step-ca module sets no Restart= by default.
+        serviceConfig = {
+          Restart = "on-failure";
+          RestartSec = 15;
+        };
+        startLimitIntervalSec = 600;
+        startLimitBurst = 40;
       };
     };
 }
