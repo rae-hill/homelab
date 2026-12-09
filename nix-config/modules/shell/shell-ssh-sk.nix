@@ -57,7 +57,7 @@ let
         # anything else so ssh falls back to the terminal/TTY rather than
         # receiving the FIDO PIN for an unrelated passphrase prompt.
         prompt="''${1:-}"
-        pin_file="''${SSH_SK_PIN_FILE:-/run/user/1000/secrets/ssh_sk_pin}"
+        pin_file="''${SSH_SK_PIN_FILE:-$HOME/.config/sops-nix/secrets/ssh_sk_pin}"
 
         case "$prompt" in
           *PIN*) ;;
@@ -98,9 +98,10 @@ in
       sops.secrets = lib.optionalAttrs hasPinFile {
         ssh_sk_pin = {
           inherit sopsFile;
-          # Defaults: /run/user/1000/secrets/ssh_sk_pin, mode 0400, owner =
-          # the HM user (jacob) — readable by the owner's interactive shells
-          # and by agent shells alike (agents run AS jacob).
+          # Defaults: ~/.config/sops-nix/secrets/ssh_sk_pin (sops-nix HM
+          # defaultSecretsDir), mode 0400, owner = the HM user (jacob) —
+          # readable by the owner's interactive shells and by agent shells
+          # alike (agents run AS jacob).
         };
       };
 
@@ -110,7 +111,10 @@ in
         # Prefer the live sops path so drift is impossible; the literal is
         # sops-nix's deterministic HM default for the pre-enrollment state.
         SSH_SK_PIN_FILE =
-          if hasPinFile then config.sops.secrets.ssh_sk_pin.path else "/run/user/1000/secrets/ssh_sk_pin";
+          if hasPinFile then
+            config.sops.secrets.ssh_sk_pin.path
+          else
+            "/home/jacob/.config/sops-nix/secrets/ssh_sk_pin";
       };
 
       # Callable by name for manual testing (`ssh-sk-askpass "Enter PIN for
