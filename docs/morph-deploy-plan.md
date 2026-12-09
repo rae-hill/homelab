@@ -5,7 +5,7 @@
 > `docs/deploy-runbook.md`. Authorization model for who may deploy:
 > `.opencode/skills/deploying-hosts/SKILL.md`.
 >
-> Goal: the owner AND the T3 supervisor thread (never subagents) can deploy any
+> Goal: the owner AND the Controller agent (top-level T3 thread; never workers) can deploy any
 > host from the workstation **without the interactive browser OIDC login** that
 > `step ssh proxycommand --provisioner kanidm` requires today.
 
@@ -451,11 +451,11 @@ morph is proven (runbook phase gate).
 
 | Option                                            | Mechanics                                                                                                                                                            | Tradeoff                                                                                                                                                                                                             |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **A. Interactive password (RECOMMENDED default)** | human: `deploy <host> -- --passwd`; supervisor: `request_secret` (file delivery) → `deploy <host> -- --passcmd "cat <file>"`, shred after                            | Zero standing privilege; matches the pushing-to-main human-gate philosophy; supervisor path is one-shot and auditable. Cost: a human/secret round-trip per deploy session                                            |
+| **A. Interactive password (RECOMMENDED default)** | human: `deploy <host> -- --passwd`; Controller: `request_secret` (file delivery) → `deploy <host> -- --passcmd "cat <file>"`, shred after                            | Zero standing privilege; matches the controller-workflow human-gate philosophy; Controller path is one-shot and auditable. Cost: a human/secret round-trip per deploy session                                        |
 | B. Narrow NOPASSWD sudoers                        | `sudoers.d` allowing jacob/admin only `nix-env --profile /nix/var/nix/profiles/system --set *`, `switch-to-configuration *`, `mkdir/chown/chmod/mv` (secrets upload) | Fully unattended deploys; but any code running as jacob (any agent, any compromised process) can rewrite the system profile ⇒ effectively root-equivalent without a human gate. **Owner decision — not implemented** |
 | C. Root SSH via cert principals `root`            | add `root` to template principals                                                                                                                                    | Rejected outright: fleet sshd policy denies `root` principal (`identity-step-ca.nix` policy) and `PermitRootLogin no`                                                                                                |
 
-Recommendation: **A**, with the supervisor's `request_secret` →
+Recommendation: **A**, with the Controller's `request_secret` →
 `--passcmd <(file)` flow documented in the deploying-hosts skill. Revisit B
 only if unattended fleet deploys become a requirement (then: narrow command
 list + `Defaults !env_reset`-style hardening, per-host review).
@@ -477,7 +477,7 @@ list + `Defaults !env_reset`-style hardening, per-host review).
 | `nix-config/modules/identity/identity-kanidm/secretspec.toml`                       | same secret under the augustus profile                                                                                                            |
 | `nix-config/home-configs/jacob-nixos.nix`                                           | server ssh host entries → nano key + `CertificateFile`; retired yk1/yk3 refs fixed; `step ssh proxycommand` removed (check-host Match block kept) |
 | `docs/deploy-runbook.md`                                                            | ordered live steps + rollback                                                                                                                     |
-| `.opencode/skills/deploying-hosts/SKILL.md` + AGENTS.md                             | supervisor-only deploy authorization, checklists                                                                                                  |
+| `.opencode/skills/deploying-hosts/SKILL.md` + AGENTS.md                             | owner+Controller-only deploy authorization, checklists                                                                                            |
 
 ## 11. Open items / risks
 
@@ -506,4 +506,4 @@ list + `Defaults !env_reset`-style hardening, per-host review).
    nix-managed sshd config in this repo — verify manually that macOS
    `sshd_config` has `TrustedUserCAKeys` pointing at the step-ca SSH user CA
    (`certs/ssh_user_ca_key.pub`) before relying on cert auth to mini
-   (flagged for the supervisor; darwin config untouched).
+   (flagged for the Controller; darwin config untouched).
