@@ -55,19 +55,22 @@
       # YubiKey-attested step-ca client-cert renewal (identity-yubikey-client-cert
       # module; docs/yubikey-client-cert-runbook.md). The YubiKey 5C Nano
       # (serial 34699974) lives permanently in this machine; the renewed leaf is
-      # re-imported into its PIV slot 9a after every renewal.
-      #
-      # KEPT DISABLED until live enrollment provisions
-      # modules/identity/identity-yubikey-client-cert/secrets/nixos.yaml
-      # (yk_client_pin → the pinFile default /run/secrets/yk_client_pin) and the
-      # bootstrap cert exists — flipping enable = true earlier would fail the
-      # build (sops-nix requires the encrypted file at eval time). Everything
-      # else is the module default (slot 9a, provisioner `client`, ca.url /
-      # ca.rootCert from constants). Flip per runbook §8.
+      # re-imported into its PIV slot 9a after every renewal. Enrolled live
+      # 2026-12-09 (sops secret present, enable flipped per runbook §8).
       services.yubikey-client-cert = {
         enable = true;
         serial = "34699974";
       };
+
+      # GNOME's smartcard daemon holds a persistent SHARED-mode PC/SC connection
+      # to the YubiKey; step-kms-plugin (piv-go v2) hardcodes
+      # SCARD_SHARE_EXCLUSIVE (pcsc_unix.go:101), so any live gsd-smartcard
+      # connection makes `step ca renew`/bootstrap fail with the misleading
+      # "failed to find key with serial number …" (go-piv/piv-go#116). Nothing
+      # on this host uses GNOME smartcard integration (browser mTLS will go
+      # through opensc/pkcs11-provider instead) — mask the user unit.
+      # Diagnosed live 2026-12-09.
+      systemd.user.services."org.gnome.SettingsDaemon.Smartcard".enable = false;
 
       nixpkgs = {
         overlays = [
