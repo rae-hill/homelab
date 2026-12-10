@@ -11,6 +11,10 @@
       ...
     }:
     {
+      # GitHub CLI — T3's built-in GitHub integration requires an authenticated
+      # gh (docs/agentic-cicd-plan.md PR flow). Owner request 2026-12-10.
+      home.packages = [ pkgs.gh ];
+
       programs.zsh.shellAliases = {
         gnome_restart = "sudo systemctl restart display-manager.service";
 

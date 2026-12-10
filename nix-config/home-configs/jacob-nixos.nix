@@ -113,6 +113,11 @@ in
             bolt-launcher
             mullvad-browser
             yubikey-manager
+            # GitHub CLI — T3's built-in GitHub integration (PR lookup/linking)
+            # requires an authenticated gh ('gh auth login --hostname
+            # github.com'); also the general PR-flow CLI. Owner request
+            # 2026-12-10.
+            gh
             finamp
             freecad-wayland
             httpie
