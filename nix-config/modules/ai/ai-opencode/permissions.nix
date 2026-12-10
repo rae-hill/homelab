@@ -61,7 +61,8 @@ let
     "mkdir"
     "mv"
     "touch"
-    # git inspection + the repo's agent commit convention
+    # git inspection + the repo's agent commit convention, plus the
+    # worktree/PR-flow plumbing (git switch, ff-only sync of local main)
     # (plain `git commit`/`git push` still ask)
     "git add"
     "git branch"
@@ -69,9 +70,27 @@ let
     "git diff"
     "git fetch"
     "git log"
+    "git merge --ff-only"
     "git show"
     "git stash list"
     "git status"
+    "git switch"
+    # git worktree plumbing for Controller/reviewer throwaway checkouts
+    # (--detach cannot clobber a checked-out branch; remove/prune clean up)
+    "git worktree add --detach"
+    "git worktree list"
+    "git worktree prune"
+    "git worktree remove"
+    # read-only gh inspection for the PR flow
+    # (gh writes — pr create/merge/review — and git push still ask;
+    #  sops/sudo remain denied below)
+    "gh pr checks"
+    "gh pr diff"
+    "gh pr list"
+    "gh pr view"
+    "gh repo view"
+    "gh run list"
+    "gh run view"
     # nix / node / devshell project tooling
     "dprint check"
     "dprint fmt"

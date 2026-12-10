@@ -1,24 +1,24 @@
 ---
 name: deploying-hosts
-description: Deploying homelab hosts (deploy <host> / morph / nixos-rebuild / darwin-rebuild) — ONLY for the owner and the top-level T3 supervisor thread. Subagents and child threads NEVER deploy and never solicit sudo secrets. Use when landed work on local main needs to reach augustus/cicero/praeconinus/aedilis/nixos/mini, for the pre-deploy checklist, deploy order constraints, the request_secret sudo mechanics, and post-deploy verification/reporting.
+description: Deploying homelab hosts (deploy <host> / morph / nixos-rebuild / darwin-rebuild) — ONLY for the owner and the Controller agent (top-level T3 thread). Workers (subagents / child threads) NEVER deploy and never solicit sudo secrets. Use when work merged to origin/main needs to reach augustus/cicero/praeconinus/aedilis/nixos/mini, for the pre-deploy checklist, deploy order constraints, the request_secret sudo mechanics, and post-deploy verification/reporting.
 ---
 
-# Deploying hosts (owner + T3 supervisor only)
+# Deploying hosts (owner + Controller only)
 
 ## Who may deploy
 
 - **The owner** (interactive, `deploy <host>` auto-adds morph `--passwd` at a
-  TTY) and **the top-level T3 supervisor thread** — the same thread that lands
-  work onto local `main` and holds the standing push authorization
-  (`pushing-to-main` skill). Deploying, like pushing, publishes state to the
-  live fleet; it is a supervisor-level act.
-- **Subagents / child threads / ordinary coding-agent sessions: NEVER deploy.**
-  They stop at "committed on my worktree branch" (or at most "landed on local
-  main") and report that a deploy is pending. They must not run `deploy`,
-  `morph`, `nixos-rebuild switch`, `darwin-rebuild switch`, or the legacy
+  TTY) and **the Controller agent (top-level T3 thread)** — the same agent
+  that merges work into `origin/main` via PR (`controller-workflow` skill).
+  Deploying, like publishing, pushes state to the live fleet; it is a
+  Controller-level act.
+- **Workers (subagents / child threads) and ordinary coding-agent sessions:
+  NEVER deploy.** They stop at "committed on my worktree branch" and report
+  that a deploy is pending. They must not run `deploy`, `morph`,
+  `nixos-rebuild switch`, `darwin-rebuild switch`, or the legacy
   `remote-build-*` commands against any host, and must not solicit a sudo
   password or a `request_secret` for one.
-- There is no technical supervisor-vs-subagent gate in the permission policy
+- There is no technical Controller-vs-worker gate in the permission policy
   (`sudo` is denied to agents outright; morph/ssh are not). **This skill +
   AGENTS.md are the policy**; the human gates are the owner approving the
   deploy plan and supplying the one-shot sudo password.
@@ -33,8 +33,8 @@ description: Deploying homelab hosts (deploy <host> / morph / nixos-rebuild / da
     pushes, activates under sudo, runs the no-failed-units health check;
   - nixos (workstation): local `nixos-rebuild switch --flake .#nixos`;
   - mini: ssh → `git pull --ff-only && darwin-rebuild switch --flake .#mini`
-    ON mini ⇒ **`main` must be pushed to origin first** (supervisor push
-    flow) or mini builds stale config.
+    ON mini ⇒ **the work must be merged to `origin/main` first** (Controller
+    PR flow) or mini builds stale config.
 - Legacy `remote-build-*` devshell commands remain the rollback path until
   morph is proven (`docs/deploy-runbook.md`).
 
@@ -42,13 +42,14 @@ description: Deploying homelab hosts (deploy <host> / morph / nixos-rebuild / da
 
 1. **What tree am I deploying?** morph/nix evaluate the committed git state
    of the checkout the command runs from. Deploy from the PRIMARY checkout
-   (`~/git/homelab`, on `main`) after landing; never deploy an unlanded
-   worktree branch to production hosts unless the owner explicitly asked for
-   that branch. `git status` clean, `git log -1` is the expected tip.
+   (`~/git/homelab`) after syncing `main` ff-only from `origin/main`
+   (`controller-workflow` skill); never deploy an unmerged worktree branch to
+   production hosts unless the owner explicitly asked for that branch.
+   `git status` clean, `git log -1` is the expected tip.
 2. **Validation green on that exact tree**: `yarn lint` / `yarn typecheck` /
    `yarn test` (if TS touched), `nix build .#checks.x86_64-linux.shellcheck`,
    `nix build .#checks.x86_64-linux.formatting`, and `nix eval` of every
-   host/home config the landed work touched (`validation` skill).
+   host/home config the merged work touched (`validation` skill).
 3. **Deploy order constraints** (`docs/morph-deploy-plan.md` §8, encoded as
    morph tags `dns→idm→ca→app`):
    - **aedilis FIRST** when anything adds/changes DNS records or vhosts —
@@ -57,7 +58,8 @@ description: Deploying homelab hosts (deploy <host> / morph / nixos-rebuild / da
    - **augustus before cicero** when identity/step-ca M2M pieces change —
      step-ca's OIDC provisioner Init needs the Kanidm client to exist
      (else the provisioner starts disabled until step-ca restarts).
-   - **mini LAST and only after `git push origin main`** (it pulls origin).
+   - **mini LAST and only after the work is merged to `origin/main`** (it
+     pulls origin).
    - `deploy all` already encodes this order for a full-fleet rollout.
 4. **Owner informed / approval for production**: augustus (Kanidm IDM) and
    cicero (step CA) are live production — the owner approves those deploys
@@ -68,10 +70,10 @@ description: Deploying homelab hosts (deploy <host> / morph / nixos-rebuild / da
    NOT reach for `DEPLOY_SKIP_CERT=1` on production hosts (that path exists
    for migration emergencies only and auth will fail anyway without a cert).
 
-## Sudo mechanics (supervisor)
+## Sudo mechanics (Controller)
 
 `sudo` shell commands are DENIED to agents by permission policy, and morph
-needs remote root for activation. The supervisor path is a **one-shot secret,
+needs remote root for activation. The Controller path is a **one-shot secret,
 never a standing grant**:
 
 1. `request_secret` with `delivery: "file"` — the owner supplies the remote
@@ -89,7 +91,7 @@ never a standing grant**:
 - **NOPASSWD sudo is NOT configured anywhere and must not be added** without
   an explicit owner decision (`docs/morph-deploy-plan.md` §9).
 - Local `deploy nixos`: `nixos-rebuild` invokes sudo locally — interactive
-  for the owner; a supervisor uses the same request_secret → `sudo -S` file
+  for the owner; a Controller uses the same request_secret → `sudo -S` file
   pattern documented in the orchestration rules.
 
 ## Post-deploy verification + reporting
@@ -103,15 +105,17 @@ never a standing grant**:
 - mini: `openclaw config validate` style app-level checks per
   `docs/openclaw-mini-progress.md` when openclaw changed.
 - Report plainly: which hosts, which commit(s)/tree, health-check outcome,
-  anything waived by the owner, and whether `main` still awaits push.
+  anything waived by the owner, and whether anything still awaits merge to
+  `origin/main`.
 
-## Still forbidden for everyone (supervisor included)
+## Still forbidden for everyone (Controller included)
 
-- Subagents/children deploying anything, anywhere, at all.
-- Deploying an unvalidated or unlanded tree to production hosts without an
+- Workers (subagents/children) deploying anything, anywhere, at all.
+- Deploying an unvalidated or unmerged tree to production hosts without an
   explicit owner instruction naming that tree.
 - Parallel deploys to the same host; deploying while another thread is
   mid-deploy.
 - `DEPLOY_SKIP_CERT=1` on production hosts outside a documented emergency.
 - Adding NOPASSWD sudo, or persisting sudo passwords anywhere.
-- Skipping the mini push-first rule (stale deploys are silent failures).
+- Skipping the mini merged-to-`origin/main`-first rule (stale deploys are
+  silent failures).
