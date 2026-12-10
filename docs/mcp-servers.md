@@ -5,7 +5,9 @@
 > 1Password integration (`docs/1password-agent-integration.md`) is the first worked
 > example; the Grafana MCP server (`docs/grafana-mcp.md`) is the second — a local
 > stdio server with a sops-delivered service-account token, exercised on all three
-> stacks.
+> stacks; the GitHub author-role server (`docs/github-mcp.md`) is the third —
+> workstation-only (opencode/t3code; openclaw deliberately not wired), with a
+> least-privilege `--tools` wrapper and a pathExists-gated sops PAT.
 
 ## 1. The three stacks
 
@@ -210,3 +212,10 @@ Then run the repo gates (`nix build .#checks.x86_64-linux.formatting`, `yarn lin
   block in `modules/ai/ai-openclaw/service.nix` (openclaw, token via wrapper export →
   `${VAR}` substitution) + t3 inheritance. Full runbook and owner steps:
   `docs/grafana-mcp.md`.
+- **GitHub (author-role PR lifecycle):** `modules/ai/mcp-github/` (wrapper package with
+  the baked-in `--tools` allowlist + secretspec) + a pathExists-gated entry in
+  `modules/ai/ai-opencode/mcp.nix` (opencode, PAT via HM sops →
+  `environment.GITHUB_PAT_FILE`; the wrapper exports the VALUE into the server child's
+  env — upstream has no `_FILE` form) + t3 inheritance. openclaw deliberately NOT wired
+  (mini's agent does not open PRs — plan §5.3 of `docs/agentic-cicd-plan.md`). Full
+  runbook and owner steps: `docs/github-mcp.md`.
