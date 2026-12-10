@@ -31,6 +31,21 @@
 # eval time, so before provisioning everything stays green and grafana is
 # simply absent from opencode.json). Owner runbook: docs/grafana-mcp.md.
 #
+# github: github-mcp-server (nixpkgs-unstable, v1.14.0) wrapped with the
+# AUTHOR-role least-privilege `--tools` allowlist (PR lifecycle only — no
+# push_files, no merge_pull_request) by flake package `mcp-github-author`
+# (modules/ai/mcp-github/package.nix; plan: docs/agentic-cicd-plan.md §5).
+# stdio transport; auth = a fine-grained PAT (repo-scoped, NO commit
+# statuses / NO workflows — plan §3.2) the wrapper reads at exec time from
+# the HM sops secret `github_pat_author` and exports as
+# GITHUB_PERSONAL_ACCESS_TOKEN into the server child's env ONLY (the value
+# never enters opencode.json or the store; upstream has no _FILE form).
+# Same pathExists gate as grafana — before the owner provisions
+# modules/ai/mcp-github/secrets/nixos.yaml everything stays green and github
+# is simply absent from opencode.json. t3code inherits it automatically;
+# openclaw/mini is deliberately NOT wired (plan §5.3). Owner runbook:
+# docs/github-mcp.md.
+#
 # Only import this aggregate on hosts running the 1Password desktop app
 # (today: jacob@nixos). Headless hosts have no app for the relay to talk to —
 # they need the SA-token server instead (see modules/ai/mcp-1password).
@@ -47,6 +62,7 @@
       system = pkgs.stdenv.hostPlatform.system;
       onepasswordMcp = inputs.self.packages.${system}.onepassword-mcp;
       mcpGrafana = inputs.self.packages.${system}.mcp-grafana;
+      mcpGithubAuthor = inputs.self.packages.${system}.mcp-github-author;
 
       # Grafana SA token (modules/ai/mcp-grafana/secrets/nixos.yaml, key
       # `grafana_sa_token`) — created by the owner at provisioning time
@@ -54,17 +70,30 @@
       # declaration below is inert and the grafana server entry is omitted.
       grafanaSopsFile = ../mcp-grafana/secrets/nixos.yaml;
       hasGrafanaToken = builtins.pathExists grafanaSopsFile;
+
+      # GitHub author PAT (modules/ai/mcp-github/secrets/nixos.yaml, key
+      # `github_pat_author`) — created by the owner at provisioning time
+      # (docs/github-mcp.md §4); until it exists in the git tree the sops
+      # declaration below is inert and the github server entry is omitted.
+      githubSopsFile = ../mcp-github/secrets/nixos.yaml;
+      hasGithubPat = builtins.pathExists githubSopsFile;
     in
     {
       # Gate on the encrypted file existing: sops-nix checks sopsFile with
       # builtins.pathExists at eval time, and activation would fail trying to
-      # decrypt a missing file. Defaults: ~/.config/sops-nix/secrets/grafana_sa_token,
+      # decrypt a missing file. Defaults: ~/.config/sops-nix/secrets/<name>,
       # mode 0400, owner jacob — readable by owner and agent shells alike.
-      sops.secrets = lib.optionalAttrs hasGrafanaToken {
-        grafana_sa_token = {
-          sopsFile = grafanaSopsFile;
-        };
-      };
+      sops.secrets =
+        (lib.optionalAttrs hasGrafanaToken {
+          grafana_sa_token = {
+            sopsFile = grafanaSopsFile;
+          };
+        })
+        // (lib.optionalAttrs hasGithubPat {
+          github_pat_author = {
+            sopsFile = githubSopsFile;
+          };
+        });
 
       programs.opencode.settings.mcp.servers = {
         "1password" = {
@@ -81,6 +110,17 @@
           # so the value never enters opencode.json, the store, or the env.
           # Prefer the live sops path so drift is impossible (shell-ssh-sk pattern).
           environment.GRAFANA_TOKEN_FILE = config.sops.secrets.grafana_sa_token.path;
+        };
+      }
+      // lib.optionalAttrs hasGithubPat {
+        "github" = {
+          type = "local";
+          command = [ "${mcpGithubAuthor}/bin/mcp-github-author" ];
+          # NON-secret path only: the wrapper reads the PAT FILE at exec time
+          # and exports the value as GITHUB_PERSONAL_ACCESS_TOKEN into the
+          # server child's env alone — never into opencode.json or the store.
+          # Prefer the live sops path so drift is impossible (shell-ssh-sk pattern).
+          environment.GITHUB_PAT_FILE = config.sops.secrets.github_pat_author.path;
         };
       };
     };
