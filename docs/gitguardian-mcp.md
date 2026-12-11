@@ -30,7 +30,7 @@ ask gate (§5.3).
 | Piece                                       | Where                                                                                                       | Auth                                            | State                                                                                                                                                                    |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Python app flake pkg `ggmcp`                | `modules/ai/mcp-gitguardian/package.nix` (builds upstream v1.0.1 from its own `uv.lock`; x86_64-linux only) | n/a (library server)                            | **built + smoke-tested** (initialize handshake answered; `PERSONAL_ACCESS_TOKEN_ENV_VAR` mode; loud 401 on invalid token)                                                |
-| Wrapper flake pkg `mcp-gitguardian`         | same file (token file→env, `ENABLE_LOCAL_OAUTH=false`, stdio)                                               | GitGuardian PAT, resolved at exec (env or file) | **built + smoke-tested** (clean 3-line failure without token; handshake with token FILE)                                                                                 |
+| Wrapper flake pkg `mcp-gitguardian`         | same file (token file→env, HARD-PINNED `ENABLE_LOCAL_OAUTH=false` + `unset MCP_PORT`, stdio)                | GitGuardian PAT, resolved at exec (env or file) | **built + smoke-tested** (clean 3-line failure without token; handshake with token FILE)                                                                                 |
 | opencode entry (workstation)                | `modules/ai/ai-opencode/mcp.nix` (`mcp.servers.gitguardian` + HM sops secret `gg_api_token`)                | token FILE path via `environment`               | **declared, pathExists-GATED** — absent from `opencode.json` until `modules/ai/mcp-gitguardian/secrets/nixos.yaml` exists (verified: `["1password","github","grafana"]`) |
 | Permission rules (reads allow / writes ask) | `modules/ai/ai-opencode/permissions.nix` (`askGitguardianCatchall` + `allowGitguardianReads`)               | n/a                                             | **declared** — flat-array proof §6.3                                                                                                                                     |
 | — inherited by t3code                       | (none — t3's opencode driver spawns `opencode serve` with `extendEnv:true`)                                 | same                                            | automatic (`docs/mcp-servers.md` §3)                                                                                                                                     |
@@ -57,7 +57,9 @@ ask gate (§5.3).
   restart). `GITGUARDIAN_URL` defaults to `https://dashboard.gitguardian.com`.
   **`ENABLE_LOCAL_OAUTH` defaults to TRUE when unset** — a headless agent
   server would start an interactive browser login flow (and mint a new PAT per
-  login) on the first unauthenticated call; the wrapper bakes in `false`
+  login) on the first unauthenticated call; the wrapper HARD-PINS
+  `ENABLE_LOCAL_OAUTH=false` — not env-overridable (PR #19 review) — and
+  `unset`s `MCP_PORT` so an ambient value cannot flip the transport to HTTP
   (smoke-tested: unset ⇒ `Starting GitGuardian MCP server in LOCAL_OAUTH_FLOW
   mode` + OAuth attempt with no stdio response; `false` ⇒
   `PERSONAL_ACCESS_TOKEN_ENV_VAR` mode, clean 401 JSON-RPC error on a bad
@@ -95,12 +97,14 @@ are invisible to the agent entirely (§5.2).
 
 ### 3.3 Packaging choice — upstream `uv.lock` wheelhouse FOD (not nixpkgs composition, not Docker, not uvx)
 
-ggmcp's locked runtime closure (40 packages) needs **`fastmcp==4.2.5`** while
-nixpkgs-unstable carries **fastmcp 3.4.7** (a different major of a
-fast-moving framework), and the closure contains packages nixpkgs does not
-have at all (`fastmcp-slim` 4.x, `httpx2-jsfetch`). Composing from nixpkgs
-would mean maintaining a fastmcp 4.x fork plus a version cascade in-repo —
-rejected as the least maintainable option. Instead:
+ggmcp's locked runtime closure (68 pinned requirements → **66 wheels** in
+the wheelhouse; 2 are platform-marker exclusions on Linux —
+`httpx2-jsfetch` is emscripten-only, `pywin32` win32-only) needs
+**`fastmcp==4.2.5`** while nixpkgs-unstable carries **fastmcp 3.4.7** (a
+different major of a fast-moving framework), and the closure contains
+packages nixpkgs does not have at all (`fastmcp-slim` 4.x). Composing from
+nixpkgs would mean maintaining a fastmcp 4.x fork plus a version cascade
+in-repo — rejected as the least maintainable option. Instead:
 
 1. **`ggmcp-wheels` FOD** — `uv export --frozen` over the pinned tag's own
    `uv.lock`, then `pip download` of every locked runtime wheel
@@ -263,8 +267,9 @@ Providers → Refresh provider status**).
 
 ### 5.2 Three independent fences
 
-1. **Token scopes** (server-side, strongest): 11 of 45 tools are invisible —
-   everything outside `incidents:read`/`incidents:write`.
+1. **Token scopes** (server-side, strongest): 12 of 45 tools are invisible
+   (8 reads + 4 writes) — everything outside
+   `incidents:read`/`incidents:write`.
 2. **opencode permissions** (workstation): catch-all `ask "gitguardian_*"`
    with the 9 internal-incident READ tools allowlisted after it (findLast —
    last match wins; `permissions.nix`). Every visible write — and
@@ -330,7 +335,7 @@ dummy token returns the loud JSON-RPC error `GitGuardian API returned 401 for
 https://api.gitguardian.com/v1/api_tokens/self` and stderr logs
 `authentication_mode: PERSONAL_ACCESS_TOKEN_ENV_VAR` — the desired failure
 posture. Same gotcha as github-mcp: keep stdin open (`sleep`) or replies are
-dropped at EOF. With the REAL token, `tools/list` returns the 34 visible
+dropped at EOF. With the REAL token, `tools/list` returns the 33 visible
 tools (§5.1) — re-enumerate after every version bump.
 
 **Clean failure without any token:** `$W </dev/null` (no
@@ -341,8 +346,9 @@ error on stderr, exit 1 (verified).
 `gg-mcp-server` with a token-file env but WITHOUT `ENABLE_LOCAL_OAUTH=false`
 logs `LOCAL_OAUTH_FLOW mode` → `No stored token, triggering OAuth flow` →
 `Starting interactive OAuth authentication flow...` and answers nothing on
-stdio (verified 2026-12-11). The wrapper's baked-in `false` prevents an agent
-server from hanging on a browser login and silently minting PATs.
+stdio (verified 2026-12-11). The wrapper's hard-pinned `false` (and
+`unset MCP_PORT`) prevent an agent server from hanging on a browser login,
+silently minting PATs, or being flipped to HTTP by an ambient env var.
 
 ### 6.2 Rendered config (gate closed — current state)
 
@@ -437,16 +443,16 @@ When `GitGuardian Security Checks` blocks a PR:
 
 ## 9. Failure modes
 
-| Symptom                                                                       | Cause / fix                                                                                                                                                       |
-| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Wrapper exits 1: "no GitGuardian API token available"                         | Gate open (sops file committed) but HM switch not run, or secret unreadable → `home-manager switch`, check `~/.config/sops-nix/secrets/gg_api_token` (0400 jacob) |
-| Wrapper exits 1: "token file … is empty"                                      | sops key saved empty (or non-string — the QUOTED rule §4.2) → re-edit                                                                                             |
-| `tools/list` / every call: `GitGuardian API returned 401 …`                   | Token invalid/expired/revoked → §8                                                                                                                                |
-| A needed tool is MISSING from the tool list                                   | Scope fence working as designed (§5.2) — `get_my_identity` shows the token's scopes; do NOT widen scopes without re-running the §3.2 decision                     |
-| Server hangs at startup, no stdio response, browser opens                     | `ENABLE_LOCAL_OAUTH` was overridden to true / wrapper bypassed — restore the wrapper posture (§6.1); check for stray PATs named "MCP Token" in the dashboard      |
-| Server speaks HTTP instead of stdio                                           | `MCP_PORT` set in the environment — unset it (the wrapper never sets it)                                                                                          |
-| `secrets-check nixos` reports `gg_api_token` missing                          | Expected pre-provisioning state (same as grafana/github rollout) — Nix evaluation stays green via the pathExists gate                                             |
-| nix build fails with "hash mismatch in fixed-output derivation …ggmcp-wheels" | Expected after a version bump or a nixpkgs python3 minor bump — refresh `outputHash` (fakeHash flow), see §3.3                                                    |
+| Symptom                                                                       | Cause / fix                                                                                                                                                                        |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wrapper exits 1: "no GitGuardian API token available"                         | Gate open (sops file committed) but HM switch not run, or secret unreadable → `home-manager switch`, check `~/.config/sops-nix/secrets/gg_api_token` (0400 jacob)                  |
+| Wrapper exits 1: "token file … is empty"                                      | sops key saved empty (or non-string — the QUOTED rule §4.2) → re-edit                                                                                                              |
+| `tools/list` / every call: `GitGuardian API returned 401 …`                   | Token invalid/expired/revoked → §8                                                                                                                                                 |
+| A needed tool is MISSING from the tool list                                   | Scope fence working as designed (§5.2) — `get_my_identity` shows the token's scopes; do NOT widen scopes without re-running the §3.2 decision                                      |
+| Server hangs at startup, no stdio response, browser opens                     | the wrapper HARD-PINS `ENABLE_LOCAL_OAUTH=false` — this can only happen if the wrapper was BYPASSED (server run directly); check for stray PATs named "MCP Token" in the dashboard |
+| Server speaks HTTP instead of stdio                                           | `MCP_PORT` in the ambient env — the wrapper `unset`s it; only possible if the wrapper was bypassed                                                                                 |
+| `secrets-check nixos` reports `gg_api_token` missing                          | Expected pre-provisioning state (same as grafana/github rollout) — Nix evaluation stays green via the pathExists gate                                                              |
+| nix build fails with "hash mismatch in fixed-output derivation …ggmcp-wheels" | Expected after a version bump or a nixpkgs python3 minor bump — refresh `outputHash` (fakeHash flow), see §3.3                                                                     |
 
 ## 10. REJECTED ALTERNATIVES
 

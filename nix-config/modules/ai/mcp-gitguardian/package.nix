@@ -21,7 +21,7 @@
 # GitHub source, uvx-from-git, or the ghcr Docker image). It is a Python ≥3.11
 # hatchling project whose core dependency fastmcp~=4.1 is ahead of nixpkgs
 # (fastmcp 3.4.7 today) and whose locked closure contains packages nixpkgs
-# does not carry at all (fastmcp-slim 4.x, httpx2-jsfetch). Composing it from
+# does not carry at all (fastmcp-slim 4.x). Composing it from
 # nixpkgs python-modules would mean maintaining a fastmcp 4.x fork plus a
 # cascade of version bumps in-repo against a fast-moving upstream — so instead
 # the build is driven by upstream's OWN uv.lock, the exact versions CI tests:
@@ -69,14 +69,16 @@
 #      modules/home-manager/sops.nix `defaultSecretsDir`) as a fallback for
 #      manual runs.
 #
-# The wrapper also bakes in the headless posture: ENABLE_LOCAL_OAUTH=false
-# (upstream DEFAULTS TO TRUE — unset would let a first tool call with a
-# missing/expired token start an interactive browser login flow and silently
-# mint a new PAT; a bad token must fail loudly as a 401 instead) and
-# GITGUARDIAN_URL (the SaaS dashboard, upstream's own default — exported
-# explicitly so an on-prem override is a documented env flip, not a code
-# change). MCP_PORT is deliberately never set: run.py picks stdio when it is
-# unset (the HTTP/gunicorn path is for self-hosting).
+# The wrapper HARD-PINS the headless posture (PR #19 review — NOT
+# env-overridable): `export ENABLE_LOCAL_OAUTH=false` (upstream DEFAULTS TO
+# TRUE — unset would let a first tool call with a missing/expired token
+# start an interactive browser login flow and silently mint a new PAT; a bad
+# token must fail loudly as a 401 instead) and `unset MCP_PORT` (run.py
+# flips from stdio to HTTP/gunicorn when MCP_PORT is set — an ambient value
+# must not be able to hijack the transport). An ambient-override hang
+# hazard is not worth the flexibility. GITGUARDIAN_URL stays overridable
+# (the SaaS dashboard, upstream's own default — exported explicitly so an
+# on-prem override is a documented env flip, not a code change).
 #
 # The wrapper script is ShellCheck-gated via constants.shell.mkScript +
 # flake.lintedShellScripts (nix-config/lib/shell.nix).
@@ -239,12 +241,16 @@ let
           fi
           export GITGUARDIAN_PERSONAL_ACCESS_TOKEN
         fi
-        # Headless posture: never start ggmcp's interactive browser OAuth flow
-        # (upstream default ENABLES it when the var is unset); a bad token
-        # must fail loudly as a 401, not hang on a login dance. stdio mode =
-        # MCP_PORT unset (run.py); GITGUARDIAN_URL defaults to the SaaS
-        # dashboard and is overridable for on-prem.
-        export ENABLE_LOCAL_OAUTH="''${ENABLE_LOCAL_OAUTH:-false}"
+        # Headless posture — HARD-PINNED, not overridable (PR #19 review):
+        # ENABLE_LOCAL_OAUTH=true (upstream's default when unset) would let a
+        # first unauthenticated call start an interactive browser login and
+        # mint a new PAT; MCP_PORT in the ambient env would flip run.py from
+        # stdio to HTTP. An ambient-override hang hazard is not worth the
+        # flexibility — both are pinned unconditionally, so a bad token
+        # fails loudly as a 401 and the transport is always stdio.
+        # GITGUARDIAN_URL stays overridable (documented on-prem flip).
+        export ENABLE_LOCAL_OAUTH=false
+        unset MCP_PORT
         export GITGUARDIAN_URL="''${GITGUARDIAN_URL:-https://dashboard.gitguardian.com}"
         exec "${lib.getExe' ggmcp "gg-mcp-server"}" "$@"
       '';

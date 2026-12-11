@@ -68,8 +68,10 @@ let
   #   * scan_secrets — ships file CONTENTS to the GitGuardian API (and is
   #     scope-hidden anyway without the `scan` scope);
   #   * the Public-Monitoring reads (list/get/list-occurrences *_public_*) —
-  #     rae-hill/homelab is private, its incidents are internal; keeping the
-  #     auto-allowed surface minimal.
+  #     surface minimization only: this triage loop targets INTERNAL
+  #     incidents (the GitHub App check runs). rae-hill/homelab is a PUBLIC
+  #     repo, so Public-Monitoring incidents are arguably MORE relevant
+  #     here, not less — they ride the ask gate until a workflow needs them.
   allowGitguardianReads = map (tool: allow "gitguardian_${tool}" "*") [
     "count_internal_incidents"
     "get_gitguardian_resource"
