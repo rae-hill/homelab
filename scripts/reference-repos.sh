@@ -30,7 +30,9 @@ usage() {
 usage: reference-repos [ensure]              create/refresh cache clones + repos/<name> symlinks (idempotent)
        reference-repos status                show manifest rev vs cache HEAD vs symlink per entry
        reference-repos update <name> <sha>   re-point a pin: fetch sha, checkout, update manifest
-                                             (hex shas only — resolve branches/tags to a sha first)
+                                             (FULL 40-char lowercase hex shas only — abbreviated
+                                             shas can't be fetched by-SHA into a shallow cache,
+                                             and branches/tags must be resolved to a sha first)
        reference-repos update all            re-sync every entry to its manifest pin (= ensure)
        reference-repos --help                this text
 
@@ -76,6 +78,27 @@ command -v jq >/dev/null 2>&1 || die "jq is required but not on PATH (enter the 
 jq -e 'type == "array"' "${manifest_path}" >/dev/null 2>&1 \
   || die "manifest is not a valid JSON array: ${manifest_path}"
 
+# Per-entry structural validation at load time (defense in depth):
+# - name: one safe path segment — rejects '/', '..', and leading dashes so a
+#   manifest value can never escape the cache root or repos/ (path escape).
+# - rev: FULL 40-char lowercase hex sha — git's want-by-SHA (how a warm shallow
+#   cache fetches a pin) needs the complete oid; abbreviated shas fail with
+#   "couldn't find remote ref" and the blobless fallback doesn't deepen.
+# - url: non-empty and no leading dash (option injection into remote add/set-url).
+# Assignment form (not process substitution) so jq failures propagate under set -e.
+manifest_entries="$(jq -r '.[] | [(.name? // ""), (.rev? // ""), (.url? // "")] | @tsv' "${manifest_path}")" \
+  || die "manifest entries are not readable: ${manifest_path}"
+while IFS=$'\t' read -r _name _rev _url; do
+  [[ -n "${_name}${_rev}${_url}" ]] || continue # tolerate the empty manifest
+  [[ "${_name}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] \
+    || die "invalid manifest entry name '${_name}' — must match ^[A-Za-z0-9][A-Za-z0-9._-]*\$ (one path segment: no '/', no '..', no leading '-')"
+  [[ "${_rev}" =~ ^[0-9a-f]{40}$ ]] \
+    || die "manifest entry '${_name}' pin '${_rev}' is not a full 40-char lowercase hex sha — abbreviated shas cannot be fetched by-SHA against a shallow cache; resolve via flake.lock or: git ls-remote origin | grep <prefix>"
+  [[ -n "${_url}" && "${_url}" != -* ]] \
+    || die "manifest entry '${_name}' has a missing or leading-dash url: '${_url}'"
+done <<< "${manifest_entries}"
+unset _name _rev _url manifest_entries
+
 # Normalize the cache root to an absolute path: a relative REFERENCE_REPOS_CACHE
 # would bake relative targets into the repos/<name> symlinks, which then break
 # whenever the cwd differs from the repo root. pwd -P also canonicalizes any
@@ -102,12 +125,14 @@ require_entry() {
     || die "no manifest entry '$1' (known: $(manifest_names | tr '\n' ' '))"
 }
 
-# validate_rev <rev> — revs may only be hex shas (7-40 chars). This rejects
-# branch/tag names AND, critically, anything with a leading dash, so no CLI
-# argument or manifest value can ever be parsed as a git OPTION (injection).
+# validate_rev <rev> — revs must be FULL 40-char lowercase hex shas. Rejects
+# abbreviated shas (git's want-by-SHA — how a warm shallow cache fetches a pin
+# — needs the complete oid; abbrevs fail with "couldn't find remote ref"),
+# branch/tag names, AND anything with a leading dash, so no CLI argument or
+# manifest value can ever be parsed as a git OPTION (injection).
 validate_rev() {
-  [[ "$1" =~ ^[0-9a-f]{7,40}$ ]] \
-    || die "invalid rev '$1' — expected a 7-40 char lowercase hex git sha; resolve branches/tags to a sha first (e.g. git ls-remote <url> <ref>)"
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] \
+    || die "invalid rev '$1' — revs must be full 40-char lowercase hex shas; abbreviated shas cannot be fetched by-SHA against a shallow cache. Resolve via flake.lock or: git ls-remote <url> | grep <prefix>"
 }
 
 # set_manifest_rev <name> <rev> — rewrite the manifest pin (atomic via mv)
@@ -144,7 +169,7 @@ fetch_rev() {
     git -C "${dir}" fetch --filter=blob:none origin
   fi
   git -C "${dir}" cat-file -e "${rev}^{commit}" 2>/dev/null \
-    || die "rev ${rev} still missing after fetch — bad pin, or unreachable on origin?"
+    || die "rev ${rev} still missing after fetch — revs must be full 40-char shas (abbreviated shas cannot be fetched by-SHA against a shallow cache; resolve via flake.lock or: git ls-remote origin | grep <prefix>); otherwise the pin is wrong or unreachable on origin (rewritten branch? typo?)"
 }
 
 # sync_cache <name> <rev> — ensure the cache clone exists and has <rev> checked
