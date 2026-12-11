@@ -38,6 +38,52 @@ let
     (ask "shell" "git worktree remove * -f*")
   ];
 
+  # GitGuardian MCP triage gating (modules/ai/mcp-gitguardian, runbook:
+  # docs/gitguardian-mcp.md). opencode gates every MCP tool call through
+  # Permission.assert with action "<server>_<tool>" and resource "*"
+  # (repos/opencode packages/core/src/tool/mcp.ts `name()`), and evaluate()
+  # is findLast — LAST match wins (packages/core/src/permission.ts, identical
+  # in vendored v2.1.4 and deployed v2.4.1). Hence: the catch-all ask comes
+  # FIRST and the read allows AFTER it, spliced flat like every other group.
+  # Tool names verified against ggmcp v1.0.1
+  # src/gg_mcp_server/register_tools.py (2026-12-11).
+  #
+  # Catch-all: every gitguardian tool asks unless a later rule allows it —
+  # TRIAGE WRITES (resolve/ignore/reopen/assign/unassign/severity/custom
+  # tags/comments/code-fix requests, internal AND public) are NEVER
+  # allowlisted: marking an incident false-positive/resolved is a
+  # security-state change on the repo's required status check and must ride
+  # the human ask gate. New tools added by a ggmcp bump default to ask too.
+  # (Defense in depth: the PAT itself only carries incidents:read +
+  # incidents:write, so ggmcp's ScopeFilteringMiddleware hides every other
+  # tool class — scan_secrets, revoke_secret, honeytokens, share links,
+  # members/teams/sources/custom-tags — before permissions even apply.)
+  askGitguardianCatchall = [
+    (ask "gitguardian_*" "*")
+  ];
+
+  # Allowlisted READS: the internal-incident inspection half of the
+  # false-positive triage loop (inspect → confirm ENC[] ciphertext → ask-gated
+  # mark → verify the check clears). Deliberately NOT allowed:
+  #   * scan_secrets — ships file CONTENTS to the GitGuardian API (and is
+  #     scope-hidden anyway without the `scan` scope);
+  #   * the Public-Monitoring reads (list/get/list-occurrences *_public_*) —
+  #     surface minimization only: this triage loop targets INTERNAL
+  #     incidents (the GitHub App check runs). rae-hill/homelab is a PUBLIC
+  #     repo, so Public-Monitoring incidents are arguably MORE relevant
+  #     here, not less — they ride the ask gate until a workflow needs them.
+  allowGitguardianReads = map (tool: allow "gitguardian_${tool}" "*") [
+    "count_internal_incidents"
+    "get_gitguardian_resource"
+    "get_internal_incident"
+    "get_my_identity"
+    "get_remediation_workflow"
+    "list_detectors"
+    "list_internal_incident_locations"
+    "list_internal_incidents"
+    "list_internal_occurrences"
+  ];
+
   allowRepoEdit = allow "edit" "*";
   askExternalDir = ask "external_directory" "*";
   askWebfetch = ask "webfetch" "*";
@@ -190,8 +236,10 @@ in
       # Consequence: the catch-all asks are the per-lane DEFAULTS and must
       # come FIRST, because any allow placed before them is overridden.
       # INVARIANT — specificity increases with position; denies are terminal:
-      #   1. generic catch-all asks (lane defaults),
-      #   2. specific allows (override the defaults by coming later),
+      #   1. generic catch-all asks (lane defaults — shell/webfetch/
+      #      external_directory, plus the gitguardian MCP catch-all),
+      #   2. specific allows (override the defaults by coming later — the
+      #      shell allowlist and the gitguardian READ tools),
       #   3. askGitDestructive (re-gates the destructive flag forms the
       #      prefix-glob allows cannot exclude — rule CONTENT unchanged
       #      from PR #13; only its position relative to the catch-all ask
@@ -213,8 +261,15 @@ in
         # are gated by the separate `external_directory` action above)
         allowRepoEdit
       ]
-      # 2. specific allows — override askShell "*" (later position)
+      # gitguardian-lane default: every MCP tool of the gitguardian server
+      # asks unless a later rule allows it — the triage writes
+      # (ignore/resolve/reopen/…) match ONLY this ask and stay human-gated
+      # (see askGitguardianCatchall)
+      ++ askGitguardianCatchall
+      # 2. specific allows — override askShell "*" and the gitguardian
+      # catch-all ask (later position)
       ++ allowShellPrograms
+      ++ allowGitguardianReads
       # 3. destructive-form re-gates — override the allows they shadow
       ++ askGitDestructive
       # 4. absolute denies — TERMINAL

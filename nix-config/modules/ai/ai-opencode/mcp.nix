@@ -46,6 +46,27 @@
 # openclaw/mini is deliberately NOT wired (plan §5.3). Owner runbook:
 # docs/github-mcp.md.
 #
+# gitguardian: ggmcp (github.com/GitGuardian/ggmcp v1.0.1, built from the
+# upstream uv.lock — not in nixpkgs, not on PyPI) wrapped by flake package
+# `mcp-gitguardian` (modules/ai/mcp-gitguardian/package.nix) for the
+# "GitGuardian Security Checks" required-PR-check false-positive triage loop
+# (sops-encrypted ENC[...] blocks flagged as secrets). stdio transport; auth =
+# a GitGuardian personal access token with EXACTLY incidents:read +
+# incidents:write — the scope filter HIDES every other tool class
+# (scan/honeytokens/share-links/revoke-secret/members), and
+# ai-opencode/permissions.nix allowlists only the internal-incident READ
+# tools so every triage WRITE (resolve/ignore/reopen/…) stays ask-gated. The
+# wrapper reads the token at exec time from the HM sops secret `gg_api_token`
+# and exports it as GITGUARDIAN_PERSONAL_ACCESS_TOKEN into the server child's
+# env ONLY (upstream has no _FILE form), with ENABLE_LOCAL_OAUTH=false baked
+# in (upstream otherwise defaults to an interactive browser login flow).
+# Same pathExists gate as grafana/github — before the owner provisions
+# modules/ai/mcp-gitguardian/secrets/nixos.yaml everything stays green and
+# gitguardian is simply absent from opencode.json. t3code inherits it
+# automatically; openclaw/mini is deliberately NOT wired (mini's agent does
+# not triage incidents — same reasoning as github). Owner runbook:
+# docs/gitguardian-mcp.md.
+#
 # Only import this aggregate on hosts running the 1Password desktop app
 # (today: jacob@nixos). Headless hosts have no app for the relay to talk to —
 # they need the SA-token server instead (see modules/ai/mcp-1password).
@@ -63,6 +84,7 @@
       onepasswordMcp = inputs.self.packages.${system}.onepassword-mcp;
       mcpGrafana = inputs.self.packages.${system}.mcp-grafana;
       mcpGithubAuthor = inputs.self.packages.${system}.mcp-github-author;
+      mcpGitguardian = inputs.self.packages.${system}.mcp-gitguardian;
 
       # Grafana SA token (modules/ai/mcp-grafana/secrets/nixos.yaml, key
       # `grafana_sa_token`) — created by the owner at provisioning time
@@ -77,6 +99,16 @@
       # declaration below is inert and the github server entry is omitted.
       githubSopsFile = ../mcp-github/secrets/nixos.yaml;
       hasGithubPat = builtins.pathExists githubSopsFile;
+
+      # GitGuardian API token (modules/ai/mcp-gitguardian/secrets/nixos.yaml,
+      # key `gg_api_token`) — created by the owner at provisioning time
+      # (docs/gitguardian-mcp.md §4); until it exists in the git tree the sops
+      # declaration below is inert and the gitguardian server entry is
+      # omitted. This pathExists check IS the module's enable flag
+      # (gitguardianMcpEnabled ≡ hasGitguardianToken): false while the secret
+      # file is absent, so home activation never hard-fails pre-token.
+      gitguardianSopsFile = ../mcp-gitguardian/secrets/nixos.yaml;
+      hasGitguardianToken = builtins.pathExists gitguardianSopsFile;
     in
     {
       # Gate on the encrypted file existing: sops-nix checks sopsFile with
@@ -92,6 +124,11 @@
         // (lib.optionalAttrs hasGithubPat {
           github_pat_author = {
             sopsFile = githubSopsFile;
+          };
+        })
+        // (lib.optionalAttrs hasGitguardianToken {
+          gg_api_token = {
+            sopsFile = gitguardianSopsFile;
           };
         });
 
@@ -121,6 +158,18 @@
           # server child's env alone — never into opencode.json or the store.
           # Prefer the live sops path so drift is impossible (shell-ssh-sk pattern).
           environment.GITHUB_PAT_FILE = config.sops.secrets.github_pat_author.path;
+        };
+      }
+      // lib.optionalAttrs hasGitguardianToken {
+        "gitguardian" = {
+          type = "local";
+          command = [ "${mcpGitguardian}/bin/mcp-gitguardian" ];
+          # NON-secret path only: the wrapper reads the token FILE at exec
+          # time and exports the value as GITGUARDIAN_PERSONAL_ACCESS_TOKEN
+          # into the server child's env alone — never into opencode.json or
+          # the store (upstream has no _FILE form). Prefer the live sops path
+          # so drift is impossible (shell-ssh-sk pattern).
+          environment.GITGUARDIAN_TOKEN_FILE = config.sops.secrets.gg_api_token.path;
         };
       };
     };
