@@ -311,8 +311,8 @@ git log --show-signature -1     # expect: Good "git" signature for violet@rae-hi
 - [ ] `secrets-check nixos --scope ssh-sk-nixos` green.
 - [ ] `shred -u "$PINFILE"` done; PIN saved in 1Password (4b); encrypted
       yaml committed.
-- [ ] AGENTS.md/`.opencode/skills/pushing-to-main` understood by the
-      supervisor (push authorization + checklist).
+- [ ] AGENTS.md/`.opencode/skills/controller-workflow` understood by the
+      Controller (push authorization + checklist).
 - [ ] Old yk1 references (`id_ed25519_sk` in other host blocks of
       `jacob-nixos.nix`, remote `authorized_keys`) tracked as a SEPARATE
       migration task — this runbook only re-points github.com.

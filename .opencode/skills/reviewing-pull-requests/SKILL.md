@@ -61,6 +61,14 @@ nix/shell changes. Nix evaluates the **git tree**, so uncommitted files are
 invisible — in a detached worktree of the PR head everything is committed by
 definition, which is exactly why you review there.
 
+**Worktree bootstrap:** a FRESH detached worktree has no `node_modules` and no
+`.pnp.cjs` (yarn deps are per-checkout) — run `yarn install` inside it before
+the yarn checks when the diff touches TS (or run them from a checkout whose
+deps are already installed, against the worktree's files). The `repos/*`
+submodules are likewise empty in fresh worktrees, but they are excluded from
+the formatting gate and none of the checks above read them, so the nix checks
+pass as-is.
+
 ## Review checklist (repo-specific)
 
 - **AGENTS.md conventions**: path resolution respected (packages/ vs lib/ vs

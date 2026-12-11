@@ -202,7 +202,8 @@ Workstation only — no fleet host is touched by this feature (mini is not wired
   or argv; `/proc/<pid>/environ` is jacob+root only.
 - **Attribution:** every author action appears on GitHub as `rae-hill` (the PAT lives on
   the owner account). Commits carry `Agent-*` trailers (AGENTS.md); PR bodies should too
-  (the phase-1 `opening-prs` skill covers PR-body conventions — separate lane).
+  (the `controller-workflow` skill — drafted as `opening-prs` in the plan — covers
+  PR-body conventions; separate lane).
 
 ## 7. Phase 2 preview — reviewer wrapper + the `set_commit_status` finding
 
@@ -227,7 +228,7 @@ local github-mcp-server as pinned. Options for phase 2 (owner decision):
 | Option                                     | Shape                                                                                                                  | Trade-off                                                                                       |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | a. Review-only gate (drop the status)      | reviewer wrapper = `pull_request_read,pull_request_review_write,get_file_contents`; ruleset requires the approval only | simplest; loses the machine-readable gate independent of review-dismissal semantics             |
-| b. Status via REST from the reviewer stack | reviewer posts `POST /repos/{owner}/{repo}/statuses/{sha}` (curl + reviewer PAT; statuses R/W per plan §3.2)           | keeps BOTH gates; one shell step outside MCP in the `reviewing-prs` skill; zero new infra       |
+| b. Status via REST from the reviewer stack | reviewer posts `POST /repos/{owner}/{repo}/statuses/{sha}` (curl + reviewer PAT; statuses R/W per plan §3.2)           | keeps BOTH gates; one shell step outside MCP in the `reviewing-pull-requests` skill (drafted as `reviewing-prs` in the plan); zero new infra       |
 | c. Status via a CI workflow                | a small workflow posts the status after the reviewer signals                                                           | status comes from the Actions identity; extra moving part + a signal channel to build           |
 | d. Remote MCP server for the reviewer leg  | `https://api.githubcopilot.com/mcp/` with the reviewer PAT                                                             | un-pins the version — the very property plan §5.1 chose local mode for; tool surface unverified |
 

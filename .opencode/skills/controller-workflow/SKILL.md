@@ -50,8 +50,10 @@ description: Operating as a Controller agent — the top-level T3-level thread t
   `worktree_create` + `session.move` (make it the session's cwd), or T3
   `workspaceStrategy`. **Never work in the primary checkout**
   (`/home/jacob/git/homelab`): the owner works on `main` there, unperturbed.
-  The primary checkout is used by agents for exactly two things: the
+  The primary checkout is used by agents for exactly two MUTATING things: the
   `--ff-only` sync of local `main` below, and deploys (`deploying-hosts`).
+  (Read-only exception: the `.husky/_` hook bootstrap in step 3 below copies
+  FROM the primary checkout.)
 - **Workers** get one of two setups, chosen by the Controller:
   - (a) **Share the Controller's worktree** when the file sets are disjoint —
     the worker edits, the Controller integrates and commits. Cheapest; no
