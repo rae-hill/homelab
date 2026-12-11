@@ -5,11 +5,21 @@ description: Reviewing a GitHub pull request for this repo — either a human-op
 
 # Reviewing pull requests
 
-`origin/main` is the source of truth; code lands ONLY via GitHub PR, rebased-merged
-by a **Controller** agent (top-level T3 thread) after a delegated review passes
-(owner-approved doctrine — the 2026-12-11 "Controller merges, ask-gated" decision,
-substantiated in `docs/triage/README.md` item 9). The Controller delegates review to
-a STRONGER model — today `openrouter/qwen/qwen4-max`.
+`origin/main` is the source of truth; code lands ONLY via GitHub PR, merged
+(merge-commit method) by a **Controller** agent (top-level T3 thread) after a
+delegated review passes (owner-approved doctrine — the 2026-12-11 "Controller
+merges, ask-gated" decision, `docs/triage/README.md` item 9; merge-method
+decision of the same day, item 10). The Controller delegates review to a
+STRONGER model — today `openrouter/qwen/qwen4-max`.
+
+**Approval-lane forward note (2026-12-11):** formal GitHub approvals will be
+posted by delegated reviewers as `rae-hill-bot-reviewer` via the agent-git
+approve lane (landing separately). Until that ships, the ruleset's
+`required_approving_review_count: 1` is unsatisfiable for Controller-opened
+PRs (author = owner account cannot self-approve), so the Controller merges
+under `--admin` with the reviewer's verdict quoted in the merge-commit body
+(triage item 10; specimens: PRs #13, #14). Delegated reviewers still never
+post to GitHub — the findings contract below is unchanged.
 
 ## Who uses this / two invocation modes
 

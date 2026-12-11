@@ -51,6 +51,31 @@
 > require-PR/approval/status rules — the ask-prompt is presently the only
 > merge gate.
 
+> **Amendment (2026-12-11, owner-approved — merge method; supersedes the
+> rebase-merge assumptions above and in the previous amendment).** PRs merge
+> with the **merge-commit method** (`gh pr merge --merge`), not
+> rebase-and-merge — owner, verbatim: "instead of rebasing for PR merges,
+> how about merge? So that way we maintain the commit history. We'll have
+> merge commits, but that's fine" (`docs/triage/README.md` item 10).
+> Rationale: GitHub's rebase-and-merge regenerates commits server-side and
+> cannot re-sign them ("GitHub doesn't have access to the committer's private
+> signing keys" — github.com docs, about-commit-signature-verification),
+> fundamentally incompatible with the now-live `required_signatures` ruleset;
+> merge commits land PR commits untouched (SHAs, SSH signatures, `Agent-*`
+> trailers preserved) with GitHub GPG-signing the merge commit itself
+> (`verified: true` — observed on #13 `5d4ec6ce07` and #14 `1a9a2097f1`), and
+> `gh pr merge --merge` is fully headless (API lane). Every
+> "rebase-merged"/`--rebase`/"require linear history" passage in this plan —
+> including §7's linear-history row and the 2026-12-11 inline amendment
+> notes themselves — is superseded. The owner also **hardened the ruleset**
+> (2026-12-11): `protec main` now enforces required_signatures +
+> pull_request (merge-only, 1 approval, last-push approval);
+> required_linear_history REMOVED; repo-level squash disabled — superseding
+> the round-1 finding above that the ask-prompt was the only gate. Until the
+> reviewer-bot approval lane lands, required-approval is unsatisfiable for
+> Controller-opened PRs; those merges ride `--admin` with the delegated
+> verdict quoted in the merge-commit body (triage item 10).
+
 ## 1. Current state (what this plan builds on)
 
 | Piece                 | State today                                                                                                                                                                                                                                                                                                                                                                                                                  | Reference                                                                                                                                          |

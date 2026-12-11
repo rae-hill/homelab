@@ -175,8 +175,10 @@ Workstation only — no fleet host is touched by this feature (mini is not wired
 6. **Fence proofs:** `tools/list` has no `merge_pull_request` (merges never ride the MCP
    server — the ask-gated Controller merges via the `gh` CLI, owner decision 2026-12-11 /
    triage item 9; WORKERS never merge — convention per AGENTS.md/skills. The server-side
-   ruleset block lands with phase 3, plan §7 — until then the opencode ask-prompt is the
-   only merge gate, triage item 9); a raw
+   ruleset IS now live (2026-12-11: `protec main` = required_signatures + required PR with
+   1 approval + merge-only method; repo squash disabled — triage item 10), so the
+   opencode ask-prompt is the approval gate on top of a real server-side gate, no longer
+   the only one); a raw
    `POST /repos/rae-hill/homelab/statuses/<sha>` with the author PAT → `403` (Commit
    statuses NONE — an author agent cannot green its own PR even via raw API).
 
