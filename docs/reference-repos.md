@@ -113,14 +113,14 @@ above, and after this change lands the config entries are obsolete anyway.
 
 ## Failure modes
 
-| Symptom | Cause / fix |
-| --- | --- |
+| Symptom                                                                                   | Cause / fix                                                                                                                                                                                                                              |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `shallow fetch-by-rev failed; falling back to --filter=blob:none` (warning, then success) | The server rejects want-by-SHA (`uploadpack.allowAnySHA1InWant` off). GitHub allows it, so this should never fire for nixpkgs; the fallback fetches all refs bloblessly (commits+trees only, still bounded) and then checks out the pin. |
-| `rev ... still missing after fetch` | The pin is wrong or unreachable (rewritten branch, typo). Fix the manifest: `reference-repos update <name> <good-rev>`. |
-| `repos/<name> is a real directory ... leaving it alone` | Pre-migration submodule checkout (or something you created). Intentional: the script never deletes real directories. Migrate per "Post-merge cleanup" above. |
-| Stale symlink (`status` shows `STALE symlink -> ...`) | The cache root moved (e.g. `REFERENCE_REPOS_CACHE` changed). `reference-repos` (ensure) re-points symlinks automatically — the only "removal" it ever does is `rm` on a symlink. |
-| Cache corruption (git errors inside `~/.cache/homelab-reference-repos/<name>`) | Delete the cache dir BY HAND and re-ensure: `rm -rf ~/.cache/homelab-reference-repos/<name> && reference-repos`. The script itself never deletes cache data. |
-| `<cache>/<name> exists but is not a git clone` | Something non-git occupies the cache path. Inspect and remove manually, then re-ensure. |
+| `rev ... still missing after fetch`                                                       | The pin is wrong or unreachable (rewritten branch, typo). Fix the manifest: `reference-repos update <name> <good-rev>`.                                                                                                                  |
+| `repos/<name> is a real directory ... leaving it alone`                                   | Pre-migration submodule checkout (or something you created). Intentional: the script never deletes real directories. Migrate per "Post-merge cleanup" above.                                                                             |
+| Stale symlink (`status` shows `STALE symlink -> ...`)                                     | The cache root moved (e.g. `REFERENCE_REPOS_CACHE` changed). `reference-repos` (ensure) re-points symlinks automatically — the only "removal" it ever does is `rm` on a symlink.                                                         |
+| Cache corruption (git errors inside `~/.cache/homelab-reference-repos/<name>`)            | Delete the cache dir BY HAND and re-ensure: `rm -rf ~/.cache/homelab-reference-repos/<name> && reference-repos`. The script itself never deletes cache data.                                                                             |
+| `<cache>/<name> exists but is not a git clone`                                            | Something non-git occupies the cache path. Inspect and remove manually, then re-ensure.                                                                                                                                                  |
 
 ## Scope / future migration candidates
 
