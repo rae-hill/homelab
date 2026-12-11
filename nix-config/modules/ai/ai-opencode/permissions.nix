@@ -160,22 +160,58 @@ in
       # SKIPS nested arrays (config/normalize.ts, identical in vendored
       # v2.1.4 and deployed v2.4.1; live proof 2026-12-11: 1194
       # "skipped malformed recognized value" warnings at $.permissions.1 in
-      # the opencode server log — every nested group below was inert and the
-      # whole shell allowlist fell to the catch-all ask). Splice the groups
-      # with ++ instead of nesting them. ORDER IS THE SEMANTICS: rules are
-      # ordered and last match wins (AGENTS.md → Harness), so
-      # askGitDestructive must stay after allowShellPrograms, and the
-      # catch-all ask/deny block last.
+      # the opencode server log). Splice the groups with ++ instead of
+      # nesting them.
+      #
+      # ORDER IS THE SEMANTICS — AND IT READS INVERTED VS INTUITION.
+      # opencode evaluates permissions with findLast(): the LAST matching
+      # rule wins, and a catch-all "*" pattern matches EVERY resource.
+      # Verified against BOTH regimes (2026-12-11):
+      #   - vendored v2.1.4 — repos/opencode packages/core/src/permission.ts
+      #     evaluate(): `rulesets.flat().findLast((rule) =>
+      #     Wildcard.match(action, rule.action) && Wildcard.match(resource,
+      #     rule.resource)) ?? { …, effect: "ask" }`, with Wildcard.match
+      #     (packages/core/src/util/wildcard.ts) compiling "*" to /^.*$/s
+      #     and a trailing " *" to "( .*)?" (so "<cmd> *" also matches the
+      #     bare command).
+      #   - deployed v2.4.1 — the identical findLast evaluator + wildcard
+      #     matcher, minified as HU/Og in bin/.opencode-wrapped; both were
+      #     extracted verbatim and EXECUTED against the emitted rule list:
+      #     with the previous order (catch-all ask LAST) every shell allow
+      #     was overridden to ask — the whole allowlist was inert in a
+      #     second, quieter way; with the order below the allowlist works.
+      # Consequence: the catch-all asks are the per-lane DEFAULTS and must
+      # come FIRST, because any allow placed before them is overridden.
+      # INVARIANT — specificity increases with position; denies are terminal:
+      #   1. generic catch-all asks (lane defaults),
+      #   2. specific allows (override the defaults by coming later),
+      #   3. askGitDestructive (re-gates the destructive flag forms the
+      #      prefix-glob allows cannot exclude — rule CONTENT unchanged
+      #      from PR #13; only its position relative to the catch-all ask
+      #      moved, and it still sits after allowShellPrograms as #13
+      #      requires),
+      #   4. denySops / denySudo ABSOLUTE LAST — nothing may override a
+      #      deny.
+      # The edit lane needs no interleaving: allowRepoEdit is the ONLY
+      # `edit`-action rule (askExternalDir is the separate
+      # `external_directory` action, asserted on its own — it cannot
+      # post-dominate edits), and webfetch is ask-only by design.
       programs.opencode.settings.permissions = [
-        allowRepoEdit
-      ]
-      ++ allowShellPrograms
-      ++ askGitDestructive
-      ++ [
+        # 1. catch-all defaults
         askExternalDir
         askShell
         askWebfetch
 
+        # edit-lane default (only `edit`-action rule; external directories
+        # are gated by the separate `external_directory` action above)
+        allowRepoEdit
+      ]
+      # 2. specific allows — override askShell "*" (later position)
+      ++ allowShellPrograms
+      # 3. destructive-form re-gates — override the allows they shadow
+      ++ askGitDestructive
+      # 4. absolute denies — TERMINAL
+      ++ [
         denySops
         denySudo
       ];
