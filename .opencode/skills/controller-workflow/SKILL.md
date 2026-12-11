@@ -9,6 +9,11 @@ description: Operating as a Controller agent — the top-level T3-level thread t
 > deleted in the same change that adds this skill — direct pushes to `main`
 > are gone; landing is PR-only. Any older doc/runbook still citing
 > `pushing-to-main` means this skill.
+>
+> **Skill-name remap.** `docs/agentic-cicd-plan.md` drafted the author-side
+> skill as `opening-prs` and the reviewer-side skill as `reviewing-prs`; the
+> shipped names are `controller-workflow` and `reviewing-pull-requests`. Any
+> doc still citing the drafted names means the shipped skills.
 
 ## Roles: Controller vs worker
 
