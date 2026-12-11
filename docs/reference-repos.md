@@ -1,9 +1,11 @@
-# Reference Repos — shared nixpkgs reference clones
+# Reference Repos — shared reference clones for heavyweight vendored trees
 
-Runbook for the mechanism that replaced the two vendored **nixpkgs git submodules**
-(`repos/nixpkgs-26.05`, `repos/nixpkgs-unstable`) with **shared reference clones**.
-Owner decision (Violet, 2026-12-11): remove nixpkgs as vendored submodules, clone to its own
-directory instead. All other `repos/` entries remain submodules.
+Runbook for the mechanism that replaces heavyweight vendored **git submodules** with **shared
+reference clones**. Wave 1 (owner decision, Violet, 2026-12-11) migrated the two nixpkgs trees
+(`repos/nixpkgs-26.05`, `repos/nixpkgs-unstable`); wave 2 (owner-approved, same day) migrated the
+six heavyweight app repos (`openclaw`, `opencode`, `t3code`, `astro`, `effect`, `kanidm`) —
+together ~99% of the remaining per-worktree submodule clone cost. The other ~18 `repos/` entries
+remain submodules.
 
 ## Why
 
@@ -15,6 +17,11 @@ directory instead. All other `repos/` entries remain submodules.
 - **Disk.** Measured across this machine on 2026-12-11: **~38 GB** of nixpkgs git-state
   (primary `.git/modules` + 12 per-worktree `modules/` dirs) plus ~4.8 GB of populated
   checkouts ≈ **~43 GB** of pure duplication, on a disk at ~90%.
+- **Wave-2 measurements** (per-worktree submodule git-state, live worktree, 2026-12-11):
+  openclaw **7.5 GB** · opencode 555 MB · t3code 513 MB · astro 227 MB · effect 168 MB ·
+  kanidm 112 MB · everything else ≤76 MB each (~250 MB total). The six migrated app repos are
+  ~99% of the remaining **~9.3 GB** per-worktree clone cost; two reviewer runs died
+  `SQLITE_FULL` during concurrent provisioning before the nixpkgs fix + disk cleanup.
 - **Zero build impact.** Nix evaluation NEVER reads `repos/` — nixpkgs comes from `flake.lock`.
   `repos/` is purely human/agent browsing material (AGENTS.md → "NixOS Package & Module
   Reference"). De-vendoring nixpkgs changes no derivation, no host config, no deploy.
@@ -29,10 +36,10 @@ repos/reference-repos.json          git-tracked manifest: [{name, url, rev, bran
 repos/<name>                        per-checkout SYMLINK -> the cache clone (gitignored)
 ```
 
-Every clone/worktree symlinks into the same cache, so the ~1 GB fetch happens **once per
-machine per pin**, not once per worktree. Existing paths like
-`repos/nixpkgs-26.05/nixos/modules/services/...` stay valid through the symlinks — no doc or
-habit changes needed.
+Every clone/worktree symlinks into the same cache, so the multi-gigabyte fetch happens **once
+per machine per pin**, not once per worktree. Existing paths like
+`repos/nixpkgs-26.05/nixos/modules/services/...` or `repos/openclaw/...` stay valid through the
+symlinks — no doc or habit changes needed.
 
 ## Commands
 
@@ -62,14 +69,15 @@ targets into the `repos/<name>` symlinks — but prefer setting an absolute path
 
 **After a fresh clone or worktree creation**, run `reference-repos` once (no devshell?
 `bash scripts/reference-repos.sh`). There is deliberately **no devshell startup hook**: a
-first-ever ensure on a cold cache downloads ~1 GB per pin and must never silently hang shell
-entry.
+first-ever ensure on a cold cache downloads gigabytes per pin and must never silently hang
+shell entry.
 
 **Delegates / freshly provisioned T3 worktrees:** worktree provisioning only runs
-`git submodule update --init --recursive`, so `repos/nixpkgs-*` will be **absent** in a fresh
-tree until `scripts/reference-repos.sh ensure` has run once in that tree — seconds when the
-shared machine cache is warm (it only creates symlinks; no network). Controllers include this
-step in delegate briefs.
+`git submodule update --init --recursive`, so `repos/nixpkgs-*` and the six app reference
+clones (`openclaw`, `opencode`, `t3code`, `astro`, `effect`, `kanidm`) will be **absent** in a
+fresh tree until `scripts/reference-repos.sh ensure` has run once in that tree — seconds when
+the shared machine cache is warm (it only creates symlinks; no network). Controllers include
+this step in delegate briefs.
 
 ## Pin-update workflow (mirrors `nix flake update`)
 
@@ -89,19 +97,29 @@ For the root `nixpkgs` input (stable), resolve the deduped node name first:
 `home-manager` and `nix-darwin` remain **submodules** — re-pin those the old way
 (`effect-services` skill → "Keeping Vendored Submodules Up To Date").
 
+The six app reference clones (`openclaw`, `opencode`, `t3code`, `astro`, `effect`, `kanidm`)
+are **tag-pinned** (the tag nixpkgs builds), not lock-backed: when a nixpkgs bump moves the
+built tag, re-pin with `reference-repos update <name> <full-40-hex-sha>` (resolve the tag via
+`git ls-remote <url> refs/tags/<tag> | tail -1 | cut -f1`) and commit the manifest — same
+workflow in the `effect-services` skill.
+
 ## Post-merge cleanup for EXISTING checkouts (one time per clone)
 
-Checkouts created before this change have `repos/nixpkgs-*` **populated as real submodule
-directories**. After pulling the commit that removes the submodules, git leaves those
+Checkouts created before a migration wave have its paths **populated as real submodule
+directories** (wave 1: `repos/nixpkgs-*`; wave 2: `repos/{openclaw,opencode,t3code,astro,
+effect,kanidm}`). After pulling the commit that removes the submodules, git leaves those
 directories behind as untracked (now gitignored) leftovers — they silently keep occupying
-~970 MB per checkout. In EVERY clone/worktree on EVERY machine (primary checkout
+~970 MB per checkout (wave 1) and ~9.3 GB of git-state per worktree (wave 2, dominated by the
+7.5 GB openclaw module dir). In EVERY clone/worktree on EVERY machine (primary checkout
 `~/git/homelab` plus each `~/.t3/worktrees/homelab/*` and
 `~/.local/share/opencode/worktree/*`):
 
 ```sh
 cd <checkout>
 git status                                  # confirm you're on the post-merge commit
-rm -rf repos/nixpkgs-26.05 repos/nixpkgs-unstable   # the leftover submodule checkouts
+# leftover populated submodule checkouts (wave 1 + wave 2):
+rm -rf repos/nixpkgs-26.05 repos/nixpkgs-unstable \
+       repos/openclaw repos/opencode repos/t3code repos/astro repos/effect repos/kanidm
 bash scripts/reference-repos.sh             # symlink in from the shared cache instead
 ```
 
@@ -109,30 +127,33 @@ Then, ONCE per machine, remove the orphaned submodule git-state and config (thes
 **primary** clone's `.git` dir, shared by all its worktrees):
 
 ```sh
+WAVE='nixpkgs-26.05 nixpkgs-unstable openclaw opencode t3code astro effect kanidm'
 # primary clone's module dirs:
-rm -rf ~/git/homelab/.git/modules/repos/nixpkgs-26.05
-rm -rf ~/git/homelab/.git/modules/repos/nixpkgs-unstable
-# linked worktrees keep per-worktree module dirs — list, then remove:
-ls -d ~/git/homelab/.git/worktrees/*/modules/repos/nixpkgs-* 2>/dev/null
-rm -rf ~/git/homelab/.git/worktrees/*/modules/repos/nixpkgs-*
+for n in $WAVE; do rm -rf ~/git/homelab/.git/modules/repos/$n; done
+# linked worktrees keep per-worktree module dirs — list, then remove
+# (the 7.5 GB openclaw dir per worktree is the wave-2 prize):
+ls -d ~/git/homelab/.git/worktrees/*/modules/repos/{nixpkgs-26.05,nixpkgs-unstable,openclaw,opencode,t3code,astro,effect,kanidm} 2>/dev/null
+rm -rf ~/git/homelab/.git/worktrees/*/modules/repos/{nixpkgs-26.05,nixpkgs-unstable,openclaw,opencode,t3code,astro,effect,kanidm}
 # stale registration (deinit already removed it in most clones; ignore errors):
-git -C ~/git/homelab config --remove-section submodule.repos/nixpkgs-26.05 2>/dev/null || true
-git -C ~/git/homelab config --remove-section submodule.repos/nixpkgs-unstable 2>/dev/null || true
+for n in $WAVE; do git -C ~/git/homelab config --remove-section submodule.repos/$n 2>/dev/null || true; done
 ```
+
+If wave-1 cleanup already ran on a machine, the `nixpkgs-*` paths are simply no-ops here —
+every command is idempotent.
 
 These `rm -rf` commands are deliberately NOT part of the script — they touch `.git` internals
 and pre-migration checkouts, and the script stays safe for agents to call unattended.
 
-Note: `git submodule deinit` (run during the migration) unregisters the submodule in the
+Note: `git submodule deinit` (run during each migration) unregisters the submodule in the
 **shared** `.git/config` of the clone it ran in. That is harmless for other worktrees of the
-same clone: their populated `repos/nixpkgs-*` contents stay browsable until cleaned up as
-above, and after this change lands the config entries are obsolete anyway.
+same clone: their populated `repos/<name>` contents stay browsable until cleaned up as
+above, and after the change lands the config entries are obsolete anyway.
 
 ## Failure modes
 
 | Symptom                                                                                   | Cause / fix                                                                                                                                                                                                                                                                                                                         |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `shallow fetch-by-rev failed; falling back to --filter=blob:none` (warning, then success) | The server rejects want-by-SHA (`uploadpack.allowAnySHA1InWant` off). GitHub allows it, so this should never fire for nixpkgs; the fallback fetches all refs bloblessly (commits+trees only, still bounded) and then checks out the pin.                                                                                            |
+| `shallow fetch-by-rev failed; falling back to --filter=blob:none` (warning, then success) | The server rejects want-by-SHA (`uploadpack.allowAnySHA1InWant` off). GitHub allows it, so this should never fire for these GitHub-hosted upstreams; the fallback fetches all refs bloblessly (commits+trees only, still bounded) and then checks out the pin.                                                                      |
 | `rev ... still missing after fetch`                                                       | The pin is wrong or unreachable (rewritten branch, typo). Fix the manifest: `reference-repos update <name> <good-sha>`.                                                                                                                                                                                                             |
 | `invalid rev '...' — revs must be full 40-char lowercase hex shas`                        | Pins are full-40-hex-only by design: abbreviated shas cannot be fetched by-SHA against a warm shallow cache (git's want-by-SHA needs the complete oid), and the check also rejects branch/tag names and any value git could parse as an option (leading dash). Resolve first: flake.lock or `git ls-remote <url> \| grep <prefix>`. |
 | `invalid manifest entry name '...'`                                                       | Names are load-validated as a single safe path segment (`^[A-Za-z0-9][A-Za-z0-9._-]*$`) — no `/`, no `..`, no leading dash — so an entry can never escape the cache root or `repos/`. Fix the name in `repos/reference-repos.json`.                                                                                                 |
@@ -143,10 +164,12 @@ above, and after this change lands the config entries are obsolete anyway.
 
 ## Scope / future migration candidates
 
-Only the two nixpkgs entries moved to this mechanism. `home-manager` (measured 23 MB) and
-`nix-darwin` stay submodules — at that size the per-worktree clone cost is negligible, and
-keeping them as submodules preserves the plain-`git` browsing experience. New **giant**
-(nixpkgs-class) reference repos should use the reference-clone pattern: add an entry to
-`repos/reference-repos.json`, gitignore `repos/<name>`, done — `ensure` picks it up
-automatically. Small upstreams stay shallow submodules (`effect-services` skill → "Adding a
-New Vendored Submodule").
+Wave 1 migrated the two nixpkgs trees; wave 2 (2026-12-11) migrated the six heavyweight app
+repos (`openclaw`, `opencode`, `t3code`, `astro`, `effect`, `kanidm`) — the manifest now has
+**8 entries**. The remaining ~18 submodules are each ≤76 MB of per-worktree git-state (~250 MB
+total): `home-manager` (23 MB working tree), `nix-darwin`, `step-ca`, `step-cli`, `puppeteer`,
+etc. stay submodules — at that size the per-worktree clone cost is negligible, and keeping them
+as submodules preserves the plain-`git` browsing experience. New **giant** reference repos
+should use the reference-clone pattern: add an entry to `repos/reference-repos.json`, gitignore
+`repos/<name>`, done — `ensure` picks it up automatically. Small upstreams stay shallow
+submodules (`effect-services` skill → "Adding a New Vendored Submodule").
