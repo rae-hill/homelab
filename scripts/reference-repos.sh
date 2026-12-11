@@ -86,9 +86,15 @@ jq -e 'type == "array"' "${manifest_path}" >/dev/null 2>&1 \
 #   "couldn't find remote ref" and the blobless fallback doesn't deepen.
 # - url: non-empty and no leading dash (option injection into remote add/set-url).
 # Assignment form (not process substitution) so jq failures propagate under set -e.
-manifest_entries="$(jq -r '.[] | [(.name? // ""), (.rev? // ""), (.url? // "")] | @tsv' "${manifest_path}")" \
+# Delimiter is US (0x1F, unit separator), NOT tab: tab is an IFS-whitespace
+# character, so `read` with IFS=tab trims leading tabs and collapses runs of
+# them — an empty name field would shift every field left and produce a die
+# blaming the wrong value. 0x1F is non-whitespace (empty fields preserved) and
+# cannot collide with content given the validation regexes below. map(tostring)
+# keeps non-string scalars readable for the validators instead of failing jq.
+manifest_entries="$(jq -r '.[] | [(.name? // ""), (.rev? // ""), (.url? // "")] | map(tostring) | join("\u001f")' "${manifest_path}")" \
   || die "manifest entries are not readable: ${manifest_path}"
-while IFS=$'\t' read -r _name _rev _url; do
+while IFS=$'\x1f' read -r _name _rev _url; do
   [[ -n "${_name}${_rev}${_url}" ]] || continue # tolerate the empty manifest
   [[ "${_name}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] \
     || die "invalid manifest entry name '${_name}' — must match ^[A-Za-z0-9][A-Za-z0-9._-]*\$ (one path segment: no '/', no '..', no leading '-')"
@@ -160,8 +166,8 @@ fetch_rev() {
   info "fetching ${rev} into ${dir} ..."
   # GitHub serves shallow fetch-by-SHA (uploadpack.allowAnySHA1InWant). The `--`
   # ends git's option parsing so no rev value can be read as a flag (belt and
-  # braces — validate_rev already admits hex shas only). If the server refuses
-  # want-by-sha, fall back to a blobless fetch of all refs — still bounded
+  # braces — validate_rev already admits full 40-char hex shas only). If the
+  # server refuses want-by-sha, fall back to a blobless fetch of all refs — still bounded
   # (trees/commits only, no file contents until checkout) and it always reaches
   # any published rev. See docs/reference-repos.md failure modes.
   if ! git -C "${dir}" fetch --depth 1 origin -- "${rev}"; then
@@ -176,8 +182,8 @@ fetch_rev() {
 # out detached; echoes the FULL resolved sha of <rev>.
 sync_cache() {
   local name="$1" rev="$2" url dir current_url full
-  # Entry-point validation for BOTH CLI-supplied and manifest revs: hex shas
-  # only, so no value ever reaches git as an option.
+  # Entry-point validation for BOTH CLI-supplied and manifest revs: full
+  # 40-char hex shas only, so no value ever reaches git as an option.
   validate_rev "${rev}"
   url="$(field "${name}" url)"
   [[ -n "${url}" ]] || die "manifest entry '${name}' has no url"
