@@ -36,7 +36,9 @@
   list_pull_requests`.
   - `push_files` EXCLUDED: agent branch pushes go through git/SSH, where commit signing +
     the nano key already apply.
-  - `merge_pull_request` EXCLUDED: the owner clicks merge, full stop.
+  - `merge_pull_request` EXCLUDED: merges never ride the MCP server — the ask-gated
+    Controller merges via the `gh` CLI (owner decision 2026-12-11, `docs/triage/README.md`
+    item 9; was "the owner clicks merge, full stop" — see the plan's top-of-doc amendment).
 - **The PAT scope is the real fence; the `--tools` allowlist is UX/context hygiene**
   (plan §3.2): fine-grained PAT, `rae-hill/homelab` only, 90-day expiry; Pull requests
   R/W; Contents R/W; **NO Commit statuses** (an author agent cannot green its own PR —
@@ -170,9 +172,11 @@ Workstation only — no fleet host is touched by this feature (mini is not wired
    ask the agent to call `list_pull_requests` (`state=open`) on `rae-hill/homelab` —
    proves PAT auth end-to-end without writing anything.
 5. **t3code:** Settings → Providers → Refresh provider status; the github tools appear.
-6. **Fence proofs:** `tools/list` has no `merge_pull_request` (owner-click-only merges;
-   the server-side block lands with the phase-3 ruleset, plan §7 — until then
-   "agents must not merge" stays convention per AGENTS.md); a raw
+6. **Fence proofs:** `tools/list` has no `merge_pull_request` (merges never ride the MCP
+   server — the ask-gated Controller merges via the `gh` CLI, owner decision 2026-12-11 /
+   triage item 9; WORKERS never merge — convention per AGENTS.md/skills. The server-side
+   ruleset block lands with phase 3, plan §7 — until then the opencode ask-prompt is the
+   only merge gate, triage item 9); a raw
    `POST /repos/rae-hill/homelab/statuses/<sha>` with the author PAT → `403` (Commit
    statuses NONE — an author agent cannot green its own PR even via raw API).
 
