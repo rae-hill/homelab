@@ -251,11 +251,14 @@ denies**. The config rules above govern PLAIN opencode sessions only. The mode-i
 enforcement layer is the HM-deployed **`homelab-permission-gate` plugin**
 (`nix-config/modules/ai/ai-opencode/permission-gate.nix`): its `permission.evaluate` hook fires
 after ALL rule layers and escalates — **ASK**: `git push` (all force variants), `agent-git
-push`/`approve`, `git reset --hard`, `git branch -f`, `git update-ref`, `gh pr
-create/merge/review/close/edit`, `gh api`, `rm`, `deploy`/`morph`, `nixos-rebuild … switch`,
+push`/`approve`, `git reset` (ANY form — another agent's git process), `git branch -f`,
+`git update-ref`, `gh pr create/merge/review/close/edit`, `gh api`, `rm` (UNLESS every path
+argument provably sits under the sanctioned dirs `/tmp`, `/var/tmp`, the agent worktree dirs,
+or the repo checkouts — the one sanctioned auto-allow, fail-closed parser, `.git` never
+auto-allowed; owner decision 2026-12-11b), `deploy`/`morph`, `nixos-rebuild … switch`,
 `darwin-rebuild`, `remote-build-*`, `systemctl start|stop|restart …t3code…`, `ssh` to fleet
 hosts, `webfetch`, edits to `nix-config/**/secrets/**` + `.sops.yaml`; **DENY**: `sops`,
-`sudo`/`sudoedit`. It never relaxes. In unattended contexts an escalated ask becomes deny
+`sudo`/`sudoedit` (never downgraded). In unattended contexts an escalated ask becomes deny
 (fail-closed). Runbook, canary suite, savedRules caveat: `docs/permission-gates.md`.
 
 If an action is asked/denied, surface it to the user — do not try to route around it.

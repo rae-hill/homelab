@@ -232,3 +232,18 @@
   t3code` → Controller runs the runbook §6 canary suite (must-ask canary
   expects a card; `sudo true` expects deny; controls stay fluid; subagent +
   scheduled-task surfaces; log corroboration) and records results here.
+- **Owner decision 2026-12-11b (verbatim):** "let's expand the permitted
+  commands to make more sense. i.e. rm should be allowed in certain
+  directories (like the workspace directories, or tmp). And things like git
+  reset should probably be 'ask' since it could mess up another agent's git
+  process." Implemented on `feat/permission-gate-plugin`: (1) `rm` resolves
+  to ALLOW iff every path argument provably sits under the sanctioned
+  prefixes (`/tmp`, `/var/tmp`, `~/.t3/worktrees`,
+  `~/.local/share/opencode/worktree`, `~/git/homelab`) — this is the
+  plugin's ONE sanctioned downgrade (mechanism choice + fail-closed parser +
+  no-cwd finding + `.git`-segment exclusion: `docs/permission-gates.md` §3);
+  everything unprovable stays ASK; DENY classes are never downgraded.
+  (2) `git reset` asks in ANY form (`--hard`/`--soft`/`--mixed`/bare) —
+  another agent's git process must not be rewound silently. The dangerous
+  savedRules rows from §5's audit were pruned by the Controller separately
+  (owner-approved, live DB — not part of this branch).

@@ -102,32 +102,81 @@ Bonus (observed, v2.4.1): in unattended contexts an escalated ask becomes
 
 ## 3. Gate classes (matcher: `permission-gate-plugin.js`)
 
-ESCALATION ONLY: allow→ask, allow/ask→deny (absolute bans); never relaxes.
-Prefix forms cover all flag variants by construction. Resources are matched
-after `git` global-option normalization (`git -C <dir> push` ≡ `git push`;
-justified by the savedRules audit finding live `git -C *` allows).
+ESCALATION ONLY — with exactly ONE sanctioned exception (owner decision
+2026-12-11b): allow→ask, allow/ask→deny (absolute bans, never downgraded),
+plus the directory-scoped `rm` auto-allow documented below. Prefix forms
+cover all flag variants by construction. Resources are matched after `git`
+global-option normalization (`git -C <dir> push` ≡ `git push`; justified by
+the savedRules audit finding live `git -C *` allows).
 
-| Class               | Effect   | Matches (prefix/regex anchors)                                                 | Rationale                                                                        |
-| ------------------- | -------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| `sops`              | **DENY** | `sops …`                                                                       | Agents never touch secret material (AGENTS.md; deploying-hosts)                  |
-| `sudo`              | **DENY** | `sudo …`, `sudoedit …`                                                         | No NOPASSWD anywhere; sudo goes through T3 `request_secret`                      |
-| `git-push`          | ask      | `git push …` (incl. `--force`, `-f`, `--force-with-lease`, `--delete`)         | Publishing is a human gate (AGENTS.md Shared-repo git safety)                    |
-| `agent-git-publish` | ask      | `agent-git push/approve`, `scripts/agent-git.sh push/approve`, `bash …`        | The agent-git lane's own ask-gating (docs/agent-git-1password.md)                |
-| `git-reset-hard`    | ask      | `git reset … --hard`                                                           | "Rewinding is not debugging" — two history-loss incidents                        |
-| `git-branch-force`  | ask      | `git branch … -f/-F/--force …`                                                 | "Never move a branch another worktree has checked out"                           |
-| `git-update-ref`    | ask      | `git update-ref …`                                                             | Same ref-safety doctrine                                                         |
-| `gh-pr-write`       | ask      | `gh pr create/merge/review/close/edit …`                                       | PR lifecycle = Controller-only, human-gated                                      |
-| `gh-api`            | ask      | `gh api …`                                                                     | Raw API can do any of the above                                                  |
-| `rm`                | ask      | `rm …` (NOT `rmdir`)                                                           | Config policy already says rm asks; savedRules had `rm *`                        |
-| `deploy`            | ask      | `deploy …`, `morph …`                                                          | Fleet deploys: owner + Controller only (deploying-hosts)                         |
-| `host-rebuild`      | ask      | `nixos-rebuild … switch`, `darwin-rebuild …`                                   | Same                                                                             |
-| `remote-build`      | ask      | `remote-build-* …`                                                             | Legacy deploy commands                                                           |
-| `t3code-service`    | ask      | `systemctl … start/stop/restart … t3code …`                                    | Restarting kills every live thread's server                                      |
-| `ssh-fleet`         | ask      | `ssh …` + `augustus\|cicero\|praeconinus\|aedilis\|mini\|nixos` (bare or FQDN) | Fleet access is deploy-class (names mirror constants.nix / service-registry.nix) |
-| `webfetch`          | ask      | action `webfetch` (any resource)                                               | Restores the AGENTS.md claim "webfetch asks"                                     |
-| `secrets-file`      | ask      | action `edit` on `nix-config/**/secrets/**` or `.sops.yaml`                    | Sops material is owner-lane even via ciphertext edits                            |
+| Class               | Effect          | Matches (prefix/regex anchors)                                                                                                                                                                            | Rationale                                                                                                                 |
+| ------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `sops`              | **DENY**        | `sops …`                                                                                                                                                                                                  | Agents never touch secret material (AGENTS.md; deploying-hosts)                                                           |
+| `sudo`              | **DENY**        | `sudo …`, `sudoedit …`                                                                                                                                                                                    | No NOPASSWD anywhere; sudo goes through T3 `request_secret`                                                               |
+| `git-push`          | ask             | `git push …` (incl. `--force`, `-f`, `--force-with-lease`, `--delete`)                                                                                                                                    | Publishing is a human gate (AGENTS.md Shared-repo git safety)                                                             |
+| `agent-git-publish` | ask             | `agent-git push/approve`, `scripts/agent-git.sh push/approve`, `bash …`                                                                                                                                   | The agent-git lane's own ask-gating (docs/agent-git-1password.md)                                                         |
+| `git-reset`         | ask             | `git reset` — ANY form (`--hard`, `--soft`, `--mixed`, bare)                                                                                                                                              | Owner 2026-12-11b: "could mess up another agent's git process"; "Rewinding is not debugging" — two history-loss incidents |
+| `git-branch-force`  | ask             | `git branch … -f/-F/--force …`                                                                                                                                                                            | "Never move a branch another worktree has checked out"                                                                    |
+| `git-update-ref`    | ask             | `git update-ref …`                                                                                                                                                                                        | Same ref-safety doctrine                                                                                                  |
+| `gh-pr-write`       | ask             | `gh pr create/merge/review/close/edit …`                                                                                                                                                                  | PR lifecycle = Controller-only, human-gated                                                                               |
+| `gh-api`            | ask             | `gh api …`                                                                                                                                                                                                | Raw API can do any of the above                                                                                           |
+| `rm` (scoped)       | **allow** / ask | `rm …` (NOT `rmdir`): ALLOW iff every path argument provably sits under `RM_ALLOWED_PREFIXES` (`/tmp`, `/var/tmp`, `~/.t3/worktrees`, `~/.local/share/opencode/worktree`, `~/git/homelab`); ASK otherwise | Owner 2026-12-11b: workspace/tmp cleanup shouldn't card; everything unprovable stays human-gated                          |
+| `deploy`            | ask             | `deploy …`, `morph …`                                                                                                                                                                                     | Fleet deploys: owner + Controller only (deploying-hosts)                                                                  |
+| `host-rebuild`      | ask             | `nixos-rebuild … switch`, `darwin-rebuild …`                                                                                                                                                              | Same                                                                                                                      |
+| `remote-build`      | ask             | `remote-build-* …`                                                                                                                                                                                        | Legacy deploy commands                                                                                                    |
+| `t3code-service`    | ask             | `systemctl … start/stop/restart … t3code …`                                                                                                                                                               | Restarting kills every live thread's server                                                                               |
+| `ssh-fleet`         | ask             | `ssh …` + `augustus\|cicero\|praeconinus\|aedilis\|mini\|nixos` (bare or FQDN)                                                                                                                            | Fleet access is deploy-class (names mirror constants.nix / service-registry.nix)                                          |
+| `webfetch`          | ask             | action `webfetch` (any resource)                                                                                                                                                                          | Restores the AGENTS.md claim "webfetch asks"                                                                              |
+| `secrets-file`      | ask             | action `edit` on `nix-config/**/secrets/**` or `.sops.yaml`                                                                                                                                               | Sops material is owner-lane even via ciphertext edits                                                                     |
 
-Known limitation (accepted, documented): single-command **executor wrappers**
+### The `rm` scoped-allow — mechanism decision + safety properties
+
+**Mechanism (option i — plugin downgrade authority).** The alternative
+(option ii: `permissions.nix` resource patterns like `rm /tmp/*`) is UNSOUND
+and was rejected: Wildcard `*` compiles to `.*` (spans spaces), so any
+`rm * /tmp/*`-style pattern also matches mixed inside/outside commands
+(`rm -rf /home/jacob/x /tmp/y`); no finite pattern set expresses "ALL path
+args inside the prefix set". And under T3 the config layer is inert anyway
+(session wildcard), so enforcement rides the plugin hook regardless. The
+plugin therefore holds exactly one sanctioned downgrade, narrowly bound:
+
+- fires only for action `shell`, only for resources that tokenize to `rm`,
+  and only when **every** path argument: is absolute, lexically normalizes
+  (`.`/`..`/duplicate slashes resolved WITHOUT filesystem access), contains
+  **no `.git` segment** (the owner's recoverability rationale — "tracked
+  files recoverable via git" — REQUIRES `.git` to survive, so `.git`,
+  `.git/objects`, and worktree `.git` pointers never auto-allow), and lands
+  under a sanctioned prefix with **path-segment-aware** matching (`=== base`
+  or `base + "/"` — `/home/jacob/git/homelab-secrets`, `/tmp-evil`,
+  `…/worktrees-evil` NEVER match).
+- **fail-closed parser**: relative paths (`rm foo`, `rm -rf .`), `~/…`,
+  `$VAR`, command substitutions, unbalanced quotes, backslash escapes
+  (not interpreted → stray relative token), no path args at all, `--`
+  flag-confusion leftovers, `..` traversals escaping a prefix
+  (`/tmp/../home/x`), and globs normalizing outside (`/tmp/*/../../home/x`)
+  ALL resolve to ASK. Globs contained in a prefix (`/tmp/*`) are allowed —
+  shell expansion cannot cross the prefix and `rm` never follows symlinks
+  when deleting (it unlinks the link itself), so lexical containment is
+  sound for rm.
+- **no cwd in the hook event** (verified both regimes: v2.1.4
+  `tool/plugin/shell.ts` :138-145 asserts with `{action, resources, save,
+  sessionID, agent, source}` — no metadata; v2.4.1 passes
+  `metadata:P.metadata`, which shell never sets). Relative-path rm can
+  therefore NEVER be proven contained → always ASK. Even if a cwd appeared
+  in metadata later, it would not be trusted for a security downgrade.
+- **precedence**: DENY classes can never be downgraded under any input;
+  any other gated class in the same event outranks the downgrade
+  (`rm /tmp/x && git push y` → ask; `rm /tmp/x && sops y` → deny); an
+  incoming `deny` is passed through untouched; the downgrade only ever
+  applies to an incoming `ask` (plain-opencode config ask) or leaves an
+  incoming `allow` alone (T3 wildcard).
+
+The unit tests prove each property above, including the adversarial set
+(mixed inside/outside, both orders; every unprovable form; `.git` segments
+anywhere; prefix look-alikes; downgrade-vs-deny/ask precedence).
+
+Known limitation (accepted, documented; owner did NOT request extending it
+2026-12-11b): single-command **executor wrappers**
 (`bash -c '…'`, `nix develop -c …`, `yarn <script>`) are ONE resource and
 ride their own prefix — the conceded same-user trust model
 (docs/agent-git-1password.md §1 residual risk). The matcher stays tiny on
@@ -181,7 +230,10 @@ decision). Dangerous-class findings:
 
 The plugin re-gates the doctrine classes above regardless of these rows;
 the rest are owner-discretion cleanup (DELETE FROM permission WHERE … —
-owner decision, not executed here).
+owner decision, not executed here). **Update (2026-12-11):** the Controller
+executed the owner-approved prune of the dangerous saved rows separately
+(live-DB operation; deliberately NOT part of this branch — nothing here
+touches `opencode.db`).
 
 ## 6. Canary test procedure (post-deploy; from the audit)
 
