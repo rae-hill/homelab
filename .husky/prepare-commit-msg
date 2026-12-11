@@ -36,7 +36,11 @@ if tail -n 1 "$MSG_FILE" | grep -qE '^[A-Za-z][A-Za-z0-9-]*: .+'; then
 fi
 
 {
-  printf '%s' "$PREFIX"
+  # %b, NOT %s: PREFIX holds the two-character string '\n'; %s would emit a
+  # LITERAL backslash-n and corrupt the trailer block (git then parses ZERO
+  # trailers — proven specimen: homelab commit 30a9fe3cf0). %b expands it to
+  # a real newline, starting the separate trailer paragraph as intended.
+  printf '%b' "$PREFIX"
   printf 'Agent-Tool: %s\n' "${AI_AGENT:-opencode}"
   printf 'Agent-Session: %s\n' "${OPENCODE_SESSION_ID:-unknown}"
   printf 'Agent-Host: %s\n' "$(hostname 2>/dev/null || echo unknown)"

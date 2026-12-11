@@ -83,6 +83,11 @@
         # - .husky/pre-push: the flake-eval gate moved out of lint-staged's
         #   stash/restore window (see docs/nix-store-poisoning/README.md);
         #   husky executes hook files with sh.
+        # - .husky/prepare-commit-msg: the Agent-* trailer hook — registered
+        #   after the printf '%s' literal-backslash-n bug corrupted a commit's
+        #   trailer block (specimen: 30a9fe3cf0 on feat/gitguardian-mcp; git
+        #   parsed ZERO trailers) so hook syntax/quoting regressions get
+        #   linted going forward.
         flake.lintedShellScripts = [
           (
             pkgs:
@@ -117,6 +122,14 @@
             config.constants.shell.checkScriptText pkgs {
               name = "husky-pre-push";
               text = builtins.readFile ./.husky/pre-push;
+              shell = "sh";
+            }
+          )
+          (
+            pkgs:
+            config.constants.shell.checkScriptText pkgs {
+              name = "husky-prepare-commit-msg";
+              text = builtins.readFile ./.husky/prepare-commit-msg;
               shell = "sh";
             }
           )
