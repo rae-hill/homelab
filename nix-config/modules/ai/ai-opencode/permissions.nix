@@ -127,11 +127,18 @@ let
     # publication / formal PR approval) deliberately fall through to askShell
     # below, so they stay human gates (same doctrine as plain `git push` /
     # `gh pr review`).
-    # Matcher caveats apply as for every entry here (V2 shell rules match the
-    # whole command string; the trailing " *" also matches anything appended,
-    # including `&&` chains — see the askGitDestructive block below, landed
-    # via PR #13): keep
-    # this list narrow, and re-verify the final rule ORDER whenever a
+    # Matcher semantics (verified 2026-12-11 against vendored v2.1.4 AND the
+    # deployed v2.4.1 binary): the runtime SPLITS each shell invocation into
+    # per-command resources (tree-sitter command nodes — tool/plugin/shell.ts
+    # `resources: parsed.commands.map(...)` over shell/parse.ts
+    # descendantsOfType("command"); shell/scan.ts BASH_LIST_OPERATORS
+    # &&/||/|& with fail-closed opaque handling for unparseable forms) and
+    # evaluates EVERY resource independently: any-deny → deny, any-ask → ask
+    # (permission.ts evaluateInput). An `&&` chain therefore does NOT ride an
+    # allow prefix — "allowed-cmd && dangerous-cmd" resolves to ask (or
+    # deny). The residual vector is single-command EXECUTOR WRAPPERS
+    # ("nix develop -c <anything>" is ONE command matching "nix develop *") —
+    # keep this list narrow, and re-verify the final rule ORDER whenever a
     # broader rule is added.
     "agent-git commit"
     "scripts/agent-git.sh commit"

@@ -1,6 +1,7 @@
 # agent-git — the 1Password Lane for Headless Agent Commits, Pushes & Approvals
 
-> Status: **wiring landed, identities confirmed, provisioning pending**
+> Status: **wiring landed, identities confirmed, SA tokens encrypted
+> (`fa35e548fe`) — deploy pending**
 > (2026-12-11). Owner decisions are settled (Violet, 2026-12-11): dedicated
 > GitHub machine users, 1Password service-account tokens in sops,
 > per-invocation temporary ssh-agent, human (nano) lane untouched. **Write
@@ -16,13 +17,16 @@
 > collaborator-access repos on another user's repo, §3.4b; item
 > `homelab-agent-reviewer-pat`, owner is creating it) in the SEPARATE
 > vault **`homelab-agent-reviewers`** (already created) behind the SEPARATE
-> SA **`homelab-agent-reviewer-sa`**. Both SA tokens land as two keys in
-> the module's existing `secrets/nixos.yaml` in ONE sops sitting (§3.5) —
-> and because that file already exists, the declarations are unconditional:
-> **do NOT deploy this wiring before the §3.5 secrets commit lands**
-> (sops-nix hard-fails activation on missing keys). Until the review lane
-> is provisioned, `approve` fails with a clear pending message and
-> `doctor` reports it as pending (not failure).
+> SA **`homelab-agent-reviewer-sa`**. ✅ Both SA token keys **LANDED**
+> (commit `fa35e548fe`, 2026-12-11) in the module's existing
+> `secrets/nixos.yaml` — the wiring is **activation-safe** to deploy.
+> (Ordering discipline retained as doctrine: the declarations are
+> unconditional, so any FUTURE key removal/rename must land before a
+> deploy — sops-nix hard-fails activation on declared-but-missing keys.)
+> **Remaining:** deploy (§3.7), then `agent-git doctor` + smoke tests; the
+> reviewer-bot PAT item is still pending owner setup (§3.4b) — until then,
+> `approve` fails with a clear pending message and `doctor` reports the
+> review lane as pending (not failure).
 
 ## 1. Purpose + threat model
 
@@ -88,6 +92,13 @@ so anything already running **as jacob** could fetch the bot key and the
 reviewer PAT and push/approve directly, bypassing the harness ask-gate (e.g.
 raw `ssh`/`git`/`gh` invocations outside opencode). The two-vault/two-SA split
 does not change that — same-unix-user file access is a speed bump, not a wall.
+The honest **in-harness** vector: single-command _executor wrappers_ already
+on the allowlist can carry arbitrary subcommands inside ONE resource —
+`nix develop -c agent-git push …` evaluates as allow via `nix develop *` (same
+class: `nix run`, `yarn <script>`) — pre-existing allowlist entries, inside
+the conceded same-user trust model, stated here explicitly. (`&&`/`||`/`|`
+chains do NOT ride allow prefixes: the runtime splits them into per-command
+resources and any-ask → ask.)
 The fences are the per-lane credential shapes (write bot: SSH key, one repo;
 reviewer bot: `public_repo`-only classic PAT, **no SSH key on that account at
 all**), the `main` ruleset's require-PR rule (blocks direct pushes for both
@@ -333,7 +344,7 @@ machine user, deliberately separate from `rae-hill-bot`):
   reports PASS for the PAT item and `gh authenticates as
   'rae-hill-bot-reviewer'`.
 
-### 3.5 Encrypt BOTH SA tokens into the repo (sops — owner only, one sitting)
+### 3.5 Encrypt BOTH SA tokens into the repo (sops — owner only) — ✅ DONE (`fa35e548fe`)
 
 Owner direction (2026-12-11): both tokens live as two KEYS in the module's
 EXISTING encrypted file `secrets/nixos.yaml` (alongside `qwen_openai_key` /
@@ -379,12 +390,15 @@ git add nix-config/modules/ai/ai-opencode/secrets/nixos.yaml
 git commit --no-verify -m "chore(secrets): add agent-git write+review SA tokens (encrypted)"
 ```
 
-Once this commit is in the tree, deploying (§3.7) puts both tokens at
+✅ **Landed** (commit `fa35e548fe`, 2026-12-11): both keys are in the tree,
+so deploying (§3.7) puts both tokens at
 `~/.config/sops-nix/secrets/op_agent_sa_token` and
-`~/.config/sops-nix/secrets/op_reviewer_sa_token` (0400, jacob). Until then,
-**do not deploy this branch's wiring** — activation would fail with
-`secret op_agent_sa_token in …/nixos.yaml is not valid` (recovery: land the
-keys, re-switch; see §6).
+`~/.config/sops-nix/secrets/op_reviewer_sa_token` (0400, jacob) — the wiring
+is activation-safe. Doctrine for any FUTURE edit of these keys: because the
+declarations are unconditional, a key removal/rename must land **before** the
+next deploy, or activation fails with
+`secret op_agent_sa_token in …/nixos.yaml is not valid` (recovery: restore
+the keys, re-switch; see §6).
 
 ### 3.6 Confirm the bot identity constants — DONE
 
@@ -417,14 +431,13 @@ file deployed, PAT item `homelab-agent-reviewer-pat` present in
 `homelab-agent-reviewers` with a non-empty credential field, and `gh api user`
 via the PAT reporting login **`rae-hill-bot-reviewer`** (value never
 printed). Any missing review-lane piece = WARN "PENDING OWNER SETUP"
-(§3.4b/§3.5), NOT counted as a failure — doctor still ends ALL PASS while
+(§3.4b), NOT counted as a failure — doctor still ends ALL PASS while
 the write lane is healthy.
 
 12. Smoke test end-to-end (scratch branch, then delete it):
 
 ```sh
 git switch -c scratch/agent-git-smoke
-echo ok > /dev/null
 agent-git commit --allow-empty -m "chore(agent-git): lane smoke test" \
   -m "Agent-Model: owner-manual"
 agent-git push -u origin scratch/agent-git-smoke   # ask-prompt expected under an agent harness
@@ -437,9 +450,9 @@ git push origin --delete scratch/agent-git-smoke   # (owner lane)
     **rae-hill-bot-reviewer ✓ Approved** (NOT `rae-hill-bot`: author and
     approver are different accounts). Close + delete afterwards.
 
-13. Optional: `secrets-check nixos --scope opencode` now resolves
-    `op_agent_sa_token` and `op_reviewer_sa_token` (each reports missing
-    until its own sops file lands — steps 9 / §3.5).
+13. Optional: `secrets-check nixos --scope opencode` resolves
+    `op_agent_sa_token` and `op_reviewer_sa_token` — keys landed
+    (`fa35e548fe`).
 
 ## 4. Agent usage
 
@@ -465,7 +478,8 @@ agent-git push -u origin feat/my-branch
 agent-git approve 42
 agent-git approve 42 --body "Approved per delegated review: findings 1-3 addressed."
 
-# Diagnostics (anytime; read-only):
+# Diagnostics (read-only; NOT allowlisted in the harness permissions, so it
+# resolves to ask there — conservative by design):
 agent-git doctor
 ```
 
@@ -562,7 +576,7 @@ owner's nano lane is unaffected either way.
 | approve: `Can not approve your own pull request`                                                       | The stored PAT belongs to the PR's author (e.g. `rae-hill`'s or `rae-hill-bot`'s token ended up in `homelab-agent-reviewer-pat`). doctor's review-lane gh-identity check (`gh api user` → must be `rae-hill-bot-reviewer`) catches the mix-up.                                                                                    |
 | doctor: `gh authenticated as '<other>', expected 'rae-hill-bot-reviewer'`                              | Wrong PAT stored in `homelab-agent-reviewer-pat` (must be the REVIEWER bot's classic PAT — separation of duties). Replace it per §3.4b.                                                                                                                                                                                           |
 | Fine-grained PAT repo picker is empty for a bot                                                        | Not a misconfiguration — documented GitHub gap: fine-grained PATs cannot target repos where the account is an outside/repository collaborator on another USER's (non-org) repo. Use the classic PAT flow (§3.4b); long-term alternative = GitHub App (owner backlog).                                                             |
-| doctor: `reviewer PAT fetch failed … 401/403`                                                          | Reviewer SA token revoked/expired, or `homelab-agent-reviewer-sa` lacks read access to `homelab-agent-reviewers` (it must NOT have access to `homelab-agents`, and vice versa — §3.4c). Rotate per §5.                                                                                                                            |
+| doctor: `reviewer PAT fetch failed … 401/403`                                                          | Reviewer SA token revoked/expired, or `homelab-agent-reviewer-sa` lacks read access to `homelab-agent-reviewers` (it must NOT have access to `homelab-agents`, and vice versa — §3.4b step c). Rotate per §5.                                                                                                                     |
 | Lane hangs on first push from a fresh machine                                                          | Host-key pinning prompt — the lane uses `StrictHostKeyChecking=accept-new`, so this should not happen; if it does, `ssh -T git@github.com` once via the owner lane to pin github.com in `~/.ssh/known_hosts`.                                                                                                                     |
 | Stale agents / temp dirs after a `kill -9` of the script                                               | The trap can't run under SIGKILL. Clean up: `pkill -f 'ssh-agent -a /tmp/agent-git'` and `rm -rf /tmp/agent-git.*`. (Normal exits — including Ctrl-C and errors — always clean up; verified.)                                                                                                                                     |
 | Owner's nano lane misbehaves after using agent-git                                                     | Should be impossible by construction (`-F /dev/null`, own socket, no ControlMaster use). If seen, treat as a bug: capture `GIT_SSH_COMMAND`/`SSH_AUTH_SOCK` from the failing shell and report — do not "fix" by editing the owner's ssh config.                                                                                   |
@@ -598,11 +612,11 @@ untouched and remain the visually distinct human identity in history.
 
 ## 8. File map
 
-| Piece                       | Where                                                                                                                                                                                                                        |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Lane script                 | `scripts/agent-git.sh` (devshell command `agent-git` in `flake.nix`; ShellCheck-gated via `flake.lintedShellScripts`)                                                                                                        |
-| HM sops secret declarations | `nix-config/modules/ai/ai-opencode/agent-git.nix` (both tokens from `secrets/nixos.yaml`, declared UNCONDITIONALLY — deploy only after §3.5 lands; imported by `program.nix` → jacob@nixos)                                  |
-| Encrypted SA tokens (owner) | `nix-config/modules/ai/ai-opencode/secrets/nixos.yaml` — keys `op_agent_sa_token` + `op_reviewer_sa_token` added in ONE sops sitting; **keys do not exist until §3.5, and the wiring must not be deployed before they land** |
-| SecretSpec declarations     | `nix-config/modules/ai/ai-opencode/secretspec.toml` (`op_agent_sa_token` + `op_reviewer_sa_token`, profile `nixos`, scope `opencode`)                                                                                        |
-| Permission allowlist        | `nix-config/modules/ai/ai-opencode/permissions.nix` (commit allowed; push + approve ask-gated)                                                                                                                               |
-| Owner lane (unchanged)      | `nix-config/modules/shell/shell-ssh-sk.nix`, `home-configs/jacob-nixos.nix` (github.com ssh block + git signing), `docs/nano-yubikey-ssh-enrollment.md`                                                                      |
+| Piece                       | Where                                                                                                                                                                                                                                        |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lane script                 | `scripts/agent-git.sh` (devshell command `agent-git` in `flake.nix`; ShellCheck-gated via `flake.lintedShellScripts`)                                                                                                                        |
+| HM sops secret declarations | `nix-config/modules/ai/ai-opencode/agent-git.nix` (both tokens from `secrets/nixos.yaml`, declared UNCONDITIONALLY — deploy only after §3.5 lands; imported by `program.nix` → jacob@nixos)                                                  |
+| Encrypted SA tokens         | `nix-config/modules/ai/ai-opencode/secrets/nixos.yaml` — keys `op_agent_sa_token` + `op_reviewer_sa_token` ✅ landed (`fa35e548fe`), activation-safe; future key changes must keep the §3.5 ordering discipline (declarations unconditional) |
+| SecretSpec declarations     | `nix-config/modules/ai/ai-opencode/secretspec.toml` (`op_agent_sa_token` + `op_reviewer_sa_token`, profile `nixos`, scope `opencode`)                                                                                                        |
+| Permission allowlist        | `nix-config/modules/ai/ai-opencode/permissions.nix` (commit allowed; push + approve ask-gated)                                                                                                                                               |
+| Owner lane (unchanged)      | `nix-config/modules/shell/shell-ssh-sk.nix`, `home-configs/jacob-nixos.nix` (github.com ssh block + git signing), `docs/nano-yubikey-ssh-enrollment.md`                                                                                      |

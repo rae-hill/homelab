@@ -300,7 +300,7 @@
                 }
                 {
                   name = "agent-git";
-                  help = "Headless agent git lane: agent-git <commit|push|doctor> (bot identity + 1Password SSH key via throwaway ssh-agent; docs/agent-git-1password.md)";
+                  help = "Headless agent git lane: agent-git <commit|push|approve|doctor> (write lane: bot identity + 1Password SSH key via throwaway ssh-agent; review lane: approve as reviewer bot; docs/agent-git-1password.md)";
                   # Script body lives in scripts/agent-git.sh (linted via
                   # flake.lintedShellScripts above). Self-contained: operates on
                   # the git repo in the CWD, so the store copy is fine (e2e
