@@ -275,11 +275,11 @@ git commit --no-verify -m "..."
   `agent-git <commit|push|approve|doctor>`) commits + pushes over a _second_ SSH lane as the
   dedicated GitHub **machine user `rae-hill-bot`**, signing with a 1Password-held ed25519 key
   streamed into a throwaway ssh-agent (SA token in sops; the private key never touches disk);
-  `approve <pr>` posts formal PR approvals as the bot via an approval-only 1Password-held PAT
-  (no contents scope — it cannot push code). The owner's nano lane is untouched and git transport
-  stays SSH. `agent-git commit` is allowlisted; **`agent-git push` and `agent-git approve` stay
-  ask-gated**. Bot-authored commits carry the real actor in the `Agent-*` trailers (§7).
-  Runbook + threat model: `docs/agent-git-1password.md`.
+  `approve <pr>` posts formal PR approvals as a SEPARATE reviewer bot (`rae-hill-bot-reviewer`,
+  approval-only PAT in its own vault + SA — author/approver separation of duties). The owner's
+  nano lane is untouched and git transport stays SSH. `agent-git commit` is allowlisted;
+  **`agent-git push` and `agent-git approve` stay ask-gated**. Bot-authored commits carry the
+  real actor in the `Agent-*` trailers (§7). Runbook + threat model: `docs/agent-git-1password.md`.
 
 ### Shared-repo git safety (multiple agents + worktrees)
 
