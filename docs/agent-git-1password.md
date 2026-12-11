@@ -11,8 +11,10 @@
 > bot as **both** Authentication and Signing. **Review lane (TWO-BOT
 > separation of duties, owner amendments 2026-12-11):** `approve` posts as
 > a SECOND bot **`rae-hill-bot-reviewer`** (name confirmed; suggested email
-> `violet-bot-reviewer@rae-hill.dev`) using an approval-only fine-grained
-> PAT (`homelab-agent-reviewer-pat`, owner is creating it) in the SEPARATE
+> `violet-bot-reviewer@rae-hill.dev`) using an approval-only **classic** PAT
+> (`public_repo` scope only — fine-grained PATs cannot target
+> collaborator-access repos on another user's repo, §3.4b; item
+> `homelab-agent-reviewer-pat`, owner is creating it) in the SEPARATE
 > vault **`homelab-agent-reviewers`** (already created) behind the SEPARATE
 > SA **`homelab-agent-reviewer-sa`**. Both SA tokens land as two keys in
 > the module's existing `secrets/nixos.yaml` in ONE sops sitting (§3.5) —
@@ -36,9 +38,13 @@ not home, agents cannot push. This lane fixes exactly that:
   `homelab-agent-ssh-github-key`).
 - `agent-git approve <pr>` posts a **formal PR approval** as a SECOND,
   structurally separate bot — **`rae-hill-bot-reviewer`** (GitHub role
-  Read/Triage on `rae-hill/homelab`; it **cannot push**) — via
-  `gh pr review --approve`, authenticated with that bot's **fine-grained
-  PAT** (`pull_requests: write` ONLY, no contents perms). The PAT lives in
+  **Triage** on `rae-hill/homelab`; it **cannot push**) — via
+  `gh pr review --approve`, authenticated with that bot's **classic PAT**
+  scoped to **`public_repo` only**. (Fine-grained PATs are NOT usable here:
+  GitHub does not let them target repos where the account is an
+  outside/repository collaborator on another **user**'s (non-org) repo — the
+  fine-grained repo picker is empty for the bots **by design**, not
+  misconfiguration; §3.4b.) The PAT lives in
   1Password item `homelab-agent-reviewer-pat` in the SEPARATE vault
   `homelab-agent-reviewers`, readable ONLY by the SEPARATE service account
   `homelab-agent-reviewer-sa` (→ second sops secret `op_reviewer_sa_token`).
@@ -66,7 +72,7 @@ Why this shape:
 | **Temporary agent, pipe-only key**          | Every invocation: `op item get … \| ssh-add -` streams the private key straight into a throwaway `ssh-agent` on a `mktemp` socket; an EXIT/INT/TERM trap kills the agent and removes the dir. The plaintext key never touches disk and never enters a shell variable. The review lane follows the same discipline: the PAT flows `op` → a local variable → the child `gh` process's env (`GH_TOKEN=…`) only — never disk, never argv, never logs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **Owner lane untouched**                    | The lane runs `ssh -F /dev/null` with `ControlMaster=no`/`ControlPath=none` and `IdentitiesOnly=yes` + an explicit bot `IdentityFile`: it **cannot** touch the owner's `~/.ssh/config`, her nano key, or her ControlMaster sockets in `~/.ssh/sockets`. The nano lane keeps working exactly as before; this is additive.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **Git transport stays SSH**                 | No PAT/HTTPS path for git push/fetch. Same `git@github.com` remote, second identity. The review lane's PAT is an **API** credential (`gh pr review`), not git transport.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| **Review lane = approval-only PAT**         | The reviewer PAT carries `pull_requests: write` on `rae-hill/homelab` and **no contents permissions** — even a fully leaked review credential cannot push or merge code, only post reviews. The reviewer bot's repo role is Read/Triage: pushing is impossible for that account by GitHub's own ACL.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| **Review lane = approval-only PAT**         | The reviewer PAT is a **classic** PAT scoped to **`public_repo` ONLY** — explicitly NOT the full `repo` scope (which would grant private-repo write across the account). The reviewer bot's repo role is **Triage**: it can review/approve (approvals toward required-review counts are only reliably honored from triage+) but pushing code is impossible for that account by GitHub's own ACL — a leaked review credential cannot push or merge. Fine-grained PATs would be the tighter tool but GitHub does not support them for outside/repository collaborators on another user's (non-org) repo (§3.4b); long-term alternative = a GitHub App (owner backlog).                                                                                                                                                                                                                                                                                   |
 | **Two bots, two vaults, two SAs**           | Author (`rae-hill-bot`) and approver (`rae-hill-bot-reviewer`) are **structurally different GitHub accounts**, and their credentials sit in **separate 1Password vaults behind separate service accounts** (`homelab-agents` + `homelab-agent-bot-sa` vs `homelab-agent-reviewers` + `homelab-agent-reviewer-sa`). Deliberate requirement: one SA reaching both credentials would collapse the separation — a single leaked token must never yield both "push code" and "approve PR". Honest caveat: both sops token files are readable by the same unix user (jacob, 0400), so for a process already running as jacob the split is a **speed bump, not a wall** — the real gates are the harness ask-prompts on push/approve plus doctrine. What the split does buy: per-lane blast radius, independent rotation/revocation, and an unambiguous GitHub-side audit trail (author identity ≠ approving identity, backed by GitHub's self-approval ban). |
 | **Push and approve stay ask-gated**         | opencode permissions (`nix-config/modules/ai/ai-opencode/permissions.nix`) allowlist **only `agent-git commit`**. `agent-git push` and `agent-git approve` fall through to the `ask shell *` rule — every publish-lane write still prompts the owner (the human gate in AGENTS.md "Shared-repo git safety").                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
@@ -122,9 +128,11 @@ review lane (approve — no SSH, no temp agent; HTTPS API only, SEPARATE identit
     ▼
   gh pr review <pr> --repo rae-hill/homelab --approve --body "…"
     ▼
-  github.com ── review posted as rae-hill-bot-reviewer (Read/Triage role)
-              (fine-grained PAT: pull_requests:write ONLY — no contents perms,
-               so this credential can approve but never push/merge code;
+  github.com ── review posted as rae-hill-bot-reviewer (Triage role)
+              (CLASSIC PAT: public_repo scope ONLY — never full `repo`;
+               fine-grained PATs cannot target collaborator repos on another
+               user's repo (GitHub gap, §3.4b); Triage cannot push, so this
+               credential can approve but never push/merge code;
                author bot ≠ approver bot — GitHub's self-approval ban is
                structurally guaranteed, not policy-dependent)
 ```
@@ -213,37 +221,56 @@ denied to agents by policy). Copy-paste in order.
 The whole `approve` lane is pending this section. Until it exists,
 `agent-git approve` fails with a clear "OWNER SETUP PENDING" message and
 `agent-git doctor` reports the review lane as pending (WARN, not FAIL).
-Status (owner, 2026-12-11): account name **confirmed**, vault **created**,
-PAT item **being created**; invite/PAT/SA steps below as applicable.
+Status (owner, 2026-12-11): account name **confirmed**, **both bot accounts
+confirmed accepted as collaborators**, vault **created**, PAT item **being
+created**. ⚠ Discovered live: the **fine-grained** PAT repo picker is EMPTY
+for both bots — **by design, not misconfiguration** (GitHub gap, see b
+below); the review lane therefore uses a **classic** PAT.
 
-**a. Reviewer bot GitHub account — name CONFIRMED `rae-hill-bot-reviewer`**
-(a SECOND machine user, deliberately separate from `rae-hill-bot`):
+**a. Reviewer bot GitHub account — `rae-hill-bot-reviewer`** (a SECOND
+machine user, deliberately separate from `rae-hill-bot`):
 
 - GitHub account **`rae-hill-bot-reviewer`** (suggested display name "Violet
   Bot (Reviewer)"; suggested email **`violet-bot-reviewer@rae-hill.dev`**,
   verified — same pattern as §3.1).
-- As `rae-hill`: **rae-hill/homelab → Settings → Collaborators → Add people**
-  → invite `rae-hill-bot-reviewer` → role **Read** (Read or Triage — enough
-  to review PRs; **NOT Write**: this account must never be able to push).
-  Accept the invite as the reviewer bot.
+- Repo role: **Triage** — NOT Read: approvals toward required-review counts
+  are only reliably honored from **triage+**, and Triage still **cannot push
+  code**, so the separation of duties is preserved. (**Never Write.**) As
+  `rae-hill`: **rae-hill/homelab → Settings → Collaborators** → set/upgrade
+  `rae-hill-bot-reviewer` to **Triage** (invites already accepted ✅ — just
+  change the role dropdown if it was set to Read).
 - **2FA (recommended, both bots):** enable two-factor auth on
   `rae-hill-bot` AND `rae-hill-bot-reviewer`, storing the recovery codes in
-  1Password. The SSH and PAT lanes are **unaffected by 2FA** (fine-grained
-  PATs and SSH keys keep working); 2FA only hardens interactive account
-  access.
+  1Password. The SSH and PAT lanes are **unaffected by 2FA** (classic/fine-
+  grained PATs and SSH keys keep working); 2FA only hardens interactive
+  account access.
 
-**b. Create its fine-grained PAT — logged in AS `rae-hill-bot-reviewer`:**
+**b. Create its CLASSIC PAT — logged in AS `rae-hill-bot-reviewer`:**
 
-- **Settings → Developer settings → Fine-grained personal access tokens →
-  Generate new token** (under the reviewer bot's avatar → Settings — NOT the
-  owner's and NOT `rae-hill-bot`'s).
-- Token name: **`homelab-agent-git-approve`**; Expiration: per owner policy
-  (calendar-rotate; §5).
-- **Repository access: Only select repositories → `rae-hill/homelab`**.
-- **Permissions: Pull requests → Read and write. NOTHING else** — in
-  particular **no Contents permission** (the approval-only fence: this token
-  can review, never push/merge). Metadata: Read-only (forced).
-- **Generate token**, copy it NOW (starts with `github_pat_…`, shown once).
+> ⚠ **Why classic, not fine-grained (live-verified GitHub limitation):**
+> fine-grained PATs **cannot** be scoped to repos where the account is an
+> **outside/repository collaborator** on another **user**'s (non-org) repo —
+> documented GitHub gap ("Using fine-grained personal access token to
+> contribute to repositories where the user is an outside or repository
+> collaborator"); the fine-grained repo picker stays empty for both bots by
+> design. Classic PATs are the only path for collaborator write on public
+> repos not owned by the token's account. **Long-term alternative:** a
+> **GitHub App** (the docs-endorsed fix for the collaborator gap) — parked
+> as owner backlog, NOT built here.
+
+- **Settings → Developer settings → Tokens (classic) → Generate new token
+  (classic)** (under the reviewer bot's avatar → Settings — NOT the owner's
+  and NOT `rae-hill-bot`'s).
+- Note: **`homelab-agent-git-approve`**.
+- **Scopes: `public_repo` ONLY.** ⚠ **Do NOT tick the full `repo` scope** —
+  it would grant private-repo read/write across the whole account; the
+  approval lane needs nothing beyond `public_repo`. No other scopes.
+- **Expiration: REQUIRED — 90–365 days** (GitHub may enforce a maximum per
+  its current policy). Rotation (§5): generate a new token → update the
+  1Password item `homelab-agent-reviewer-pat` → delete the old token.
+  Nothing else changes — the script reads the item at runtime.
+- **Generate token**, copy it NOW (starts with `ghp_…` for classic tokens,
+  shown once).
 
 **c. Store it in 1Password — vault ALREADY CREATED (`homelab-agent-reviewers`):**
 
@@ -441,15 +468,18 @@ _Unverified_, which is the honest signal).
 **Reviewer PAT compromised / expiry rotation (review lane):**
 
 1. GitHub as `rae-hill-bot-reviewer` → Settings → Developer settings →
-   Fine-grained tokens → **revoke** the old `homelab-agent-git-approve` token
-   and **generate a new one** with the identical scope (`rae-hill/homelab`
-   only, Pull requests R/W, nothing else — §3.4b).
+   **Tokens (classic) → Generate new token (classic)**: note
+   `homelab-agent-git-approve`, scope **`public_repo` ONLY** (never full
+   `repo`), expiration **90–365 days** (§3.4b).
 2. 1Password → `homelab-agent-reviewers` → `homelab-agent-reviewer-pat` →
-   replace the credential field value.
-3. **Nothing else to do** — no sops re-encryption, no deploy, no repo change:
-   the script fetches the PAT from 1Password at every invocation. Confirm
+   replace the credential field value with the new token.
+3. **Delete/revoke the OLD token** on GitHub (after the item is updated —
+   order matters so the lane never references a dead token).
+4. **Nothing else changes** — no sops re-encryption, no deploy, no repo
+   change: the script reads the item at runtime, every invocation. Confirm
    with `agent-git doctor` (the review-lane gh-identity check exercises the
-   new token).
+   new token). On expiry the same flow applies (generate → update → delete);
+   GitHub also emails the account before a classic token expires.
 
 **Reviewer SA token compromised (review lane):**
 
@@ -471,27 +501,28 @@ owner's nano lane is unaffected either way.
 
 ## 6. Failure modes
 
-| Symptom                                                                                                | Cause / fix                                                                                                                                                                                                                                         |
-| ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agent-git: SA token file not readable: …/op_agent_sa_token`                                           | §3.5 not done (keys not added to `secrets/nixos.yaml`) or §3.7 not deployed. Check `git log -- nix-config/modules/ai/ai-opencode/secrets/nixos.yaml`, then HM-switch. Override path: `OP_AGENT_SA_TOKEN_FILE`.                                      |
-| HM switch fails: `secret op_agent_sa_token in …/nixos.yaml is not valid` (or `op_reviewer_sa_token …`) | This wiring was deployed BEFORE the §3.5 keys landed (sops-nix hard-fails on declared-but-missing keys; activation-only — eval/checks stay green). Recovery: owner adds both keys (`sops …/secrets/nixos.yaml`, §3.5), commits, re-runs the switch. |
-| `op item get failed … 401/403 / invalid service account token`                                         | SA token revoked, expired, or edited wrong (YAML re-typing — keep it quoted). Rotate per §5, re-encrypt, switch.                                                                                                                                    |
-| `op … isn't an item in the "homelab-agents" vault`                                                     | Item or vault renamed/deleted in 1Password (confirmed names: `homelab-agent-ssh-github-key` in `homelab-agents`). Restore them, or update the `OP_VAULT`/`OP_ITEM` constants + this doc (one-off runs: `AGENT_GIT_OP_ITEM` / `AGENT_GIT_OP_VAULT`). |
-| `jq … no field matching PRIVATE_KEY`                                                                   | Item is not an SSH-category keypair, or fields were renamed. Regenerate per §3.2 (the selector tries purpose → id → label, so stock 1Password SSH items always match).                                                                              |
-| `loading the bot private key into the temporary agent failed`                                          | Key carries a passphrase (must be empty — §3.2), or op returned an error page (check the printed `op:` lines). `op` unreachable (network/DNS) shows here too: 1Password must be up for the lane to work.                                            |
-| push: `Permission denied (publickey)`                                                                  | Pubkey not registered on the **bot** account as an **Authentication Key** (§3.3), registered on the wrong account, or bot lost repo access. The `agent-git doctor` github.com check shows which account the lane authenticates as.                  |
-| Commits show **Unverified** on GitHub                                                                  | Signing key not registered as **Signing Key** type (§3.3), or the author email is not verified on the bot account — it must be exactly `violet-bot@rae-hill.dev` (§3.1 step 2).                                                                     |
-| `ssh-keygen -Y sign failed` during commit                                                              | The temp agent died mid-run (OOM/kill) or `SSH_AUTH_SOCK` was overridden by the caller. Re-run; if persistent, `agent-git doctor`.                                                                                                                  |
-| approve: `reviewer SA token file missing/empty`                                                        | The review lane's sops secret (`op_reviewer_sa_token`) isn't deployed — OWNER SETUP PENDING (§3.4b SA creation + §3.5 sops + §3.7 switch), not a malfunction. doctor reports WARN/pending. One-off override: `OP_REVIEWER_SA_TOKEN_FILE`.           |
-| approve: `PAT item not found — OWNER SETUP STEP PENDING`                                               | The §3.4b PAT item (`homelab-agent-reviewer-pat` in vault `homelab-agent-reviewers`) doesn't exist yet — owner setup step pending, not a malfunction. `agent-git doctor` reports it as WARN/pending, not FAIL.                                      |
-| approve: `gh pr review failed` with 401 / `Bad credentials`                                            | Reviewer PAT expired or revoked → rotate per §5 (revoke + regenerate as `rae-hill-bot-reviewer`, update the 1Password item; no redeploy needed).                                                                                                    |
-| approve: 403 `Resource not accessible by personal access token`                                        | PAT scope wrong (needs Pull requests **Read and write** on `rae-hill/homelab` — §3.4b), the reviewer bot hasn't accepted its collaborator invite (Read/Triage role), or the PR number doesn't exist in that repo.                                   |
-| approve: `Can not approve your own pull request`                                                       | The stored PAT belongs to the PR's author (e.g. `rae-hill`'s or `rae-hill-bot`'s token ended up in `homelab-agent-reviewer-pat`). doctor's review-lane gh-identity check (`gh api user` → must be `rae-hill-bot-reviewer`) catches the mix-up.      |
-| doctor: `gh authenticated as '<other>', expected 'rae-hill-bot-reviewer'`                              | Wrong PAT stored in `homelab-agent-reviewer-pat` (must be the REVIEWER bot's fine-grained PAT — separation of duties). Replace it per §3.4b.                                                                                                        |
-| doctor: `reviewer PAT fetch failed … 401/403`                                                          | Reviewer SA token revoked/expired, or `homelab-agent-reviewer-sa` lacks read access to `homelab-agent-reviewers` (it must NOT have access to `homelab-agents`, and vice versa — §3.4c). Rotate per §5.                                              |
-| Lane hangs on first push from a fresh machine                                                          | Host-key pinning prompt — the lane uses `StrictHostKeyChecking=accept-new`, so this should not happen; if it does, `ssh -T git@github.com` once via the owner lane to pin github.com in `~/.ssh/known_hosts`.                                       |
-| Stale agents / temp dirs after a `kill -9` of the script                                               | The trap can't run under SIGKILL. Clean up: `pkill -f 'ssh-agent -a /tmp/agent-git'` and `rm -rf /tmp/agent-git.*`. (Normal exits — including Ctrl-C and errors — always clean up; verified.)                                                       |
-| Owner's nano lane misbehaves after using agent-git                                                     | Should be impossible by construction (`-F /dev/null`, own socket, no ControlMaster use). If seen, treat as a bug: capture `GIT_SSH_COMMAND`/`SSH_AUTH_SOCK` from the failing shell and report — do not "fix" by editing the owner's ssh config.     |
+| Symptom                                                                                                | Cause / fix                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent-git: SA token file not readable: …/op_agent_sa_token`                                           | §3.5 not done (keys not added to `secrets/nixos.yaml`) or §3.7 not deployed. Check `git log -- nix-config/modules/ai/ai-opencode/secrets/nixos.yaml`, then HM-switch. Override path: `OP_AGENT_SA_TOKEN_FILE`.                                                        |
+| HM switch fails: `secret op_agent_sa_token in …/nixos.yaml is not valid` (or `op_reviewer_sa_token …`) | This wiring was deployed BEFORE the §3.5 keys landed (sops-nix hard-fails on declared-but-missing keys; activation-only — eval/checks stay green). Recovery: owner adds both keys (`sops …/secrets/nixos.yaml`, §3.5), commits, re-runs the switch.                   |
+| `op item get failed … 401/403 / invalid service account token`                                         | SA token revoked, expired, or edited wrong (YAML re-typing — keep it quoted). Rotate per §5, re-encrypt, switch.                                                                                                                                                      |
+| `op … isn't an item in the "homelab-agents" vault`                                                     | Item or vault renamed/deleted in 1Password (confirmed names: `homelab-agent-ssh-github-key` in `homelab-agents`). Restore them, or update the `OP_VAULT`/`OP_ITEM` constants + this doc (one-off runs: `AGENT_GIT_OP_ITEM` / `AGENT_GIT_OP_VAULT`).                   |
+| `jq … no field matching PRIVATE_KEY`                                                                   | Item is not an SSH-category keypair, or fields were renamed. Regenerate per §3.2 (the selector tries purpose → id → label, so stock 1Password SSH items always match).                                                                                                |
+| `loading the bot private key into the temporary agent failed`                                          | Key carries a passphrase (must be empty — §3.2), or op returned an error page (check the printed `op:` lines). `op` unreachable (network/DNS) shows here too: 1Password must be up for the lane to work.                                                              |
+| push: `Permission denied (publickey)`                                                                  | Pubkey not registered on the **bot** account as an **Authentication Key** (§3.3), registered on the wrong account, or bot lost repo access. The `agent-git doctor` github.com check shows which account the lane authenticates as.                                    |
+| Commits show **Unverified** on GitHub                                                                  | Signing key not registered as **Signing Key** type (§3.3), or the author email is not verified on the bot account — it must be exactly `violet-bot@rae-hill.dev` (§3.1 step 2).                                                                                       |
+| `ssh-keygen -Y sign failed` during commit                                                              | The temp agent died mid-run (OOM/kill) or `SSH_AUTH_SOCK` was overridden by the caller. Re-run; if persistent, `agent-git doctor`.                                                                                                                                    |
+| approve: `reviewer SA token file missing/empty`                                                        | The review lane's sops secret (`op_reviewer_sa_token`) isn't deployed — OWNER SETUP PENDING (§3.4b SA creation + §3.5 sops + §3.7 switch), not a malfunction. doctor reports WARN/pending. One-off override: `OP_REVIEWER_SA_TOKEN_FILE`.                             |
+| approve: `PAT item not found — OWNER SETUP STEP PENDING`                                               | The §3.4b PAT item (`homelab-agent-reviewer-pat` in vault `homelab-agent-reviewers`) doesn't exist yet — owner setup step pending, not a malfunction. `agent-git doctor` reports it as WARN/pending, not FAIL.                                                        |
+| approve: `gh pr review failed` with 401 / `Bad credentials`                                            | Reviewer PAT expired or revoked → rotate per §5 (revoke + regenerate as `rae-hill-bot-reviewer`, update the 1Password item; no redeploy needed).                                                                                                                      |
+| approve: 403 `Resource not accessible by personal access token`                                        | Classic PAT missing the **`public_repo`** scope (or wrongly generated with full `repo` — regenerate per §3.4b), the reviewer bot's collaborator role is below Triage, or the PR number doesn't exist in that repo.                                                    |
+| approve: `Can not approve your own pull request`                                                       | The stored PAT belongs to the PR's author (e.g. `rae-hill`'s or `rae-hill-bot`'s token ended up in `homelab-agent-reviewer-pat`). doctor's review-lane gh-identity check (`gh api user` → must be `rae-hill-bot-reviewer`) catches the mix-up.                        |
+| doctor: `gh authenticated as '<other>', expected 'rae-hill-bot-reviewer'`                              | Wrong PAT stored in `homelab-agent-reviewer-pat` (must be the REVIEWER bot's classic PAT — separation of duties). Replace it per §3.4b.                                                                                                                               |
+| Fine-grained PAT repo picker is empty for a bot                                                        | Not a misconfiguration — documented GitHub gap: fine-grained PATs cannot target repos where the account is an outside/repository collaborator on another USER's (non-org) repo. Use the classic PAT flow (§3.4b); long-term alternative = GitHub App (owner backlog). |
+| doctor: `reviewer PAT fetch failed … 401/403`                                                          | Reviewer SA token revoked/expired, or `homelab-agent-reviewer-sa` lacks read access to `homelab-agent-reviewers` (it must NOT have access to `homelab-agents`, and vice versa — §3.4c). Rotate per §5.                                                                |
+| Lane hangs on first push from a fresh machine                                                          | Host-key pinning prompt — the lane uses `StrictHostKeyChecking=accept-new`, so this should not happen; if it does, `ssh -T git@github.com` once via the owner lane to pin github.com in `~/.ssh/known_hosts`.                                                         |
+| Stale agents / temp dirs after a `kill -9` of the script                                               | The trap can't run under SIGKILL. Clean up: `pkill -f 'ssh-agent -a /tmp/agent-git'` and `rm -rf /tmp/agent-git.*`. (Normal exits — including Ctrl-C and errors — always clean up; verified.)                                                                         |
+| Owner's nano lane misbehaves after using agent-git                                                     | Should be impossible by construction (`-F /dev/null`, own socket, no ControlMaster use). If seen, treat as a bug: capture `GIT_SSH_COMMAND`/`SSH_AUTH_SOCK` from the failing shell and report — do not "fix" by editing the owner's ssh config.                       |
 
 ## 7. Attribution (read this before trusting a bot commit)
 

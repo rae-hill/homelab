@@ -11,8 +11,10 @@
 #   agent-git approve <pr> [--body <text>]
 #                                gh pr review --approve as the REVIEWER bot
 #                                (rae-hill-bot-reviewer), using its
-#                                1Password-held fine-grained PAT (approval-only
-#                                scope: pull_requests:write, NO contents perms)
+#                                1Password-held CLASSIC PAT (scope: public_repo
+#                                ONLY — approval-only, it cannot push private
+#                                repo code; see runbook §3.4b for why NOT
+#                                fine-grained)
 #   agent-git doctor             diagnostics for BOTH lanes (pass/fail output)
 #
 # Purpose: agents can publish when the owner is NOT home to touch her YubiKey
@@ -32,7 +34,7 @@
 # REVIEW lane (approve) — rae-hill-bot-reviewer, API-only (no SSH, no agent):
 #   1. Reads the SECOND SA token (homelab-agent-reviewer-sa) from the
 #      sops-nix-deployed secret op_reviewer_sa_token;
-#   2. `op item get` fetches the reviewer's fine-grained PAT (vault
+#   2. `op item get` fetches the reviewer's classic PAT (vault
 #      `homelab-agent-reviewers`, item `homelab-agent-reviewer-pat`);
 #   3. The PAT flows into the child gh process's env ONLY (GH_TOKEN=… gh …) —
 #      never disk, never argv, never this shell's exported env.
@@ -80,10 +82,16 @@ OP_ITEM="${AGENT_GIT_OP_ITEM:-homelab-agent-ssh-github-key}"
 # ─────────────────────────────────────────────────────────────────────────────
 # REVIEW-LANE NAMES — ⚠ OWNER SETUP PENDING (runbook §3.4b): second bot
 # account `rae-hill-bot-reviewer` (suggested email
-# violet-bot-reviewer@rae-hill.dev), GitHub collaborator role Read/Triage on
-# rae-hill/homelab (CANNOT push). Credential: fine-grained PAT with
-# pull_requests:write ONLY (no contents perms — approval-only), stored in the
-# SEPARATE vault `homelab-agent-reviewers`, readable ONLY by the SEPARATE SA
+# violet-bot-reviewer@rae-hill.dev), GitHub collaborator role TRIAGE on
+# rae-hill/homelab (approvals toward required-review counts are only reliably
+# honored from triage+; Triage still CANNOT push code). Credential: a CLASSIC
+# PAT scoped to **public_repo ONLY** (never full `repo`) — fine-grained PATs
+# CANNOT be scoped to repos where the account is an outside/repository
+# collaborator on another USER's (non-org) repo (documented GitHub gap; the
+# fine-grained repo picker is empty for the bots BY DESIGN — runbook §3.4b).
+# The script treats the token as an opaque GH_TOKEN value (works identically
+# classic or fine-grained). Stored in the SEPARATE vault
+# `homelab-agent-reviewers`, readable ONLY by the SEPARATE SA
 # `homelab-agent-reviewer-sa`. Until the pieces exist, `agent-git approve`
 # fails with a clear "pending owner setup" message and doctor reports the
 # review lane as pending (WARN, not FAIL).
@@ -185,7 +193,7 @@ subcommands:
                              approve a PR as the REVIEWER bot
                              rae-hill-bot-reviewer via `gh pr review
                              --approve`, using its 1Password-held
-                             approval-only fine-grained PAT (separate vault +
+                             approval-only classic PAT (separate vault +
                              SA; ask-gated in the harness)
   doctor                     diagnostics for BOTH lanes (token files, op CLI,
                              SA auth, agent round-trip, github.com SSH lane
@@ -240,7 +248,8 @@ op_field() {
     '
 }
 
-# Fetch the REVIEW lane's fine-grained GitHub PAT (reviewer SA token file →
+# Fetch the REVIEW lane's GitHub PAT (classic, public_repo scope; the script
+# treats it as an opaque value — reviewer SA token file →
 # vault $REVIEW_OP_VAULT → item $REVIEW_OP_ITEM_PAT) and print its value on
 # stdout. Callers keep it in a local variable / the child gh process's env
 # ONLY — never on disk, never in logs. The owner may store the PAT under any
@@ -438,8 +447,8 @@ agent-git: OP_REVIEWER_SA_TOKEN_FILE=<file>."
     if grep -q "isn't an item" "$ERR_FILE"; then
       die "PAT item not found — OWNER SETUP STEP PENDING: 1Password item
 agent-git: '$REVIEW_OP_ITEM_PAT' does not exist in vault '$REVIEW_OP_VAULT'.
-agent-git: Create the reviewer bot's fine-grained PAT and store it there per
-agent-git: $RUNBOOK §3.4b."
+agent-git: Create the reviewer bot's classic PAT (public_repo scope) and
+agent-git: store it there per $RUNBOOK §3.4b."
     fi
     echo "agent-git: fetching the reviewer PAT from 1Password failed (vault=$REVIEW_OP_VAULT item=$REVIEW_OP_ITEM_PAT):" >&2
     sed 's/^/agent-git:   /' "$ERR_FILE" >&2
@@ -455,10 +464,10 @@ agent-git: homelab-agent-reviewer-sa), vault/item renamed, network (see $RUNBOOK
   # argv, never disk, never this shell's exported env).
   if ! GH_TOKEN="$pat" gh pr review "$pr" --repo "$REPO" --approve --body "$body"; then
     pat=""
-    die "gh pr review failed — check: PAT not expired/revoked (401), PAT has
-agent-git: pull_requests:write on $REPO (403 'Resource not accessible'), PR #$pr
-agent-git: exists, the reviewer bot accepted its collaborator invite (Read/
-agent-git: Triage), and the PAT is the REVIEWER bot's — GitHub forbids
+    die "gh pr review failed — check: PAT not expired/revoked (401), classic
+agent-git: PAT has public_repo scope on $REPO (403 'Resource not accessible'),
+agent-git: PR #$pr exists, the reviewer bot accepted its collaborator invite
+agent-git: (Triage role), and the PAT is the REVIEWER bot's — GitHub forbids
 agent-git: approving a PR authored by the same account. See $RUNBOOK §6."
   fi
   pat=""

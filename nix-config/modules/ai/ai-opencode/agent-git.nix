@@ -12,7 +12,9 @@
 #   * op_reviewer_sa_token — REVIEW lane: token of a SECOND service account
 #     (`homelab-agent-reviewer-sa`, read-only ONLY on the separate vault
 #     `homelab-agent-reviewers`); the agent fetches the approval-only
-#     fine-grained PAT of the reviewer bot (rae-hill-bot-reviewer) with it.
+#     CLASSIC PAT (public_repo scope only — fine-grained PATs cannot target
+#     collaborator repos on another user's repo; runbook §3.4b) of the
+#     reviewer bot (rae-hill-bot-reviewer) with it.
 #     Two vaults / two SAs are a DELIBERATE REQUIREMENT: one SA reaching
 #     both credentials would collapse the author/approver separation
 #     (runbook §1).
