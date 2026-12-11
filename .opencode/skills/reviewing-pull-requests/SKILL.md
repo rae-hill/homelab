@@ -7,8 +7,9 @@ description: Reviewing a GitHub pull request for this repo — either a human-op
 
 `origin/main` is the source of truth; code lands ONLY via GitHub PR, rebased-merged
 by a **Controller** agent (top-level T3 thread) after a delegated review passes
-(owner-approved doctrine, 2026-12). The Controller delegates review to a STRONGER
-model — today `openrouter/qwen/qwen4-max`.
+(owner-approved doctrine — the 2026-12-11 "Controller merges, ask-gated" decision,
+substantiated in `docs/triage/README.md` item 9). The Controller delegates review to
+a STRONGER model — today `openrouter/qwen/qwen4-max`.
 
 ## Who uses this / two invocation modes
 
