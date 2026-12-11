@@ -132,7 +132,11 @@ park finished work promptly.
 - **Primary git transport = SSH + YubiKey** (owner decision 2026-12-10,
   re-affirmed at review round 1 on 2026-12-11 — `docs/triage/README.md`
   item 1): `origin` is `git@github.com:rae-hill/homelab.git` in the primary
-  checkout AND every worktree, and `gh`'s git-protocol is `ssh`.
+  checkout AND every worktree, so pushes/fetches ride SSH regardless of any
+  `gh` setting. (`gh config get git_protocol` still reports `https` in
+  `~/.config/gh/config.yml`; it SHOULD be `ssh` — owner flip pending as of
+  2026-12-11. The setting only affects URLs `gh` itself constructs, e.g.
+  `gh repo clone`, not `origin`.)
   Pushes/fetches authenticate with the **touch-required** auth key
   `id_ed25519_sk_nano_auth` (`docs/nano-yubikey-ssh-enrollment.md` §7–§8):
   the owner physically touches the nano to open a **15-minute ControlMaster
