@@ -1,0 +1,310 @@
+# agent-git — the 1Password SSH Lane for Headless Agent Commits/Pushes
+
+> Status: **wiring landed, provisioning pending** (2026-12-11). Owner decisions
+> are settled (Violet, 2026-12-11): dedicated GitHub machine user, 1Password
+> service-account token in sops, per-invocation temporary ssh-agent, human
+> (nano) lane untouched. The bot's GitHub username + verified email are **not
+> yet chosen** — `scripts/agent-git.sh` carries clearly-marked placeholder
+> constants (§2) and refuses to commit until they are confirmed.
+
+## 1. Purpose + threat model
+
+Agents working this repo commit over the owner's YubiKey 5C Nano lane
+(`docs/nano-yubikey-ssh-enrollment.md`): commit signing is headless (no-touch
+key + PIN via askpass), but **GitHub SSH auth needs a physical touch per new
+connection**, amortized by a 15-minute ControlMaster window. When the owner is
+not home, agents cannot push. This lane fixes exactly that:
+
+- `scripts/agent-git.sh` (devshell: `agent-git`) commits **and pushes** as a
+  **dedicated GitHub machine user (bot)** using an ed25519 SSH keypair that
+  lives in **1Password** (vault `homelab-agents`, item `agent-ssh-key`).
+- A **1Password service-account (SA) token** — read-only on that one vault —
+  is the only credential at rest on the workstation, deployed by sops-nix
+  (`op_agent_sa_token`, 0400, `~/.config/sops-nix/secrets/`, the same landing
+  spot as `ssh_sk_pin`).
+
+Why this shape:
+
+| Decision                                    | Rationale                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Bot machine user, not the owner account** | Blast-radius separation: a leaked lane can write to `rae-hill/homelab` only, as an identity that is visibly _not_ the owner. The owner's account compromise stays catastrophic-class, so its keys stay on hardware. Attribution stays honest: bot-authored commits + `Agent-*` trailers (§7).                            |
+| **SA token in sops, key in 1Password**      | 1Password is the key's single source of truth: rotation/revocation happens in one place, the **private key never lands in git** (not even encrypted), and the SA token is independently revocable without touching the key. The token grants _read_ on _one vault_.                                                      |
+| **Temporary agent, pipe-only key**          | Every invocation: `op item get …                                                                                                                                                                                                                                                                                         |
+| **Owner lane untouched**                    | The lane runs `ssh -F /dev/null` with `ControlMaster=no`/`ControlPath=none` and `IdentitiesOnly=yes` + an explicit bot `IdentityFile`: it **cannot** touch the owner's `~/.ssh/config`, her nano key, or her ControlMaster sockets in `~/.ssh/sockets`. The nano lane keeps working exactly as before; this is additive. |
+| **Transport stays SSH**                     | No PAT/HTTPS push path is introduced. Same `git@github.com` remote, second identity.                                                                                                                                                                                                                                     |
+| **Push stays ask-gated**                    | opencode permissions (`nix-config/modules/ai/ai-opencode/permissions.nix`) allowlist **only `agent-git commit`**. `agent-git push` falls through to the `ask shell *` rule — every push still prompts the owner (the human gate in AGENTS.md "Shared-repo git safety").                                                  |
+
+Residual risk, stated plainly: the SA token file is jacob-readable (0400), so
+anything already running **as jacob** could fetch the bot key and push
+directly, bypassing the harness ask-gate (e.g. a raw `ssh`/`git` invocation
+outside opencode). The fences against that are the bot's scope (one repo,
+write), GitHub-side branch protection on `main` (PR-only landing per house
+doctrine), and auditability (`Agent-*` trailers + GitHub's bot-account audit
+log). The ask-gate protects against _accidental/unattended_ agent pushes, not
+against a fully hostile same-user process — same trust model as the nano lane's
+PIN file.
+
+## 2. Architecture + identity constants
+
+```
+agent shell (opencode / T3 worker, runs as jacob@nixos)
+  │
+  │  agent-git commit -m "…"          agent-git push -u origin HEAD   ← ASK-GATED
+  ▼                                                                    (permissions.nix)
+scripts/agent-git.sh   (devshell command `agent-git`)
+  │
+  ├─ 1. reads SA token ◄── ~/.config/sops-nix/secrets/op_agent_sa_token
+  │                          (sops-nix HM secret, 0400; declared in
+  │                           nix-config/modules/ai/ai-opencode/agent-git.nix)
+  ├─ 2. OP_SERVICE_ACCOUNT_TOKEN=… op item get agent-ssh-key \
+  │        --vault homelab-agents --format json --reveal
+  │        (1Password = source of truth for the keypair; SA = read-only)
+  ├─ 3. private key ── op | jq | ssh-add - ──► TEMPORARY ssh-agent
+  │        public  key ─────────────────────►  $tmp/agent-git.XXXX/bot.pub
+  │        (mktemp socket; trap kills agent + removes dir on exit)
+  ▼
+git -c user.name=BOT -c user.email=BOT -c gpg.format=ssh
+    -c user.signingkey=$tmp/bot.pub -c commit.gpgsign=true
+    commit --no-verify …
+git push …   (GIT_SSH_COMMAND: ssh -F /dev/null -o IdentityAgent=$tmp/sock
+              -o IdentityFile=$tmp/bot.pub -o IdentitiesOnly=yes
+              -o ControlMaster=no -o ControlPath=none
+              -o StrictHostKeyChecking=accept-new)
+  ▼
+github.com ── authenticates + verifies as the BOT machine user
+              (collaborator: Write on rae-hill/homelab, nothing else)
+```
+
+Identity constants live at the top of `scripts/agent-git.sh` (env overrides
+`AGENT_GIT_BOT_USER` / `AGENT_GIT_BOT_EMAIL` exist for testing before the file
+is edited):
+
+```sh
+BOT_USER="${AGENT_GIT_BOT_USER:-violet-agents-bot}"   # ⚠ PLACEHOLDER — owner confirms
+BOT_EMAIL="${AGENT_GIT_BOT_EMAIL:-TODO-owner-confirms}" # ⚠ PLACEHOLDER — owner confirms
+```
+
+`agent-git commit` **refuses to run** while `BOT_EMAIL` is the placeholder.
+`BOT_EMAIL` must be an email **verified on the bot account** — the legacy
+`<username>@users.noreply.github.com` form counts and avoids exposing a real
+inbox.
+
+## 3. ONE-TIME OWNER SETUP
+
+All steps are owner-only (browser + 1Password + `sops`; sops and sudo are
+denied to agents by policy). Copy-paste in order.
+
+### 3.1 Create the bot GitHub account
+
+1. Sign out of `rae-hill` (or use a private window) and create a **second
+   GitHub account** — the machine user, e.g. `violet-agents-bot`. GitHub's
+   terms permit machine-user accounts for automation. Verify its email
+   (a throwaway inbox works; you will use the noreply form for git anyway).
+2. Note the **legacy noreply email**: `violet-agents-bot@users.noreply.github.com`
+   (visible under the bot's Settings → Emails → "Keep my email addresses
+   private"). This is `BOT_EMAIL`.
+3. As `rae-hill`: **rae-hill/homelab → Settings → Collaborators → Add people**
+   → invite the bot → role **Write**. Nothing more (no admin, no org access).
+
+### 3.2 Create the 1Password vault + SSH key item
+
+4. In 1Password (owner account): create vault **`homelab-agents`**.
+5. In that vault: **New Item → SSH Key** (category `SSH`), title
+   **`agent-ssh-key`**, key type **ed25519**, **Generate** the keypair (leave
+   the passphrase **empty** — the SA must fetch it headless). The item ends up
+   with `private key` / `public key` fields.
+6. Copy the item's **public key** (`ssh-ed25519 AAAA…`).
+
+### 3.3 Register the pubkey on the bot account (BOTH key types)
+
+7. As the bot: **Settings → SSH and GPG keys → New SSH key**, paste the public
+   key, Key type **Authentication Key**, title `homelab agent-git lane`.
+8. **Repeat** with the SAME public key, Key type **Signing Key**, title
+   `homelab agent-git signing`. (Same two-registration pattern as the nano
+   runbook §5: authentication makes pushes work; signing makes commits show
+   the **Verified** badge.)
+
+### 3.4 Create the service account (read-only)
+
+9. 1Password → **Developer → Service Accounts** (or
+   <https://my.1password.com/developer-tools/infrastructure-secrets>) →
+   **New Service Account**, name `homelab-agent-git`.
+10. Grant access to **`homelab-agents` only**, permission **Read Items**
+    (NOT "Manage vault", NOT write). No other vaults.
+11. Copy the token (starts with `ops_…`, shown once). Set an expiry if your
+    plan supports it and diarize the rotation (§5).
+
+### 3.5 Encrypt the token into the repo (sops — owner only)
+
+12. In the PRIMARY checkout (or this PR's branch, before merge):
+
+```sh
+cd ~/git/homelab
+sops nix-config/modules/ai/ai-opencode/secrets/agent-git.yaml
+```
+
+New file — sops picks recipients from the root `.sops.yaml` (creation rule
+`secrets/([^/]+/)?[^/]+\.(yaml|json|env|ini)$` matches this path; encrypts to
+all six host age keys). The file contents must be exactly one key — **the
+value MUST be a quoted string**: unquoted scalars are typed by YAML
+(`type:int` has bitten this repo twice — a leading `ops_` is safe today, but
+quote it so a future token format can't regress):
+
+```yaml
+op_agent_sa_token: "ops_PASTE-THE-SERVICE-ACCOUNT-TOKEN-HERE"
+```
+
+13. Save, then commit the ciphertext (safe for git):
+
+```sh
+git add nix-config/modules/ai/ai-opencode/secrets/agent-git.yaml
+git commit --no-verify -m "chore(secrets): add agent-git 1Password SA token (encrypted)"
+```
+
+Committing the file flips the `builtins.pathExists` gate in
+`nix-config/modules/ai/ai-opencode/agent-git.nix` — the sops declaration
+becomes active on the next eval. **Until this file is committed, the wiring in
+this PR is inert by design** (everything builds and evaluates green; the lane
+just reports "SA token file not readable").
+
+### 3.6 Confirm the bot identity constants
+
+14. Edit `scripts/agent-git.sh`: replace `violet-agents-bot` and
+    `TODO-owner-confirms` with the real bot username and its verified
+    (noreply) email — or, to test first:
+    `AGENT_GIT_BOT_USER=… AGENT_GIT_BOT_EMAIL=… agent-git doctor`. Commit the
+    constant change (`chore(agent-git): confirm bot identity constants`).
+
+### 3.7 Deploy the token file + verify
+
+15. On the workstation (owner/Controller only — deploys are restricted):
+    `deploy nixos` (or a jacob-only `home-manager switch` on the flake's
+    `jacob@nixos`), then:
+
+```sh
+ls -l ~/.config/sops-nix/secrets/op_agent_sa_token   # -r-------- jacob (0400)
+zsh -c 'echo $OP_AGENT_SA_TOKEN_FILE'                # → the same path
+agent-git doctor                                     # → ALL PASS (§4)
+```
+
+`agent-git doctor` checks, in order: required commands, token file,
+placeholder constants (WARN), SA auth + vault/item reachability, key fields
+non-empty, temp-agent round-trip (fingerprint match), and `ssh -T
+git@github.com` over the lane reporting `Hi <BOT_USER>!`.
+
+16. Smoke test end-to-end (scratch branch, then delete it):
+
+```sh
+git switch -c scratch/agent-git-smoke
+echo ok > /dev/null
+agent-git commit --allow-empty -m "chore(agent-git): lane smoke test" \
+  -m "Agent-Model: owner-manual"
+agent-git push -u origin scratch/agent-git-smoke   # ask-prompt expected under an agent harness
+# → GitHub: commit authored BY the bot, "Verified" badge, signature = bot signing key
+git push origin --delete scratch/agent-git-smoke   # (owner lane)
+```
+
+17. Optional: `secrets-check nixos --scope opencode` now resolves
+    `op_agent_sa_token` (it reports it missing until step 13 lands).
+
+## 4. Agent usage
+
+Workers/Controllers keep following AGENTS.md ("Commits", "Shared-repo git
+safety") — this lane changes _how_ the git plumbing authenticates, not the
+doctrine (workers still never push; Controllers still gate on reviews).
+
+```sh
+# Commit (allowlisted — no ask-prompt). All git-commit args pass through;
+# identity + signing are injected per-invocation via `git -c` (repo/user
+# config is never mutated). Always add the Agent-Model trailer yourself:
+agent-git commit -m "feat(x): …" -m "Agent-Model: <provider>/<model>"
+agent-git commit -a --no-edit          # amend-style flows work too
+
+# Push (ASK-GATED — the owner sees a prompt; that is deliberate):
+agent-git push -u origin feat/my-branch
+
+# Diagnostics (anytime; read-only):
+agent-git doctor
+```
+
+Without the devshell, call the file directly: `scripts/agent-git.sh commit …`
+(both spellings are allowlisted for commit; push asks either way).
+
+Expected harness behavior: `agent-git commit` runs silently-approved;
+`agent-git push` raises the opencode/T3 ask-prompt (rule `ask shell *` —
+nothing allowlists push). If a worker needs a push, it stops and reports per
+the worker contract; the Controller/owner decides.
+
+## 5. Rotation + revocation
+
+Neither procedure requires any git-history change — signatures on old commits
+keep verifying while the old signing key stays registered on the bot account;
+remove it only if the key itself is compromised (old commits then show
+_Unverified_, which is the honest signal).
+
+**SA token compromised / expiry rotation:**
+
+1. 1Password → Service Accounts → `homelab-agent-git` → **rotate/regenerate**
+   the token (the old token dies immediately).
+2. Owner: `sops nix-config/modules/ai/ai-opencode/secrets/agent-git.yaml`,
+   replace the quoted value, save, commit the ciphertext.
+3. `deploy nixos` (or HM switch) → `agent-git doctor` → ALL PASS.
+
+**Bot SSH key compromised:**
+
+1. 1Password → `homelab-agents` → `agent-ssh-key` → **regenerate the
+   keypair** (or delete the item and recreate it with the same name — the
+   script resolves by name).
+2. Bot account → Settings → SSH and GPG keys → **delete the OLD key's two
+   registrations** (Authentication + Signing), add the NEW public key as both
+   types (§3.3).
+3. Nothing to redeploy — the next `agent-git` invocation fetches the new key.
+   Confirm with `agent-git doctor`.
+
+**Full lane kill-switch (emergency):** revoke the SA token (1) — the lane dies
+instantly at the `op item get` step; or remove the bot's repo access entirely
+(GitHub → Collaborators → remove) — pushes die at GitHub. The owner's nano
+lane is unaffected either way.
+
+## 6. Failure modes
+
+| Symptom                                                        | Cause / fix                                                                                                                                                                                                                                     |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent-git: SA token file not readable: …/op_agent_sa_token`   | §3.5 not done (encrypted yaml uncommitted) or §3.7 not deployed. Check `git log -- nix-config/modules/ai/ai-opencode/secrets/agent-git.yaml`, then HM-switch. Override path: `OP_AGENT_SA_TOKEN_FILE`.                                          |
+| `op item get failed … 401/403 / invalid service account token` | SA token revoked, expired, or edited wrong (YAML re-typing — keep it quoted). Rotate per §5, re-encrypt, switch.                                                                                                                                |
+| `op … isn't an item in the "homelab-agents" vault`             | Item or vault renamed/deleted. Restore the names (`agent-ssh-key` / `homelab-agents`) or set `AGENT_GIT_OP_ITEM` / `AGENT_GIT_OP_VAULT` and update the script constants + this doc.                                                             |
+| `jq … no field matching PRIVATE_KEY`                           | Item is not an SSH-category keypair, or fields were renamed. Regenerate as §3.2 step 5 (the selector tries purpose → id → label, so stock 1Password SSH items always match).                                                                    |
+| `loading the bot private key into the temporary agent failed`  | Key carries a passphrase (must be empty — §3.2 step 5), or op returned an error page (check the printed `op:` lines). `op` unreachable (network/DNS) shows here too: 1Password must be up for the lane to work.                                 |
+| `BOT_EMAIL is still the placeholder`                           | §3.6 not done. Edit the constants or export `AGENT_GIT_BOT_USER` / `AGENT_GIT_BOT_EMAIL`.                                                                                                                                                       |
+| push: `Permission denied (publickey)`                          | Pubkey not registered on the **bot** account as an **Authentication Key** (§3.3 step 7), registered on the wrong account, or bot lost repo access. `agent-git doctor` step 5 shows which account the lane authenticates as.                     |
+| Commits show **Unverified** on GitHub                          | Signing key not registered as **Signing Key** type (§3.3 step 8), or `BOT_EMAIL` is not a verified email on the bot account (use the noreply form, §3.1 step 2).                                                                                |
+| `ssh-keygen -Y sign failed` during commit                      | The temp agent died mid-run (OOM/kill) or `SSH_AUTH_SOCK` was overridden by the caller. Re-run; if persistent, `agent-git doctor`.                                                                                                              |
+| Lane hangs on first push from a fresh machine                  | Host-key pinning prompt — the lane uses `StrictHostKeyChecking=accept-new`, so this should not happen; if it does, `ssh -T git@github.com` once via the owner lane to pin github.com in `~/.ssh/known_hosts`.                                   |
+| Stale agents / temp dirs after a `kill -9` of the script       | The trap can't run under SIGKILL. Clean up: `pkill -f 'ssh-agent -a /tmp/agent-git'` and `rm -rf /tmp/agent-git.*`. (Normal exits — including Ctrl-C and errors — always clean up; verified.)                                                   |
+| Owner's nano lane misbehaves after using agent-git             | Should be impossible by construction (`-F /dev/null`, own socket, no ControlMaster use). If seen, treat as a bug: capture `GIT_SSH_COMMAND`/`SSH_AUTH_SOCK` from the failing shell and report — do not "fix" by editing the owner's ssh config. |
+
+## 7. Attribution (read this before trusting a bot commit)
+
+Commits made through this lane are **authored and committed by the bot**
+(`user.name`/`user.email` = bot identity) and carry the bot's **Verified**
+badge — GitHub attributes them to the machine user, _not_ to the owner and
+_not_ to the model that wrote them. The real actor attribution stays in the
+trailers: husky's `prepare-commit-msg` appends `Agent-Tool` /
+`Agent-Session` / `Agent-Host` (it runs even under `--no-verify`), and agents
+must supply `Agent-Model: <provider>/<model>` in the message themselves
+(AGENTS.md "Commits"). Controllers verify trailers before merge — a bot
+commit without `Agent-*` trailers is a process failure; surface it.
+
+The owner's own commits (nano lane, `Jacob Alford <violet@rae-hill.dev>`) are
+untouched and remain the visually distinct human identity in history.
+
+## 8. File map
+
+| Piece                      | Where                                                                                                                                                   |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lane script                | `scripts/agent-git.sh` (devshell command `agent-git` in `flake.nix`; ShellCheck-gated via `flake.lintedShellScripts`)                                   |
+| HM sops secret declaration | `nix-config/modules/ai/ai-opencode/agent-git.nix` (pathExists-gated; imported by `program.nix` → jacob@nixos)                                           |
+| Encrypted SA token (owner) | `nix-config/modules/ai/ai-opencode/secrets/agent-git.yaml` — **does not exist until §3.5**                                                              |
+| SecretSpec declaration     | `nix-config/modules/ai/ai-opencode/secretspec.toml` (`op_agent_sa_token`, profile `nixos`, scope `opencode`)                                            |
+| Permission allowlist       | `nix-config/modules/ai/ai-opencode/permissions.nix` (commit allowed, push ask-gated)                                                                    |
+| Owner lane (unchanged)     | `nix-config/modules/shell/shell-ssh-sk.nix`, `home-configs/jacob-nixos.nix` (github.com ssh block + git signing), `docs/nano-yubikey-ssh-enrollment.md` |
