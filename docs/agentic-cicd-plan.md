@@ -35,8 +35,11 @@
 > opencode ask-prompt as the owner gate ("Controller merges, ask-gated",
 > 2026-12-11; decision, rationale, and the reviewer's ruleset finding recorded
 > in `docs/triage/README.md` item 9). Passages saying "the OWNER clicks/merges"
-> or "awaits the owner's click" (§ Goal above, §5.2, §7 risk table, §11.2,
-> §11.3, §12 phase 1) are superseded; the `merge_pull_request` MCP-tool
+> or "awaits the owner's click" are superseded — including, but not limited
+> to: § Goal above, §2 (flow diagram + planes bullet), §3.1 identity table,
+> §5.2, §7, §10.2, §10.3 risk table, §11.1–§11.3, §12 phase 1, §13 #10.
+> Inline _Amended 2026-12-11_ notes mark the principal passages only; this
+> banner governs every unmarked one. The `merge_pull_request` MCP-tool
 > exclusion stands regardless — Controller merges ride the ask-gated `gh` CLI,
 > not the MCP server. The owner also approved **accelerating the phase-3
 > source-of-truth flip into phase 1** (shipped 2026-12: `origin/main`
@@ -435,6 +438,9 @@ protected-branch error) — the owner merges PRs in the UI like everyone else.
 With `Repository admin` in the bypass list, the owner's push works unchanged
 and only agents are fenced. The supervisor's standing push authorization
 becomes moot either way once agents work through PRs (§11 transition).
+_Amended 2026-12-11: the routine merge actor is the ask-gated Controller
+(`gh pr merge --rebase`); an owner UI merge remains possible but is no longer
+the doctrine path (top-of-doc amendment note, triage item 9)._
 
 Note on plan limits (personal account): classic "Restrict who can push to
 matching branches" (named user lists) and review-dismissal user lists are
@@ -869,10 +875,10 @@ outside the PR flow.
   supervisor push path unchanged.
 - Shippable value: agents open real PRs; owner merges them manually; reviewer
   = owner's eyes. Nothing else changes.
-  _Amended 2026-12-11 (shipped reality): skills landed as `controller-workflow`
-  - `reviewing-pull-requests`; the supervisor direct-push path is abolished
-    (not "unchanged"); the ask-gated Controller merges (top-of-doc amendment
-    note, triage item 9)._
+  _Amended 2026-12-11 (shipped reality): the skills landed as
+  `controller-workflow` and `reviewing-pull-requests`; the supervisor
+  direct-push path is abolished (not "unchanged"); the ask-gated Controller
+  merges (top-of-doc amendment note, triage item 9)._
 
 **Phase 2 — reviewer agent.**
 
