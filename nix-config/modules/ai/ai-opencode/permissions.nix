@@ -121,6 +121,18 @@ let
     "gh repo view"
     "gh run list"
     "gh run view"
+    # headless agent git lane (scripts/agent-git.sh; runbook + threat model:
+    # docs/agent-git-1password.md). ONLY the commit subcommand is allowlisted
+    # — `agent-git push` deliberately falls through to askShell below, so
+    # every push stays a human gate (same doctrine as plain `git push`).
+    # Matcher caveats apply as for every entry here (V2 shell rules match the
+    # whole command string; the trailing " *" also matches anything appended,
+    # including `&&` chains — see PR #13's askGitDestructive discussion): keep
+    # this list narrow, and re-verify the final rule ORDER whenever a
+    # broader rule is added.
+    "agent-git commit"
+    "scripts/agent-git.sh commit"
+    "./scripts/agent-git.sh commit"
     # nix / node / devshell project tooling
     "dprint check"
     "dprint fmt"
