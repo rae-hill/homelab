@@ -54,6 +54,12 @@ reference-repos update all     # re-sync every entry to its manifest pin
 first-ever ensure on a cold cache downloads ~1 GB per pin and must never silently hang shell
 entry.
 
+**Delegates / freshly provisioned T3 worktrees:** worktree provisioning only runs
+`git submodule update --init --recursive`, so `repos/nixpkgs-*` will be **absent** in a fresh
+tree until `scripts/reference-repos.sh ensure` has run once in that tree — seconds when the
+shared machine cache is warm (it only creates symlinks; no network). Controllers include this
+step in delegate briefs.
+
 ## Pin-update workflow (mirrors `nix flake update`)
 
 The nixpkgs pins should match `flake.lock` so browsing corroborates what the fleet builds.
