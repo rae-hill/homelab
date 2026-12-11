@@ -308,10 +308,13 @@ lane_up() {
   fi
 
   # Throwaway agent on its own socket — never the owner's SSH_AUTH_SOCK. The
-  # ambient socket is cleared FIRST: if ssh-agent fails, the lane must die
-  # rather than quietly ssh-add the bot key into whatever agent surrounds it.
+  # ambient socket AND pid are cleared FIRST: if ssh-agent fails, the lane
+  # must die rather than quietly ssh-add the bot key into whatever agent
+  # surrounds it — and cleanup() must never kill an ambient (owner's) agent
+  # via an inherited SSH_AGENT_PID.
   SSH_AUTH_SOCK=""
-  unset SSH_AUTH_SOCK
+  SSH_AGENT_PID=""
+  unset SSH_AUTH_SOCK SSH_AGENT_PID
   # >/dev/null: ssh-agent's generated code ends with `echo Agent pid …` — keep
   # the lane silent so callers' stdout (git output, pipes) stays clean.
   eval "$(ssh-agent -a "$AGENT_DIR/sock" 2> "$err_file")" > /dev/null || true
@@ -326,9 +329,11 @@ lane_up() {
 
   # Private key: 1Password | jq | ssh-add — pipe only, no shell variable, no
   # file. (1Password-generated SSH items are unencrypted, so ssh-add needs no
-  # passphrase prompt.)
+  # passphrase prompt.) The two pipeline arms run CONCURRENTLY: ssh-add
+  # appends (2>>) so it cannot clobber op's diagnostics in the shared
+  # err_file.
   if ! op_field PRIVATE_KEY private_key "private key" 2> "$err_file" |
-    ssh-add - > /dev/null 2> "$err_file"; then
+    ssh-add - > /dev/null 2>> "$err_file"; then
     echo "agent-git: loading the bot private key into the temporary agent failed:" >&2
     sed 's/^/agent-git:   /' "$err_file" >&2
     return 1
@@ -348,8 +353,11 @@ lane_up() {
   #   accept-new         headless first-use pinning of the github.com host key
   #                      (no interactive prompt; existing entries still
   #                      strictly verified).
-  # Paths come from mktemp -d (no spaces), so the unquoted GIT_SSH_COMMAND
-  # string form is safe.
+  # Paths come from mktemp -d (normally space-free); the GIT_SSH_COMMAND
+  # string form additionally single-quotes the two path options because git
+  # re-parses that string through a shell — hardening for spaces in TMPDIR.
+  # (LANE_SSH_OPTS stays an array for doctor's direct ssh, where quoting is
+  # inherent.)
   LANE_SSH_OPTS=(
     -F /dev/null
     -o "IdentityAgent=$SSH_AUTH_SOCK"
@@ -359,7 +367,7 @@ lane_up() {
     -o "ControlPath=none"
     -o "StrictHostKeyChecking=accept-new"
   )
-  export GIT_SSH_COMMAND="ssh ${LANE_SSH_OPTS[*]}"
+  export GIT_SSH_COMMAND="ssh -F /dev/null -o IdentityAgent='$SSH_AUTH_SOCK' -o IdentityFile='$PUBKEY_FILE' -o IdentitiesOnly=yes -o ControlMaster=no -o ControlPath=none -o StrictHostKeyChecking=accept-new"
 }
 
 lane_or_die() {
