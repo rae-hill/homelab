@@ -11,10 +11,10 @@
 #   agent-git approve <pr> [--body <text>]
 #                                gh pr review --approve as the REVIEWER bot
 #                                (rae-hill-bot-reviewer), using its
-#                                1Password-held CLASSIC PAT (scope: public_repo
-#                                ONLY — approval-only, it cannot push private
-#                                repo code; see runbook §3.4b for why NOT
-#                                fine-grained)
+#                                1Password-held CLASSIC PAT (public_repo scope
+#                                ONLY; intended approval-only — the personal-
+#                                repo write-role reality, the compensating
+#                                controls, and why NOT fine-grained: §3.4b)
 #   agent-git doctor             diagnostics for BOTH lanes (pass/fail output)
 #
 # Purpose: agents can publish when the owner is NOT home to touch her YubiKey
@@ -82,9 +82,13 @@ OP_ITEM="${AGENT_GIT_OP_ITEM:-homelab-agent-ssh-github-key}"
 # ─────────────────────────────────────────────────────────────────────────────
 # REVIEW-LANE NAMES — ⚠ OWNER SETUP PENDING (runbook §3.4b): second bot
 # account `rae-hill-bot-reviewer` (suggested email
-# violet-bot-reviewer@rae-hill.dev), GitHub collaborator role TRIAGE on
-# rae-hill/homelab (approvals toward required-review counts are only reliably
-# honored from triage+; Triage still CANNOT push code). Credential: a CLASSIC
+# violet-bot-reviewer@rae-hill.dev). NOTE: its collaborator role on this
+# PERSONAL repo is unavoidably `write` (per-collaborator roles are an
+# org-repo feature; API-verified, cannot be demoted) — least privilege comes
+# from compensating controls, NOT the repo ACL: NO SSH key on the reviewer
+# account ever (PAT is its only credential — load-bearing), `main` locked by
+# the require-PR ruleset for both bots, ask-gated lane, vault isolation
+# (runbook §3.4b). Credential: a CLASSIC
 # PAT scoped to **public_repo ONLY** (never full `repo`) — fine-grained PATs
 # CANNOT be scoped to repos where the account is an outside/repository
 # collaborator on another USER's (non-org) repo (documented GitHub gap; the
@@ -466,8 +470,9 @@ agent-git: homelab-agent-reviewer-sa), vault/item renamed, network (see $RUNBOOK
     pat=""
     die "gh pr review failed — check: PAT not expired/revoked (401), classic
 agent-git: PAT has public_repo scope on $REPO (403 'Resource not accessible'),
-agent-git: PR #$pr exists, the reviewer bot accepted its collaborator invite
-agent-git: (Triage role), and the PAT is the REVIEWER bot's — GitHub forbids
+agent-git: PR #$pr exists, the reviewer bot is a collaborator on $REPO
+agent-git: (role is write by necessity on personal repos — §3.4b), and the
+agent-git: PAT is the REVIEWER bot's — GitHub forbids
 agent-git: approving a PR authored by the same account. See $RUNBOOK §6."
   fi
   pat=""
