@@ -227,9 +227,11 @@ Permission policy (ordered rules, last match wins):
 - `edit` allowed in the project; external directories ask, except `~/git/*` (allowed)
 - `shell` asks by default; the allowlist covers read-only inspection, `cp`/`mv`/`mkdir`/
   `touch`/`ln`, git inspection + `git add` + `git commit --no-verify` + the worktree/sync
-  plumbing `git switch`, `git merge --ff-only`, and `git worktree` (detached throwaway
-  checkouts), read-only `gh` (`pr view`/`pr diff`/`pr list`/`pr checks`/`repo view`/
-  `run view`/`run list`), and nix/yarn/dprint tooling
+  plumbing `git switch -c`, `git merge --ff-only`, and `git worktree` (detached throwaway
+  checkouts; destructive flag forms — `worktree remove --force`/`-f`,
+  `switch -c … --discard-changes`/`--force`/`-f` — are re-gated to ask), read-only `gh`
+  (`pr view`/`pr diff`/`pr list`/`pr checks`/`repo view`/`run view`/`run list`), and
+  nix/yarn/dprint tooling
 - `sops`/`sudo` shell commands are denied; `webfetch` asks; plain `git commit`/`git push`, the
   `gh` writes (`pr create`/`pr merge`/`pr review`), `rm`, and anything else not allowlisted asks
 
