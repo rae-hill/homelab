@@ -870,9 +870,9 @@ outside the PR flow.
 - Shippable value: agents open real PRs; owner merges them manually; reviewer
   = owner's eyes. Nothing else changes.
   _Amended 2026-12-11 (shipped reality): skills landed as `controller-workflow`
-  + `reviewing-pull-requests`; the supervisor direct-push path is abolished
-  (not "unchanged"); the ask-gated Controller merges (top-of-doc amendment
-  note, triage item 9)._
+  - `reviewing-pull-requests`; the supervisor direct-push path is abolished
+    (not "unchanged"); the ask-gated Controller merges (top-of-doc amendment
+    note, triage item 9)._
 
 **Phase 2 — reviewer agent.**
 
