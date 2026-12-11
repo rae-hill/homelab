@@ -129,7 +129,8 @@ let
     # `gh pr review`).
     # Matcher caveats apply as for every entry here (V2 shell rules match the
     # whole command string; the trailing " *" also matches anything appended,
-    # including `&&` chains — see PR #13's askGitDestructive discussion): keep
+    # including `&&` chains — see the askGitDestructive block below, landed
+    # via PR #13): keep
     # this list narrow, and re-verify the final rule ORDER whenever a
     # broader rule is added.
     "agent-git commit"

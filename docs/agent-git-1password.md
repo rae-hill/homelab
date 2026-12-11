@@ -347,10 +347,14 @@ EXISTING encrypted file `secrets/nixos.yaml` (alongside `qwen_openai_key` /
 > home-manager switch). Nix eval / `nix flake check` / builds stay green
 > either way — the breakage is activation-only.
 
-8. In the PRIMARY checkout (or this PR's branch, before merge):
+8. In the branch's checkout — for this pre-merge flow, the **agent worktree**
+   the Controller points you at (NOT `~/git/homelab`, which is on `main` and
+   does not yet carry the wiring). The sops file is the EXISTING Nov-17
+   `nixos.yaml`; edit it **in place**, preserving the existing keys
+   (`qwen_openai_key`, `openrouter_api_key`):
 
 ```sh
-cd ~/git/homelab
+cd <the agent-git worktree path the Controller gives you>
 sops nix-config/modules/ai/ai-opencode/secrets/nixos.yaml
 ```
 
