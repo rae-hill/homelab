@@ -147,8 +147,10 @@ Notes:
 - Submodules and reference clones both sit in **detached HEAD** by design — never commit inside
   `repos/<name>`; the superproject tracks only the submodule gitlink SHA or (for the nixpkgs
   reference clones) the pin in `repos/reference-repos.json`.
-- Re-pinning is a normal gitlink commit, not a merge — unlike the old subtree
-  workflow it never copies vendored file contents into superproject history.
+- Re-pinning a submodule is a normal gitlink commit (a reference-clone re-pin
+  is a one-line `repos/reference-repos.json` commit), never a merge — unlike
+  the old subtree workflow neither copies vendored file contents into
+  superproject history.
 - Never reformat or edit files under `repos/` — they are read-only upstream.
 - After a nixpkgs bump that changes an app's pinned version, re-pin that app's
   submodule to the new tag so the two stay corroborated.

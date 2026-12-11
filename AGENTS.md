@@ -133,9 +133,10 @@ When options differ between branches, prefer the branch matching the host's nixp
 - Augustus, cicero, praeconinus, nixos → `nixpkgs` (nixos-26.05)
 - Packages from `pkgs-unstable` overlay → `nixpkgs-unstable`
 
-Never edit or reformat anything under `./repos/` (read-only vendored submodules). For the submodule
-update workflow — including pinning app submodules to the tag nixpkgs 26.05 actually builds — see
-the `effect-services` skill → "Keeping Vendored Submodules Up To Date".
+Never edit or reformat anything under `./repos/` (read-only vendored source — submodules plus the
+nixpkgs reference clones). For the submodule / reference-clone update workflows — including pinning
+app submodules to the tag nixpkgs 26.05 actually builds — see the `effect-services` skill →
+"Keeping Vendored Submodules Up To Date".
 
 ### Vendored App Source — Prefer Over Web Docs
 
@@ -164,8 +165,9 @@ the pinned tag's source before trusting them.
 | rustical behavior (CalDAV/CardDAV, OIDC login + `require_group`, app tokens, figment config/env layering)     | `./repos/rustical/` (lennart-k/rustical, tag `v0.19.1` = nixpkgs-unstable pin)                                    |
 | T3 Code behavior (t3 server CLI, provider adapters incl. OpenCode, pairing/remote access, managed policy)     | `./repos/t3code/` (pingdotgg/t3code, tag `v0.1.8` = nixpkgs-unstable pin; user docs in `docs/user/`)              |
 
-If a needed upstream is not vendored yet, add it as a submodule (see the `effect-services` skill →
-"Adding a New Vendored Submodule") pinned to the tag nixpkgs builds, rather than relying on web
+If a needed upstream is not vendored yet, add it as a submodule — or, for nixpkgs-class giants, a
+reference-clone entry in `repos/reference-repos.json` (see the `effect-services` skill →
+"Adding a New Vendored Submodule") — pinned to the tag nixpkgs builds, rather than relying on web
 lookups.
 
 ### Hosts
