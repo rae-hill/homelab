@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# reference-repos — manage the shared reference clones that replace the giant
-# vendored nixpkgs git submodules (docs/reference-repos.md).
+# reference-repos — manage the shared reference clones that replace the
+# heavyweight vendored git submodules: the two nixpkgs trees plus the six
+# big app repos (openclaw, opencode, t3code, astro, effect, kanidm)
+# (docs/reference-repos.md).
 #
 #   reference-repos [ensure]                 # idempotent default: cache + symlinks
 #   reference-repos status                   # manifest rev vs cache HEAD vs symlink
-#   reference-repos update <name|all> [rev]  # re-point pin(s); refresh cache + manifest
+#   reference-repos update <name> <sha>      # re-point a pin (full 40-hex); update all re-syncs
 #   reference-repos --help
 #
 # Architecture: ONE shallow clone per entry lives in a machine-wide cache
 # (~/.cache/homelab-reference-repos/<name>; override with REFERENCE_REPOS_CACHE),
 # pinned by repos/reference-repos.json (the single source of truth for revs),
 # and is symlinked into the CURRENT checkout/worktree as repos/<name>. Fresh
-# git worktrees therefore never re-clone gigabytes of nixpkgs history. Nix
+# git worktrees therefore never re-clone gigabytes of upstream history. Nix
 # evaluation never reads repos/ — nixpkgs comes from flake.lock — so this is
 # purely human/agent browsing infrastructure.
 #
