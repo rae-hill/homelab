@@ -363,18 +363,18 @@ authorization shape as publishing a PR:
 
 ## Skill Index (detailed, loads on demand)
 
-| Skill                     | Use when                                                                                                                                                          |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `validation`              | Running checks, fixing lint/type/test failures, doing anything with Nix evaluation                                                                                |
-| `adding-endpoints`        | Adding/modifying homelab-api endpoints, handlers, schemas, tests                                                                                                  |
-| `adding-client-certs`     | Adding step-ca client-cert uses: hand-coded provisioners, UUID extension, serial→user maps, sops secrets, issuance/renewal                                        |
-| `adding-openclaw-skills`  | Creating/editing OpenClaw agent skills in `openclaw-skills/`, wiring skill env vars, deploying skills to mini                                                     |
-| `effect-services`         | Writing Effect services/layers, using vendored `./repos/` references                                                                                              |
-| `frontend`                | Editing `packages/homelab-frontend` (Astro, SolidJS, nanostores)                                                                                                  |
-| `creating-libs`           | Standing up a new publishable lib under `lib/` (@rae-hill/* npm publishing, RsLib/TypeDoc/RsPress, semantic-release)                                              |
-| `nix-hashes`              | `yarn.lock` changed or "fetchYarnDeps hash is out of date" build error                                                                                            |
-| `nix-services`            | systemd services, OCI containers, or failure-notifs in `nix-config/`                                                                                              |
-| `port-assignments`        | Adding/changing ports, firewall rules, or `service-registry.nix`                                                                                                  |
+| Skill                     | Use when                                                                                                                                                                |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `validation`              | Running checks, fixing lint/type/test failures, doing anything with Nix evaluation                                                                                      |
+| `adding-endpoints`        | Adding/modifying homelab-api endpoints, handlers, schemas, tests                                                                                                        |
+| `adding-client-certs`     | Adding step-ca client-cert uses: hand-coded provisioners, UUID extension, serial→user maps, sops secrets, issuance/renewal                                              |
+| `adding-openclaw-skills`  | Creating/editing OpenClaw agent skills in `openclaw-skills/`, wiring skill env vars, deploying skills to mini                                                           |
+| `effect-services`         | Writing Effect services/layers, using vendored `./repos/` references                                                                                                    |
+| `frontend`                | Editing `packages/homelab-frontend` (Astro, SolidJS, nanostores)                                                                                                        |
+| `creating-libs`           | Standing up a new publishable lib under `lib/` (@rae-hill/* npm publishing, RsLib/TypeDoc/RsPress, semantic-release)                                                    |
+| `nix-hashes`              | `yarn.lock` changed or "fetchYarnDeps hash is out of date" build error                                                                                                  |
+| `nix-services`            | systemd services, OCI containers, or failure-notifs in `nix-config/`                                                                                                    |
+| `port-assignments`        | Adding/changing ports, firewall rules, or `service-registry.nix`                                                                                                        |
 | `controller-workflow`     | CONTROLLER ONLY: operating as a Controller agent — worktrees, delegating workers, branch push, PR creation/delegated review/merge-commit merge, GitHub SSH+YubiKey auth |
-| `reviewing-pull-requests` | Reviewing a GitHub PR — as a human-opened review session or a delegated stronger-model reviewer (findings contract, read-only rules)                              |
-| `deploying-hosts`         | OWNER + CONTROLLER ONLY: deploying hosts (`deploy <host>`, morph, deploy order, sudo via request_secret)                                                          |
+| `reviewing-pull-requests` | Reviewing a GitHub PR — as a human-opened review session or a delegated stronger-model reviewer (findings contract, read-only rules)                                    |
+| `deploying-hosts`         | OWNER + CONTROLLER ONLY: deploying hosts (`deploy <host>`, morph, deploy order, sudo via request_secret)                                                                |
