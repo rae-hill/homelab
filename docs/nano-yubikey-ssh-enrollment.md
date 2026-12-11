@@ -7,9 +7,15 @@
 > Coding agents must NOT run any step here that mutates the key or creates
 > secrets (`sops`/`sudo` are denied to agents by policy anyway).
 >
-> **2026-12 doctrine update:** GitHub auth is primarily **HTTPS + PAT** via the
-> `gh` credential helper (`.opencode/skills/controller-workflow/SKILL.md`); the
-> touch-gated SSH auth path in §7–§8 is the **break-glass fallback**. Commit
+> **2026-12 doctrine update:** GitHub git auth stays **SSH + YubiKey
+> primary** (owner decision 2026-12-10, re-affirmed 2026-12-11 —
+> `docs/triage/README.md` item 1): pushes/fetches ride the touch-required
+> auth key's **15-minute ControlMaster warm window** (§7–§8, `~/.ssh/config`
+> `controlPersist 15m`); the owner re-warms with `ssh -T git@github.com`
+> (touch) ahead of a publish batch. The `gh` CLI / GitHub-MCP API lane uses
+> its own token and never changes the git transport; HTTPS + PAT is at most
+> an owner-authorized fallback
+> (`.opencode/skills/controller-workflow/SKILL.md` → GitHub auth). Commit
 > signing with the no-touch key (§4) is unchanged and remains the daily path.
 
 ## 0. Facts this runbook is built on
