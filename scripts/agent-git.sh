@@ -1,40 +1,49 @@
 #!/usr/bin/env bash
-# agent-git — headless git commit/push/approve lane for AGENTS ONLY
-# (rae-hill/homelab).
+# agent-git — headless git commit/push/approve lanes for AGENTS ONLY
+# (rae-hill/homelab). TWO-BOT separation of duties (owner amendment,
+# 2026-12-11): the WRITE lane and the REVIEW lane are different GitHub
+# identities with different credentials in different 1Password vaults behind
+# different service accounts — the author of a PR can never be its approver.
 #
-#   agent-git commit [args...]   git commit --no-verify with the bot identity
-#                                + SSH signing (all args pass through)
-#   agent-git push [args...]     git push over the bot's 1Password SSH key
+#   agent-git commit [args...]   git commit --no-verify with the WRITE bot's
+#                                identity + SSH signing (all args pass through)
+#   agent-git push [args...]     git push over the WRITE bot's 1Password SSH key
 #   agent-git approve <pr> [--body <text>]
-#                                gh pr review --approve as the bot, using a
+#                                gh pr review --approve as the REVIEWER bot
+#                                (rae-hill-bot-reviewer), using its
 #                                1Password-held fine-grained PAT (approval-only
-#                                scope: pull_requests:write, NO contents:write)
-#   agent-git doctor             lane diagnostics (clear pass/fail output)
+#                                scope: pull_requests:write, NO contents perms)
+#   agent-git doctor             diagnostics for BOTH lanes (pass/fail output)
 #
 # Purpose: agents can publish when the owner is NOT home to touch her YubiKey
-# nano (docs/nano-yubikey-ssh-enrollment.md). This is a SECOND lane — the
+# nano (docs/nano-yubikey-ssh-enrollment.md). These are ADDITIVE lanes — the
 # owner's nano lane (touch key + ControlMaster) is untouched. Full runbook +
 # threat model: docs/agent-git-1password.md.
 #
-# Mechanics (every invocation):
-#   1. Read the 1Password SERVICE ACCOUNT token from the sops-nix-deployed
-#      secret (same ~/.config/sops-nix/secrets/ home as ssh_sk_pin);
-#   2. `op item get` fetches the credential for the lane in use — the bot's
-#      SSH keypair (vault `homelab-agents`, item `homelab-agent-ssh-github-key`;
-#      names owner-confirmed 2026-12-11) for commit/push, or the bot's
-#      fine-grained GitHub PAT (item `homelab-agent-github-pat`) for approve.
-#      1Password is the source of truth; NEITHER credential ever touches disk:
-#      the SSH private key flows op | jq | ssh-add into a throwaway ssh-agent,
-#      the PAT flows into the child gh process's env only (GH_TOKEN=… gh …);
-#   3. The agent lives on a mktemp socket (never the owner's agent, never her
-#      ControlMaster sockets — ssh runs with -F /dev/null + ControlPath=none),
-#      and an EXIT/INT/TERM trap kills it and removes the temp dir.
+# WRITE lane (commit/push) — rae-hill-bot:
+#   1. Reads the 1Password SERVICE ACCOUNT token (homelab-agent-bot-sa) from
+#      the sops-nix-deployed secret op_agent_sa_token;
+#   2. `op item get` fetches the SSH keypair (vault `homelab-agents`, item
+#      `homelab-agent-ssh-github-key`) — 1Password is the source of truth; the
+#      private key NEVER touches disk: op | jq | ssh-add into a throwaway
+#      ssh-agent (mktemp socket; ssh -F /dev/null + ControlPath=none never go
+#      near the owner's agent/sockets); EXIT/INT/TERM trap tears it down.
 #
-# Commits are AUTHORED + SIGNED by a dedicated GitHub machine user (bot); the
-# husky prepare-commit-msg Agent-Tool/Agent-Session/Agent-Host trailers plus a
-# caller-supplied Agent-Model trailer keep recording the real agent identity.
-# Approvals post as the bot too — the delegated-reviewer doctrine records the
-# real reviewer separately.
+# REVIEW lane (approve) — rae-hill-bot-reviewer, API-only (no SSH, no agent):
+#   1. Reads the SECOND SA token (homelab-agent-reviewer-sa) from the
+#      sops-nix-deployed secret op_reviewer_sa_token;
+#   2. `op item get` fetches the reviewer's fine-grained PAT (vault
+#      `homelab-agent-reviewers`, item `homelab-agent-reviewer-pat`);
+#   3. The PAT flows into the child gh process's env ONLY (GH_TOKEN=… gh …) —
+#      never disk, never argv, never this shell's exported env.
+#   TWO SEPARATE VAULTS/SAs ARE A DELIBERATE REQUIREMENT: one SA reaching both
+#   credentials would collapse the separation (runbook §1).
+#
+# Commits are AUTHORED + SIGNED by the write bot; the husky prepare-commit-msg
+# Agent-Tool/Agent-Session/Agent-Host trailers plus a caller-supplied
+# Agent-Model trailer keep recording the real agent identity. Approvals post
+# as the reviewer bot — attribution-honest: the approving identity IS the
+# delegated reviewer, structurally a different account from the author.
 #
 # The push AND approve lanes stay ask-gated in the harness
 # (nix-config/modules/ai/ai-opencode/permissions.nix allowlists ONLY
@@ -46,8 +55,8 @@
 set -euo pipefail
 
 # ─────────────────────────────────────────────────────────────────────────────
-# BOT IDENTITY — CONFIRMED (owner, 2026-12-11): the live GitHub machine user
-# `rae-hill-bot` (display name "Violet Bot"), commit email
+# WRITE-LANE BOT IDENTITY — CONFIRMED (owner, 2026-12-11): the live GitHub
+# machine user `rae-hill-bot` (display name "Violet Bot"), commit email
 # violet-bot@rae-hill.dev — a real-domain address VERIFIED on the bot account
 # (GitHub shows the Verified badge only when the author email is verified on
 # the account whose key signed the commit). Env overrides AGENT_GIT_BOT_USER /
@@ -57,12 +66,10 @@ BOT_USER="${AGENT_GIT_BOT_USER:-rae-hill-bot}"
 BOT_EMAIL="${AGENT_GIT_BOT_EMAIL:-violet-bot@rae-hill.dev}"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 1PASSWORD NAMES — ALL CONFIRMED (owner, 2026-12-11): vault `homelab-agents`,
-# SSH item `homelab-agent-ssh-github-key` (SSH-category ed25519 keypair
-# generated by 1Password; fields: private key / public key), service account
-# `homelab-agent-bot-sa` (read-only on the vault). Kept as parameterized
-# constants (good practice): a rename is a one-line change, and the
-# AGENT_GIT_OP_* exports allow one-off runs without editing the file. The SA
+# WRITE-LANE 1PASSWORD NAMES — ALL CONFIRMED (owner, 2026-12-11): vault
+# `homelab-agents`, SSH item `homelab-agent-ssh-github-key` (SSH-category
+# ed25519 keypair generated by 1Password; fields: private key / public key),
+# service account `homelab-agent-bot-sa` (read-only on that vault). The SA
 # token's 1Password backup item (`homelab-agent-bot-sa-token`) is deliberately
 # NOT read by this script — the token comes from the sops-deployed file
 # (runbook §3.5).
@@ -70,21 +77,30 @@ BOT_EMAIL="${AGENT_GIT_BOT_EMAIL:-violet-bot@rae-hill.dev}"
 OP_VAULT="${AGENT_GIT_OP_VAULT:-homelab-agents}"
 OP_ITEM="${AGENT_GIT_OP_ITEM:-homelab-agent-ssh-github-key}"
 
-# approve-lane credential: fine-grained PAT for rae-hill-bot, scoped to
-# rae-hill/homelab ONLY with pull_requests:write (deliberately NO
-# contents:write — approval-only, it cannot push code). ⚠ OWNER SETUP STEP
-# PENDING (runbook §3.4b): until the item exists, `agent-git approve` fails
-# with a clear "pending owner setup" message and doctor reports it as pending
-# (not a failure). Same SA + vault as the SSH item — no new grant needed.
-OP_ITEM_PAT="${AGENT_GIT_OP_ITEM_PAT:-homelab-agent-github-pat}"
+# ─────────────────────────────────────────────────────────────────────────────
+# REVIEW-LANE NAMES — ⚠ OWNER SETUP PENDING (runbook §3.4b): second bot
+# account `rae-hill-bot-reviewer` (suggested email
+# violet-bot-reviewer@rae-hill.dev), GitHub collaborator role Read/Triage on
+# rae-hill/homelab (CANNOT push). Credential: fine-grained PAT with
+# pull_requests:write ONLY (no contents perms — approval-only), stored in the
+# SEPARATE vault `homelab-agent-reviewers`, readable ONLY by the SEPARATE SA
+# `homelab-agent-reviewer-sa`. Until the pieces exist, `agent-git approve`
+# fails with a clear "pending owner setup" message and doctor reports the
+# review lane as pending (WARN, not FAIL).
+# ─────────────────────────────────────────────────────────────────────────────
+REVIEW_BOT_USER="${AGENT_GIT_REVIEW_BOT_USER:-rae-hill-bot-reviewer}"
+REVIEW_OP_VAULT="${AGENT_GIT_REVIEW_OP_VAULT:-homelab-agent-reviewers}"
+REVIEW_OP_ITEM_PAT="${AGENT_GIT_REVIEW_OP_ITEM_PAT:-homelab-agent-reviewer-pat}"
 
 # Repository the approve lane acts on (gh --repo target).
 REPO="${AGENT_GIT_REPO:-rae-hill/homelab}"
 
-# SA token file — the sops-nix-deployed secret location wired in
+# SA token files — the sops-nix-deployed secret locations wired in
 # nix-config/modules/ai/ai-opencode/agent-git.nix (HM default secrets dir,
-# 0400, owner jacob — the ssh_sk_pin precedent).
+# 0400, owner jacob — the ssh_sk_pin precedent). ONE FILE PER SA: the write
+# lane reads op_agent_sa_token, the review lane reads op_reviewer_sa_token.
 TOKEN_FILE="${OP_AGENT_SA_TOKEN_FILE:-$HOME/.config/sops-nix/secrets/op_agent_sa_token}"
+REVIEW_TOKEN_FILE="${OP_REVIEWER_SA_TOKEN_FILE:-$HOME/.config/sops-nix/secrets/op_reviewer_sa_token}"
 
 RUNBOOK="docs/agent-git-1password.md"
 
@@ -137,17 +153,19 @@ have_cmds() {
   fi
 }
 
-# Verify the sops-deployed SA token file is present, readable and non-empty.
+# Verify a sops-deployed SA token file is present, readable and non-empty.
+# Args: <file> <lane label> <env override name> <runbook ref>.
 have_token_file() {
-  if [[ ! -r "$TOKEN_FILE" ]]; then
-    echo "agent-git: 1Password SA token file not readable: $TOKEN_FILE" >&2
-    echo "agent-git: provision it per $RUNBOOK §3 (owner: sops-encrypt the SA" >&2
+  local f="$1" lane="$2" envvar="$3" ref="$4"
+  if [[ ! -r "$f" ]]; then
+    echo "agent-git: ${lane} SA token file not readable: $f" >&2
+    echo "agent-git: provision it per $RUNBOOK $ref (owner: sops-encrypt the SA" >&2
     echo "agent-git: token, commit, home-manager switch) or point" >&2
-    echo "agent-git: OP_AGENT_SA_TOKEN_FILE at an existing token file." >&2
+    echo "agent-git: $envvar at an existing token file." >&2
     return 1
   fi
-  if [[ ! -s "$TOKEN_FILE" ]]; then
-    echo "agent-git: SA token file is empty: $TOKEN_FILE" >&2
+  if [[ ! -s "$f" ]]; then
+    echo "agent-git: ${lane} SA token file is empty: $f" >&2
     return 1
   fi
 }
@@ -158,42 +176,55 @@ usage: agent-git <subcommand> [args...]
 
 subcommands:
   commit [git-commit-args]   git commit --no-verify, authored + SSH-signed by
-                             the GitHub bot (identity via per-invocation
-                             `git -c`, never mutating repo/user config)
-  push [git-push-args]       git push over the bot's 1Password SSH key
+                             the WRITE bot rae-hill-bot (identity via
+                             per-invocation `git -c`, never mutating
+                             repo/user config)
+  push [git-push-args]       git push over the WRITE bot's 1Password SSH key
                              (temporary ssh-agent; ask-gated in the harness)
   approve <pr-number> [--body <text>]
-                             approve a PR as the bot via `gh pr review
-                             --approve`, using the bot's 1Password-held
-                             fine-grained PAT (approval-only scope;
-                             ask-gated in the harness)
-  doctor                     lane diagnostics (token file, op CLI, SA auth,
-                             agent round-trip, github.com lane identity,
-                             approve-lane PAT + gh identity)
+                             approve a PR as the REVIEWER bot
+                             rae-hill-bot-reviewer via `gh pr review
+                             --approve`, using its 1Password-held
+                             approval-only fine-grained PAT (separate vault +
+                             SA; ask-gated in the harness)
+  doctor                     diagnostics for BOTH lanes (token files, op CLI,
+                             SA auth, agent round-trip, github.com SSH lane
+                             identity; review-lane PAT + gh identity —
+                             pending owner setup reports WARN, not FAIL)
 
 env overrides:
-  OP_AGENT_SA_TOKEN_FILE     SA token file (default: the sops-nix secret path)
-  AGENT_GIT_BOT_USER         bot GitHub username (default: script constant)
-  AGENT_GIT_BOT_EMAIL        bot verified email  (default: script constant)
-  AGENT_GIT_OP_VAULT         1Password vault     (default: homelab-agents)
-  AGENT_GIT_OP_ITEM          1Password SSH item  (default: homelab-agent-ssh-github-key)
-  AGENT_GIT_OP_ITEM_PAT      1Password PAT item  (default: homelab-agent-github-pat)
-  AGENT_GIT_REPO             approve-lane repo   (default: rae-hill/homelab)
+  OP_AGENT_SA_TOKEN_FILE     write-lane SA token file (default: sops-nix path)
+  OP_REVIEWER_SA_TOKEN_FILE  review-lane SA token file (default: sops-nix path)
+  AGENT_GIT_BOT_USER         write bot username (default: rae-hill-bot)
+  AGENT_GIT_BOT_EMAIL        write bot email    (default: violet-bot@rae-hill.dev)
+  AGENT_GIT_OP_VAULT         write-lane vault   (default: homelab-agents)
+  AGENT_GIT_OP_ITEM          write-lane SSH item (default: homelab-agent-ssh-github-key)
+  AGENT_GIT_REVIEW_BOT_USER  reviewer bot username (default: rae-hill-bot-reviewer)
+  AGENT_GIT_REVIEW_OP_VAULT  review-lane vault  (default: homelab-agent-reviewers)
+  AGENT_GIT_REVIEW_OP_ITEM_PAT
+                             review-lane PAT item (default: homelab-agent-reviewer-pat)
+  AGENT_GIT_REPO             approve-lane repo  (default: rae-hill/homelab)
 
 Runbook + threat model: docs/agent-git-1password.md
 EOF
 }
 
-# Fetch one field of the 1Password SSH item and print its value on stdout.
+# Fetch a 1Password item's full JSON using the given SA token file. The token
+# goes into the `op` child's env only (never exported into this shell).
+op_item_json() {
+  local token_file="$1" vault="$2" item="$3"
+  OP_SERVICE_ACCOUNT_TOKEN="$(< "$token_file")" \
+    op item get "$item" --vault "$vault" --format json --reveal
+}
+
+# Fetch one field of the write lane's SSH item and print its value on stdout.
 # Selector: purpose first, then id, then a normalized-label fallback — the
 # label spelling differs between op versions/clients ("private key" vs
-# "private_key"). The SA token goes into the `op` child's env only (never
-# exported into this shell); the private-key VALUE flows through the pipe
-# only — callers pipe it straight into ssh-add.
+# "private_key"). The private-key VALUE flows through the pipe only — callers
+# pipe it straight into ssh-add.
 op_field() {
   local purpose="$1" id="$2" label="$3"
-  OP_SERVICE_ACCOUNT_TOKEN="$(< "$TOKEN_FILE")" \
-    op item get "$OP_ITEM" --vault "$OP_VAULT" --format json --reveal |
+  op_item_json "$TOKEN_FILE" "$OP_VAULT" "$OP_ITEM" |
     jq -er \
       --arg purpose "$purpose" \
       --arg id "$id" \
@@ -209,17 +240,17 @@ op_field() {
     '
 }
 
-# Fetch the approve lane's fine-grained GitHub PAT (item $OP_ITEM_PAT) and
-# print its value on stdout. Callers keep it in a local variable / the child
-# gh process's env ONLY — never on disk, never in logs. The owner may store
-# the PAT under any credential-style category (API Credential / Login /
-# Password), so the field selector tries, in order: purpose=PASSWORD → an
-# id/label in {credential,password,token,pat} → any CONCEALED field; first
-# non-empty value wins. (jq note: `as` bindings are used deliberately —
-# function ARGUMENTS evaluate against the call's input, not the caller's `.`.)
-fetch_bot_pat() {
-  OP_SERVICE_ACCOUNT_TOKEN="$(< "$TOKEN_FILE")" \
-    op item get "$OP_ITEM_PAT" --vault "$OP_VAULT" --format json --reveal |
+# Fetch the REVIEW lane's fine-grained GitHub PAT (reviewer SA token file →
+# vault $REVIEW_OP_VAULT → item $REVIEW_OP_ITEM_PAT) and print its value on
+# stdout. Callers keep it in a local variable / the child gh process's env
+# ONLY — never on disk, never in logs. The owner may store the PAT under any
+# credential-style category (API Credential / Login / Password), so the field
+# selector tries, in order: purpose=PASSWORD → an id/label in
+# {credential,password,token,pat} → any CONCEALED field; first non-empty value
+# wins. (jq note: `as` bindings are used deliberately — function ARGUMENTS
+# evaluate against the call's input, not the caller's `.`.)
+fetch_reviewer_pat() {
+  op_item_json "$REVIEW_TOKEN_FILE" "$REVIEW_OP_VAULT" "$REVIEW_OP_ITEM_PAT" |
     jq -er '
       def norm: ascii_downcase | gsub("[ _-]"; "");
       def crednames: ["credential", "password", "token", "pat"];
@@ -238,7 +269,7 @@ fetch_bot_pat() {
 # 1 on any failure (doctor reports leniently; commit/push die on it).
 lane_up() {
   have_cmds op jq ssh ssh-add ssh-agent ssh-keygen git || return 1
-  have_token_file || return 1
+  have_token_file "$TOKEN_FILE" "write-lane" "OP_AGENT_SA_TOKEN_FILE" "§3.5" || return 1
 
   if ! AGENT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agent-git.XXXXXX")"; then
     echo "agent-git: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp} writable?)" >&2
@@ -386,42 +417,52 @@ cmd_approve() {
   fi
   [[ "$pr" =~ ^[0-9]+$ ]] || die "approve: PR number must be a positive integer, got: $pr"
 
-  # The approve lane is gh-over-HTTPS: no SSH agent, no keypair needed.
+  # The review lane is gh-over-HTTPS as the REVIEWER bot: no SSH agent, no
+  # keypair, and — by design — a DIFFERENT SA token, vault and identity from
+  # the write lane (separation of duties: author never approves its own PR).
   have_cmds op jq gh || die "approve lane unavailable (see $RUNBOOK §6)."
-  have_token_file || die "approve lane unavailable (see $RUNBOOK §3.5)."
+  if [[ ! -r "$REVIEW_TOKEN_FILE" || ! -s "$REVIEW_TOKEN_FILE" ]]; then
+    die "reviewer SA token file missing/empty: $REVIEW_TOKEN_FILE
+agent-git: OWNER SETUP PENDING — the review lane's sops secret
+agent-git: (op_reviewer_sa_token) is not deployed yet. Provision per
+agent-git: $RUNBOOK §3.4b + §3.5, then HM-switch (§3.7). One-off override:
+agent-git: OP_REVIEWER_SA_TOKEN_FILE=<file>."
+  fi
 
-  # Fetch the PAT (memory only). Distinguish "owner hasn't created the item
-  # yet" (pending setup, §3.4b) from hard fetch failures (SA auth, network).
+  # Fetch the reviewer PAT (memory only). Distinguish "owner hasn't created
+  # the item yet" (pending setup, §3.4b) from hard failures (SA auth/network).
   ERR_FILE="$(mktemp "${TMPDIR:-/tmp}/agent-git-err.XXXXXX")"
   local pat rc=0
-  pat="$(fetch_bot_pat 2> "$ERR_FILE")" || rc=$?
+  pat="$(fetch_reviewer_pat 2> "$ERR_FILE")" || rc=$?
   if (( rc != 0 )); then
     if grep -q "isn't an item" "$ERR_FILE"; then
       die "PAT item not found — OWNER SETUP STEP PENDING: 1Password item
-agent-git: '$OP_ITEM_PAT' does not exist in vault '$OP_VAULT'. Create the
-agent-git: bot's fine-grained PAT and store it there per $RUNBOOK §3.4b."
+agent-git: '$REVIEW_OP_ITEM_PAT' does not exist in vault '$REVIEW_OP_VAULT'.
+agent-git: Create the reviewer bot's fine-grained PAT and store it there per
+agent-git: $RUNBOOK §3.4b."
     fi
-    echo "agent-git: fetching the bot PAT from 1Password failed (vault=$OP_VAULT item=$OP_ITEM_PAT):" >&2
+    echo "agent-git: fetching the reviewer PAT from 1Password failed (vault=$REVIEW_OP_VAULT item=$REVIEW_OP_ITEM_PAT):" >&2
     sed 's/^/agent-git:   /' "$ERR_FILE" >&2
-    die "likely causes: SA token revoked/expired, vault/item renamed, network
-agent-git: (see $RUNBOOK §6)."
+    die "likely causes: reviewer SA token revoked/expired (its own SA —
+agent-git: homelab-agent-reviewer-sa), vault/item renamed, network (see $RUNBOOK §6)."
   fi
   if [[ -z "$pat" ]]; then
-    die "PAT field on item '$OP_ITEM_PAT' is empty."
+    die "PAT field on item '$REVIEW_OP_ITEM_PAT' is empty."
   fi
 
-  echo "agent-git: approving PR #$pr on $REPO as $BOT_USER (approval-only PAT)" >&2
+  echo "agent-git: approving PR #$pr on $REPO as $REVIEW_BOT_USER (approval-only reviewer PAT)" >&2
   # The PAT reaches the gh child's environment ONLY (prefix assignment — never
   # argv, never disk, never this shell's exported env).
   if ! GH_TOKEN="$pat" gh pr review "$pr" --repo "$REPO" --approve --body "$body"; then
     pat=""
     die "gh pr review failed — check: PAT not expired/revoked (401), PAT has
 agent-git: pull_requests:write on $REPO (403 'Resource not accessible'), PR #$pr
-agent-git: exists, and the bot is NOT the PR author (GitHub forbids approving
-agent-git: your own PR). See $RUNBOOK §6."
+agent-git: exists, the reviewer bot accepted its collaborator invite (Read/
+agent-git: Triage), and the PAT is the REVIEWER bot's — GitHub forbids
+agent-git: approving a PR authored by the same account. See $RUNBOOK §6."
   fi
   pat=""
-  echo "agent-git: PR #$pr approved as $BOT_USER" >&2
+  echo "agent-git: PR #$pr approved as $REVIEW_BOT_USER" >&2
 }
 
 cmd_doctor() {
@@ -456,8 +497,10 @@ cmd_doctor() {
     fails=$((fails + 1))
   fi
 
-  # 3. Bot identity constants (both confirmed by the owner, 2026-12-11).
-  echo "  INFO  bot identity: $BOT_USER <$BOT_EMAIL>"
+  # 3. Bot identity constants (write lane confirmed; review lane names agreed,
+  #    provisioning pending — §3.4b).
+  echo "  INFO  write identity: $BOT_USER <$BOT_EMAIL>"
+  echo "  INFO  review identity: $REVIEW_BOT_USER (approval-only PAT lane)"
 
   # 4. Live lane: SA auth, key fields, temp-agent round-trip. (Private key is
   #    fetched through the same pipe path as commit/push but never printed.)
@@ -499,50 +542,56 @@ cmd_doctor() {
     fails=$((fails + 1))
   fi
 
-  # 6. Approve lane: bot GitHub PAT item + gh identity via the PAT.
-  #    Independent of the SSH lane above (needs only op + the token file).
-  #    A missing PAT item is PENDING OWNER SETUP (§3.4b) — reported as WARN,
-  #    NOT counted as a failure; the PAT value itself is never printed.
-  echo "  -- approve lane (bot GitHub PAT) --"
-  if command -v op > /dev/null 2>&1 && command -v jq > /dev/null 2>&1 &&
-    [[ -r "$TOKEN_FILE" && -s "$TOKEN_FILE" ]]; then
-    ERR_FILE="$(mktemp "${TMPDIR:-/tmp}/agent-git-err.XXXXXX")"
-    local pat pat_rc=0
-    pat="$(fetch_bot_pat 2> "$ERR_FILE")" || pat_rc=$?
-    if (( pat_rc != 0 )); then
-      if grep -q "isn't an item" "$ERR_FILE"; then
-        echo "  WARN  PAT item '$OP_ITEM_PAT' not found in vault '$OP_VAULT' —"
-        echo "        PENDING OWNER SETUP ($RUNBOOK §3.4b); approve lane not live yet"
-      else
-        echo "  FAIL  PAT fetch failed (item=$OP_ITEM_PAT): $(head -n 1 "$ERR_FILE")"
-        fails=$((fails + 1))
-      fi
-    elif [[ -z "$pat" ]]; then
-      echo "  FAIL  PAT item '$OP_ITEM_PAT' has no non-empty credential field"
-      fails=$((fails + 1))
+  # 6. REVIEW lane (independent of the write lane above — different SA token
+  #    file, vault, item, and GitHub identity). Missing pieces are PENDING
+  #    OWNER SETUP (§3.4b/§3.5) — reported as WARN, NOT counted as failures;
+  #    the PAT value is never printed.
+  echo "  -- review lane ($REVIEW_BOT_USER approval PAT) --"
+  if command -v op > /dev/null 2>&1 && command -v jq > /dev/null 2>&1; then
+    if [[ ! -r "$REVIEW_TOKEN_FILE" || ! -s "$REVIEW_TOKEN_FILE" ]]; then
+      echo "  WARN  reviewer SA token file not deployed: $REVIEW_TOKEN_FILE —"
+      echo "        PENDING OWNER SETUP ($RUNBOOK §3.5 + §3.7); review lane not live yet"
     else
-      echo "  PASS  PAT item '$OP_ITEM_PAT' present with a non-empty credential field"
-      if command -v gh > /dev/null 2>&1; then
-        local login="" login_rc=0
-        login="$(GH_TOKEN="$pat" gh api user --jq .login 2> "$ERR_FILE")" || login_rc=$?
-        pat=""
-        if (( login_rc != 0 )); then
-          echo "  FAIL  gh could not authenticate with the bot PAT (exit $login_rc): $(head -n 1 "$ERR_FILE")"
-          fails=$((fails + 1))
-        elif [[ "$login" == "$BOT_USER" ]]; then
-          echo "  PASS  gh authenticates as '$login' via the bot PAT"
+      echo "  PASS  reviewer SA token file readable and non-empty: $REVIEW_TOKEN_FILE"
+      ERR_FILE="$(mktemp "${TMPDIR:-/tmp}/agent-git-err.XXXXXX")"
+      local pat pat_rc=0
+      pat="$(fetch_reviewer_pat 2> "$ERR_FILE")" || pat_rc=$?
+      if (( pat_rc != 0 )); then
+        if grep -q "isn't an item" "$ERR_FILE"; then
+          echo "  WARN  PAT item '$REVIEW_OP_ITEM_PAT' not found in vault '$REVIEW_OP_VAULT' —"
+          echo "        PENDING OWNER SETUP ($RUNBOOK §3.4b); review lane not live yet"
         else
-          echo "  FAIL  gh authenticated as '$login', expected '$BOT_USER' — wrong PAT stored?"
+          echo "  FAIL  reviewer PAT fetch failed (vault=$REVIEW_OP_VAULT item=$REVIEW_OP_ITEM_PAT): $(head -n 1 "$ERR_FILE")"
           fails=$((fails + 1))
         fi
+      elif [[ -z "$pat" ]]; then
+        echo "  FAIL  PAT item '$REVIEW_OP_ITEM_PAT' has no non-empty credential field"
+        fails=$((fails + 1))
       else
-        pat=""
-        echo "  WARN  gh CLI not on PATH — cannot verify the PAT's GitHub identity"
+        echo "  PASS  reviewer SA token authenticates; PAT item '$REVIEW_OP_ITEM_PAT' present"
+        if command -v gh > /dev/null 2>&1; then
+          local login="" login_rc=0
+          login="$(GH_TOKEN="$pat" gh api user --jq .login 2> "$ERR_FILE")" || login_rc=$?
+          pat=""
+          if (( login_rc != 0 )); then
+            echo "  FAIL  gh could not authenticate with the reviewer PAT (exit $login_rc): $(head -n 1 "$ERR_FILE")"
+            fails=$((fails + 1))
+          elif [[ "$login" == "$REVIEW_BOT_USER" ]]; then
+            echo "  PASS  gh authenticates as '$login' via the reviewer PAT"
+          else
+            echo "  FAIL  gh authenticated as '$login', expected '$REVIEW_BOT_USER' —"
+            echo "        wrong PAT stored? (must be the REVIEWER bot's — separation of duties)"
+            fails=$((fails + 1))
+          fi
+        else
+          pat=""
+          echo "  WARN  gh CLI not on PATH — cannot verify the reviewer PAT's GitHub identity"
+        fi
       fi
+      pat=""
     fi
-    pat=""
   else
-    echo "  SKIP  PAT checks (op/jq missing or SA token file unreadable — fix the failures above first)"
+    echo "  SKIP  review-lane checks (op/jq missing — fix the failures above first)"
   fi
 
   if [[ "$fails" -eq 0 ]]; then
