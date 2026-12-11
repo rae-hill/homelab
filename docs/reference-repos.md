@@ -8,11 +8,13 @@ directory instead. All other `repos/` entries remain submodules.
 ## Why
 
 - **Worktree provisioning cost.** T3 delegate worktrees are provisioned with
-  `git submodule update --init --recursive`. With nixpkgs vendored as submodules, every new
-  worktree re-cloned ~0.5 GB × 2 shallow nixpkgs checkouts from scratch — a delegate spawned
-  2026-12-11 sat in "preparing" for ~an hour on exactly these fetches.
-- **Disk.** The clones duplicated per worktree (~970 MB per worktree measured: 470 MB stable +
-  499 MB unstable) on a machine running at ~90% disk.
+  `git submodule update --init --recursive` — which ignores `.gitmodules`' `shallow = true` and
+  pulled FULL nixpkgs clones per worktree: measured 2.8–3.5 GB of git-state per worktree module
+  dir (not the ~0.5 GB working trees suggested). A delegate spawned 2026-12-11 sat in
+  "preparing" for ~an hour on exactly these fetches.
+- **Disk.** Measured across this machine on 2026-12-11: **~38 GB** of nixpkgs git-state
+  (primary `.git/modules` + 12 per-worktree `modules/` dirs) plus ~4.8 GB of populated
+  checkouts ≈ **~43 GB** of pure duplication, on a disk at ~90%.
 - **Zero build impact.** Nix evaluation NEVER reads `repos/` — nixpkgs comes from `flake.lock`.
   `repos/` is purely human/agent browsing material (AGENTS.md → "NixOS Package & Module
   Reference"). De-vendoring nixpkgs changes no derivation, no host config, no deploy.
@@ -44,10 +46,17 @@ reference-repos                # = ensure: idempotent. Fetch missing pins into t
                                #   symlink repos/<name> in the CURRENT checkout. Safe to
                                #   re-run anywhere, any number of times.
 reference-repos status         # manifest rev vs cache HEAD vs symlink state per entry
-reference-repos update <name> <rev>   # re-point a pin: fetch rev into the cache, checkout,
+reference-repos update <name> <sha>   # re-point a pin: fetch sha into the cache, checkout,
                                #   rewrite repos/reference-repos.json (commit the manifest!)
+                               #   Hex shas only (7-40 chars) — resolve branches/tags to a
+                               #   sha first, e.g. `git ls-remote <url> <ref>`.
 reference-repos update all     # re-sync every entry to its manifest pin
 ```
+
+**Cache root override:** `REFERENCE_REPOS_CACHE` (default:
+`$XDG_CACHE_HOME/homelab-reference-repos`, i.e. `~/.cache/homelab-reference-repos`). The
+script normalizes it to an absolute path — relative values would otherwise bake broken
+targets into the `repos/<name>` symlinks — but prefer setting an absolute path.
 
 **After a fresh clone or worktree creation**, run `reference-repos` once (no devshell?
 `bash scripts/reference-repos.sh`). There is deliberately **no devshell startup hook**: a
@@ -122,7 +131,8 @@ above, and after this change lands the config entries are obsolete anyway.
 | Symptom                                                                                   | Cause / fix                                                                                                                                                                                                                              |
 | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `shallow fetch-by-rev failed; falling back to --filter=blob:none` (warning, then success) | The server rejects want-by-SHA (`uploadpack.allowAnySHA1InWant` off). GitHub allows it, so this should never fire for nixpkgs; the fallback fetches all refs bloblessly (commits+trees only, still bounded) and then checks out the pin. |
-| `rev ... still missing after fetch`                                                       | The pin is wrong or unreachable (rewritten branch, typo). Fix the manifest: `reference-repos update <name> <good-rev>`.                                                                                                                  |
+| `rev ... still missing after fetch`                                                       | The pin is wrong or unreachable (rewritten branch, typo). Fix the manifest: `reference-repos update <name> <good-sha>`.                                                                                                                  |
+| `invalid rev '...' — expected a 7-40 char lowercase hex git sha`                          | Pins are hex-sha-only by design: this rejects branch/tag names AND any value git could parse as an option (leading dash). Resolve refs to a sha first: `git ls-remote <url> <ref>`.                                                      |
 | `repos/<name> is a real directory ... leaving it alone`                                   | Pre-migration submodule checkout (or something you created). Intentional: the script never deletes real directories. Migrate per "Post-merge cleanup" above.                                                                             |
 | Stale symlink (`status` shows `STALE symlink -> ...`)                                     | The cache root moved (e.g. `REFERENCE_REPOS_CACHE` changed). `reference-repos` (ensure) re-points symlinks automatically — the only "removal" it ever does is `rm` on a symlink.                                                         |
 | Cache corruption (git errors inside `~/.cache/homelab-reference-repos/<name>`)            | Delete the cache dir BY HAND and re-ensure: `rm -rf ~/.cache/homelab-reference-repos/<name> && reference-repos`. The script itself never deletes cache data.                                                                             |

@@ -29,7 +29,8 @@ usage() {
   cat <<'EOF'
 usage: reference-repos [ensure]              create/refresh cache clones + repos/<name> symlinks (idempotent)
        reference-repos status                show manifest rev vs cache HEAD vs symlink per entry
-       reference-repos update <name> <rev>   re-point a pin: fetch rev, checkout, update manifest
+       reference-repos update <name> <sha>   re-point a pin: fetch sha, checkout, update manifest
+                                             (hex shas only — resolve branches/tags to a sha first)
        reference-repos update all            re-sync every entry to its manifest pin (= ensure)
        reference-repos --help                this text
 
@@ -69,6 +70,21 @@ cache_root="${REFERENCE_REPOS_CACHE:-${XDG_CACHE_HOME:-${HOME}/.cache}/homelab-r
 
 command -v jq >/dev/null 2>&1 || die "jq is required but not on PATH (enter the devshell: nix develop)"
 [[ -f "${manifest_path}" ]] || die "manifest not found: ${manifest_path}"
+# Validate up front so EVERY subcommand fails loudly on a malformed manifest —
+# a jq failure inside a process substitution / command substitution would not
+# propagate reliably and could masquerade as "0 entries, exit 0".
+jq -e 'type == "array"' "${manifest_path}" >/dev/null 2>&1 \
+  || die "manifest is not a valid JSON array: ${manifest_path}"
+
+# Normalize the cache root to an absolute path: a relative REFERENCE_REPOS_CACHE
+# would bake relative targets into the repos/<name> symlinks, which then break
+# whenever the cwd differs from the repo root. pwd -P also canonicalizes any
+# symlinked prefix so the link targets stay stable.
+mkdir -p "${cache_root}" || die "cannot create cache root: ${cache_root}"
+if ! cache_root_abs="$(cd "${cache_root}" 2>/dev/null && pwd -P)"; then
+  die "cache root is not accessible: ${cache_root}"
+fi
+cache_root="${cache_root_abs}"
 
 # --- manifest helpers --------------------------------------------------------
 
@@ -86,6 +102,14 @@ require_entry() {
     || die "no manifest entry '$1' (known: $(manifest_names | tr '\n' ' '))"
 }
 
+# validate_rev <rev> — revs may only be hex shas (7-40 chars). This rejects
+# branch/tag names AND, critically, anything with a leading dash, so no CLI
+# argument or manifest value can ever be parsed as a git OPTION (injection).
+validate_rev() {
+  [[ "$1" =~ ^[0-9a-f]{7,40}$ ]] \
+    || die "invalid rev '$1' — expected a 7-40 char lowercase hex git sha; resolve branches/tags to a sha first (e.g. git ls-remote <url> <ref>)"
+}
+
 # set_manifest_rev <name> <rev> — rewrite the manifest pin (atomic via mv)
 set_manifest_rev() {
   local name="$1" rev="$2" tmp
@@ -94,6 +118,9 @@ set_manifest_rev() {
     'map(if .name == $n then .rev = $r else . end)' \
     "${manifest_path}" >"${tmp}" \
     || { rm -f "${tmp}"; die "failed to rewrite ${manifest_path}"; }
+  # mktemp creates 0600 and the mode survives the mv — restore the manifest's
+  # normal mode so the git-tracked file doesn't flip permissions.
+  chmod --reference="${manifest_path}" "${tmp}" 2>/dev/null || chmod 644 "${tmp}"
   mv "${tmp}" "${manifest_path}"
 }
 
@@ -106,11 +133,13 @@ fetch_rev() {
     return 0
   fi
   info "fetching ${rev} into ${dir} ..."
-  # GitHub serves shallow fetch-by-SHA (uploadpack.allowAnySHA1InWant). If the
-  # server refuses want-by-sha, fall back to a blobless fetch of all refs —
-  # still bounded (trees/commits only, no file contents until checkout) and it
-  # always reaches any published rev. See docs/reference-repos.md failure modes.
-  if ! git -C "${dir}" fetch --depth 1 origin "${rev}"; then
+  # GitHub serves shallow fetch-by-SHA (uploadpack.allowAnySHA1InWant). The `--`
+  # ends git's option parsing so no rev value can be read as a flag (belt and
+  # braces — validate_rev already admits hex shas only). If the server refuses
+  # want-by-sha, fall back to a blobless fetch of all refs — still bounded
+  # (trees/commits only, no file contents until checkout) and it always reaches
+  # any published rev. See docs/reference-repos.md failure modes.
+  if ! git -C "${dir}" fetch --depth 1 origin -- "${rev}"; then
     warn "shallow fetch-by-rev failed; falling back to --filter=blob:none fetch of all refs"
     git -C "${dir}" fetch --filter=blob:none origin
   fi
@@ -122,8 +151,14 @@ fetch_rev() {
 # out detached; echoes the FULL resolved sha of <rev>.
 sync_cache() {
   local name="$1" rev="$2" url dir current_url full
+  # Entry-point validation for BOTH CLI-supplied and manifest revs: hex shas
+  # only, so no value ever reaches git as an option.
+  validate_rev "${rev}"
   url="$(field "${name}" url)"
   [[ -n "${url}" ]] || die "manifest entry '${name}' has no url"
+  # Guard the remote add/set-url sites: a leading-dash url would be parsed as
+  # an option by git-remote.
+  [[ "${url}" != -* ]] || die "manifest url for '${name}' starts with '-': ${url}"
   dir="${cache_root}/${name}"
   if [[ ! -d "${dir}/.git" ]]; then
     [[ ! -e "${dir}" ]] \
@@ -179,18 +214,27 @@ link_repo() {
 # --- subcommands -------------------------------------------------------------
 
 cmd_ensure() {
-  local name rev
+  local name rev names
+  # Plain assignment (unlike process substitution) propagates jq's exit status
+  # under set -e, so a manifest problem can never pass as "no entries".
+  names="$(manifest_names)"
+  if [[ -z "${names}" ]]; then
+    info "manifest has no entries — nothing to ensure"
+    return 0
+  fi
   while IFS= read -r name; do
     rev="$(field "${name}" rev)"
     sync_cache "${name}" "${rev}" >/dev/null
     link_repo "${name}"
-  done < <(manifest_names)
+  done <<< "${names}"
   info "ensure complete (cache: ${cache_root})"
 }
 
 cmd_status() {
-  local name rev dir head link link_state target
+  local name rev dir head link link_state target names
+  names="$(manifest_names)" # assignment propagates jq failures under set -e
   printf '%-18s %-13s %-13s %s\n' "NAME" "MANIFEST" "CACHE HEAD" "repos/<name>"
+  [[ -n "${names}" ]] || return 0
   while IFS= read -r name; do
     rev="$(field "${name}" rev)"
     dir="${cache_root}/${name}"
@@ -213,7 +257,7 @@ cmd_status() {
       link_state="absent"
     fi
     printf '%-18s %-13s %-13s %s\n' "${name}" "${rev:0:12}" "${head}" "${link_state}"
-  done < <(manifest_names)
+  done <<< "${names}"
 }
 
 cmd_update() {
@@ -227,7 +271,9 @@ cmd_update() {
   fi
   require_entry "${target}"
   if [[ -n "${new_rev}" ]]; then
-    # Fetch + checkout FIRST so a bad rev never rewrites the manifest.
+    # Validate at the CLI entry for a contextual error, then fetch + checkout
+    # FIRST so a bad rev never rewrites the manifest.
+    validate_rev "${new_rev}"
     full="$(sync_cache "${target}" "${new_rev}")"
     set_manifest_rev "${target}" "${full}"
     info "pinned ${target} at ${full} (repos/reference-repos.json updated — commit it)"
