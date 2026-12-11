@@ -3,9 +3,11 @@
 > Status: **wiring landed, provisioning pending** (2026-12-11). Owner decisions
 > are settled (Violet, 2026-12-11): dedicated GitHub machine user, 1Password
 > service-account token in sops, per-invocation temporary ssh-agent, human
-> (nano) lane untouched. The bot's GitHub username + verified email are **not
-> yet chosen** — `scripts/agent-git.sh` carries clearly-marked placeholder
-> constants (§2) and refuses to commit until they are confirmed.
+> (nano) lane untouched. The bot's GitHub username is **confirmed: `rae-hill-bot`**
+> (display name "Violet Bot"), baked into `scripts/agent-git.sh`. The **one
+> value still pending before merge** is the bot's verified email (`BOT_EMAIL`,
+> likely its GitHub noreply address) — §2; `agent-git commit` refuses to run
+> until it is supplied.
 
 ## 1. Purpose + threat model
 
@@ -63,7 +65,7 @@ scripts/agent-git.sh   (devshell command `agent-git`)
   │        public  key ─────────────────────►  $tmp/agent-git.XXXX/bot.pub
   │        (mktemp socket; trap kills agent + removes dir on exit)
   ▼
-git -c user.name=BOT -c user.email=BOT -c gpg.format=ssh
+git -c user.name=rae-hill-bot -c user.email=<bot-email> -c gpg.format=ssh
     -c user.signingkey=$tmp/bot.pub -c commit.gpgsign=true
     commit --no-verify …
 git push …   (GIT_SSH_COMMAND: ssh -F /dev/null -o IdentityAgent=$tmp/sock
@@ -71,40 +73,43 @@ git push …   (GIT_SSH_COMMAND: ssh -F /dev/null -o IdentityAgent=$tmp/sock
               -o ControlMaster=no -o ControlPath=none
               -o StrictHostKeyChecking=accept-new)
   ▼
-github.com ── authenticates + verifies as the BOT machine user
+github.com ── authenticates + verifies as the rae-hill-bot machine user
               (collaborator: Write on rae-hill/homelab, nothing else)
 ```
 
 Identity constants live at the top of `scripts/agent-git.sh` (env overrides
-`AGENT_GIT_BOT_USER` / `AGENT_GIT_BOT_EMAIL` exist for testing before the file
-is edited):
+`AGENT_GIT_BOT_USER` / `AGENT_GIT_BOT_EMAIL` exist for testing):
 
 ```sh
-BOT_USER="${AGENT_GIT_BOT_USER:-violet-agents-bot}"   # ⚠ PLACEHOLDER — owner confirms
-BOT_EMAIL="${AGENT_GIT_BOT_EMAIL:-TODO-owner-confirms}" # ⚠ PLACEHOLDER — owner confirms
+BOT_USER="${AGENT_GIT_BOT_USER:-rae-hill-bot}"          # ✅ CONFIRMED (owner, 2026-12-11)
+BOT_EMAIL="${AGENT_GIT_BOT_EMAIL:-TODO-owner-confirms}" # ⚠ TODO — the ONE value pending before merge
 ```
 
-`agent-git commit` **refuses to run** while `BOT_EMAIL` is the placeholder.
-`BOT_EMAIL` must be an email **verified on the bot account** — the legacy
-`<username>@users.noreply.github.com` form counts and avoids exposing a real
-inbox.
+`BOT_USER` is the live machine user **`rae-hill-bot`** (display name "Violet
+Bot"). `BOT_EMAIL` is the single value still unconfirmed: the owner will supply
+the bot's **verified** email — likely its GitHub noreply address, of the form
+`<id>+rae-hill-bot@users.noreply.github.com` (the legacy
+`rae-hill-bot@users.noreply.github.com` form also counts and avoids exposing a
+real inbox). `agent-git commit` **refuses to run** while `BOT_EMAIL` is the
+placeholder; export `AGENT_GIT_BOT_EMAIL=…` to test before editing the file.
 
 ## 3. ONE-TIME OWNER SETUP
 
 All steps are owner-only (browser + 1Password + `sops`; sops and sudo are
 denied to agents by policy). Copy-paste in order.
 
-### 3.1 Create the bot GitHub account
+### 3.1 Bot GitHub account — ALREADY CREATED (`rae-hill-bot`)
 
-1. Sign out of `rae-hill` (or use a private window) and create a **second
-   GitHub account** — the machine user, e.g. `violet-agents-bot`. GitHub's
-   terms permit machine-user accounts for automation. Verify its email
-   (a throwaway inbox works; you will use the noreply form for git anyway).
-2. Note the **legacy noreply email**: `violet-agents-bot@users.noreply.github.com`
-   (visible under the bot's Settings → Emails → "Keep my email addresses
-   private"). This is `BOT_EMAIL`.
+1. ✅ **Done (owner, 2026-12-11):** the machine user **`rae-hill-bot`** (display
+   name "Violet Bot") is live. GitHub's terms permit machine-user accounts for
+   automation.
+2. Note the bot's **verified noreply email** — under the bot's Settings →
+   Emails → "Keep my email addresses private", GitHub shows the ID-prefixed
+   form `<id>+rae-hill-bot@users.noreply.github.com`. This is the `BOT_EMAIL`
+   value to bake in at §3.6.
 3. As `rae-hill`: **rae-hill/homelab → Settings → Collaborators → Add people**
-   → invite the bot → role **Write**. Nothing more (no admin, no org access).
+   → invite `rae-hill-bot` → role **Write**. Nothing more (no admin, no org
+   access).
 
 ### 3.2 Create the 1Password vault + SSH key item
 
@@ -169,11 +174,11 @@ just reports "SA token file not readable").
 
 ### 3.6 Confirm the bot identity constants
 
-14. Edit `scripts/agent-git.sh`: replace `violet-agents-bot` and
-    `TODO-owner-confirms` with the real bot username and its verified
-    (noreply) email — or, to test first:
-    `AGENT_GIT_BOT_USER=… AGENT_GIT_BOT_EMAIL=… agent-git doctor`. Commit the
-    constant change (`chore(agent-git): confirm bot identity constants`).
+14. `BOT_USER=rae-hill-bot` is already baked into `scripts/agent-git.sh`. Edit
+    the one remaining constant: replace `TODO-owner-confirms` with the bot's
+    verified (noreply) email from §3.1 step 2 — or, to test first:
+    `AGENT_GIT_BOT_EMAIL=… agent-git doctor`. Commit the constant change
+    (`chore(agent-git): confirm BOT_EMAIL for rae-hill-bot`).
 
 ### 3.7 Deploy the token file + verify
 

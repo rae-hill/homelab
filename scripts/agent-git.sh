@@ -36,16 +36,19 @@
 set -euo pipefail
 
 # ─────────────────────────────────────────────────────────────────────────────
-# BOT IDENTITY — OWNER CONFIRMATION REQUIRED BEFORE FIRST LIVE USE.
-# These are the placeholders chosen at implementation time (2026-12-11). The
-# owner creates the GitHub machine user, then edits these two lines (or exports
-# AGENT_GIT_BOT_USER / AGENT_GIT_BOT_EMAIL until the file is updated).
-# BOT_EMAIL must be an email VERIFIED on the bot account (the legacy
-# <username>@users.noreply.github.com form counts) or GitHub will not show the
-# Verified badge on bot commits. See docs/agent-git-1password.md §2.
+# BOT IDENTITY.
+# BOT_USER is CONFIRMED (owner, 2026-12-11): the live GitHub machine user
+# `rae-hill-bot` (display name "Violet Bot").
+# BOT_EMAIL is the ONE value still pending: the owner will supply the bot's
+# VERIFIED email — likely its GitHub noreply address, of the form
+# <id>+rae-hill-bot@users.noreply.github.com (bot Settings → Emails → "Keep my
+# email addresses private"). The email must be verified on the bot account or
+# GitHub will not show the Verified badge on bot commits. Until then the
+# placeholder below stays and `agent-git commit` refuses to run (export
+# AGENT_GIT_BOT_EMAIL to test earlier). See docs/agent-git-1password.md §2.
 # ─────────────────────────────────────────────────────────────────────────────
-BOT_USER="${AGENT_GIT_BOT_USER:-violet-agents-bot}"
-BOT_EMAIL="${AGENT_GIT_BOT_EMAIL:-TODO-owner-confirms}"
+BOT_USER="${AGENT_GIT_BOT_USER:-rae-hill-bot}"
+BOT_EMAIL="${AGENT_GIT_BOT_EMAIL:-TODO-owner-confirms}" # ⚠ TODO(owner): the single value pending before merge — the bot's verified (noreply) email
 
 # 1Password layout (owner-created; runbook §2–§3). The SA must have read-only
 # access to the vault; the item is an SSH-category ed25519 keypair generated
@@ -249,9 +252,10 @@ lane_or_die() {
 
 cmd_commit() {
   if [[ "$BOT_EMAIL" == "TODO-owner-confirms" ]]; then
-    die "BOT_EMAIL is still the placeholder — the owner must confirm the bot
-agent-git: identity first ($RUNBOOK §2). Temporary override:
-agent-git: AGENT_GIT_BOT_EMAIL=... AGENT_GIT_BOT_USER=... agent-git commit ..."
+    die "BOT_EMAIL is still the placeholder — the owner must supply the bot's
+agent-git: verified email (BOT_USER=rae-hill-bot is already confirmed) before
+agent-git: commits can run ($RUNBOOK §2). Temporary override for testing:
+agent-git: AGENT_GIT_BOT_EMAIL=<bot-noreply-email> agent-git commit ..."
   fi
   lane_or_die
 
@@ -315,10 +319,11 @@ cmd_doctor() {
     fails=$((fails + 1))
   fi
 
-  # 3. Bot identity constants.
-  if [[ "$BOT_USER" == "violet-agents-bot" || "$BOT_EMAIL" == "TODO-owner-confirms" ]]; then
-    echo "  WARN  bot identity still at placeholder values ($BOT_USER <$BOT_EMAIL>)"
-    echo "        → owner must confirm and edit scripts/agent-git.sh ($RUNBOOK §2)"
+  # 3. Bot identity constants (BOT_USER confirmed: rae-hill-bot).
+  if [[ "$BOT_EMAIL" == "TODO-owner-confirms" ]]; then
+    echo "  WARN  BOT_EMAIL still at placeholder ($BOT_USER <$BOT_EMAIL>)"
+    echo "        → owner must supply the bot's verified email and edit"
+    echo "          scripts/agent-git.sh ($RUNBOOK §2); commit refuses until then"
   else
     echo "  INFO  bot identity: $BOT_USER <$BOT_EMAIL>"
   fi
