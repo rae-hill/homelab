@@ -123,8 +123,10 @@ let
     "gh run view"
     # headless agent git lane (scripts/agent-git.sh; runbook + threat model:
     # docs/agent-git-1password.md). ONLY the commit subcommand is allowlisted
-    # — `agent-git push` deliberately falls through to askShell below, so
-    # every push stays a human gate (same doctrine as plain `git push`).
+    # — `agent-git push` and `agent-git approve` (publish-lane writes: branch
+    # publication / formal PR approval) deliberately fall through to askShell
+    # below, so they stay human gates (same doctrine as plain `git push` /
+    # `gh pr review`).
     # Matcher caveats apply as for every entry here (V2 shell rules match the
     # whole command string; the trailing " *" also matches anything appended,
     # including `&&` chains — see PR #13's askGitDestructive discussion): keep

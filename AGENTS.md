@@ -272,12 +272,14 @@ git commit --no-verify -m "..."
   message itself. The Controller verifies trailers when reviewing worker branches/PRs before
   merge and surfaces missing metadata. Never remove, edit around, or bypass the hook.
 - **Headless agent git lane (when the owner is away).** `scripts/agent-git.sh` (devshell
-  `agent-git <commit|push|doctor>`) commits + pushes over a _second_ SSH lane as the dedicated
-  GitHub **machine user `rae-hill-bot`**, signing with a 1Password-held ed25519 key streamed into
-  a throwaway ssh-agent (SA token in sops; the private key never touches disk). The owner's
-  nano lane is untouched and transport stays SSH. `agent-git commit` is allowlisted;
-  **`agent-git push` stays ask-gated**. Bot-authored commits carry the real actor in the
-  `Agent-*` trailers (§7). Runbook + threat model: `docs/agent-git-1password.md`.
+  `agent-git <commit|push|approve|doctor>`) commits + pushes over a _second_ SSH lane as the
+  dedicated GitHub **machine user `rae-hill-bot`**, signing with a 1Password-held ed25519 key
+  streamed into a throwaway ssh-agent (SA token in sops; the private key never touches disk);
+  `approve <pr>` posts formal PR approvals as the bot via an approval-only 1Password-held PAT
+  (no contents scope — it cannot push code). The owner's nano lane is untouched and git transport
+  stays SSH. `agent-git commit` is allowlisted; **`agent-git push` and `agent-git approve` stay
+  ask-gated**. Bot-authored commits carry the real actor in the `Agent-*` trailers (§7).
+  Runbook + threat model: `docs/agent-git-1password.md`.
 
 ### Shared-repo git safety (multiple agents + worktrees)
 
