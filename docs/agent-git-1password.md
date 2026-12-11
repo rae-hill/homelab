@@ -1,13 +1,15 @@
 # agent-git — the 1Password SSH Lane for Headless Agent Commits/Pushes
 
-> Status: **wiring landed, provisioning pending** (2026-12-11). Owner decisions
-> are settled (Violet, 2026-12-11): dedicated GitHub machine user, 1Password
-> service-account token in sops, per-invocation temporary ssh-agent, human
-> (nano) lane untouched. The bot's GitHub username is **confirmed: `rae-hill-bot`**
-> (display name "Violet Bot"), baked into `scripts/agent-git.sh`. The **one
-> value still pending before merge** is the bot's verified email (`BOT_EMAIL`,
-> likely its GitHub noreply address) — §2; `agent-git commit` refuses to run
-> until it is supplied.
+> Status: **wiring landed, bot identity confirmed, provisioning pending**
+> (2026-12-11). Owner decisions are settled (Violet, 2026-12-11): dedicated
+> GitHub machine user, 1Password service-account token in sops, per-invocation
+> temporary ssh-agent, human (nano) lane untouched. **Confirmed identity:**
+> `rae-hill-bot` (display name "Violet Bot") / `violet-bot@rae-hill.dev` —
+> both baked into `scripts/agent-git.sh`; no TODO constants remain. The
+> 1Password side **exists** (SSH item in vault `homelab-agents`; service
+> account `homelab-agent-bot-sa`; pubkey registered on the bot account).
+> **Remaining before the lane is live:** encrypt the SA token into sops
+> (§3.5), deploy it (§3.7), and run the first `agent-git doctor` + smoke test.
 
 ## 1. Purpose + threat model
 
@@ -65,7 +67,7 @@ scripts/agent-git.sh   (devshell command `agent-git`)
   │        public  key ─────────────────────►  $tmp/agent-git.XXXX/bot.pub
   │        (mktemp socket; trap kills agent + removes dir on exit)
   ▼
-git -c user.name=rae-hill-bot -c user.email=<bot-email> -c gpg.format=ssh
+git -c user.name=rae-hill-bot -c user.email=violet-bot@rae-hill.dev -c gpg.format=ssh
     -c user.signingkey=$tmp/bot.pub -c commit.gpgsign=true
     commit --no-verify …
 git push …   (GIT_SSH_COMMAND: ssh -F /dev/null -o IdentityAgent=$tmp/sock
@@ -77,21 +79,19 @@ github.com ── authenticates + verifies as the rae-hill-bot machine user
               (collaborator: Write on rae-hill/homelab, nothing else)
 ```
 
-Identity constants live at the top of `scripts/agent-git.sh` (env overrides
-`AGENT_GIT_BOT_USER` / `AGENT_GIT_BOT_EMAIL` exist for testing):
+Identity constants live at the top of `scripts/agent-git.sh` — **both
+confirmed** (owner, 2026-12-11); env overrides `AGENT_GIT_BOT_USER` /
+`AGENT_GIT_BOT_EMAIL` exist for testing:
 
 ```sh
-BOT_USER="${AGENT_GIT_BOT_USER:-rae-hill-bot}"          # ✅ CONFIRMED (owner, 2026-12-11)
-BOT_EMAIL="${AGENT_GIT_BOT_EMAIL:-TODO-owner-confirms}" # ⚠ TODO — the ONE value pending before merge
+BOT_USER="${AGENT_GIT_BOT_USER:-rae-hill-bot}"            # ✅ CONFIRMED — live machine user
+BOT_EMAIL="${AGENT_GIT_BOT_EMAIL:-violet-bot@rae-hill.dev}" # ✅ CONFIRMED — real-domain address, verified on the bot account
 ```
 
-`BOT_USER` is the live machine user **`rae-hill-bot`** (display name "Violet
-Bot"). `BOT_EMAIL` is the single value still unconfirmed: the owner will supply
-the bot's **verified** email — likely its GitHub noreply address, of the form
-`<id>+rae-hill-bot@users.noreply.github.com` (the legacy
-`rae-hill-bot@users.noreply.github.com` form also counts and avoids exposing a
-real inbox). `agent-git commit` **refuses to run** while `BOT_EMAIL` is the
-placeholder; export `AGENT_GIT_BOT_EMAIL=…` to test before editing the file.
+`BOT_EMAIL` is a **real-domain address** (`violet-bot@rae-hill.dev`), not the
+GitHub noreply form — it is **verified on the bot account**, which is what
+GitHub requires to show the **Verified** badge (the badge appears only when
+the author email is verified on the account whose SSH key signed the commit).
 
 ## 3. ONE-TIME OWNER SETUP
 
@@ -103,45 +103,44 @@ denied to agents by policy). Copy-paste in order.
 1. ✅ **Done (owner, 2026-12-11):** the machine user **`rae-hill-bot`** (display
    name "Violet Bot") is live. GitHub's terms permit machine-user accounts for
    automation.
-2. Note the bot's **verified noreply email** — under the bot's Settings →
-   Emails → "Keep my email addresses private", GitHub shows the ID-prefixed
-   form `<id>+rae-hill-bot@users.noreply.github.com`. This is the `BOT_EMAIL`
-   value to bake in at §3.6.
+2. ✅ **Done:** the bot's commit email is **`violet-bot@rae-hill.dev`** — a
+   real-domain address (not the GitHub noreply form), **verified on the bot
+   account**. This is the `BOT_EMAIL` now baked into `scripts/agent-git.sh`.
 3. As `rae-hill`: **rae-hill/homelab → Settings → Collaborators → Add people**
    → invite `rae-hill-bot` → role **Write**. Nothing more (no admin, no org
    access).
 
-### 3.2 Create the 1Password vault + SSH key item
+### 3.2 1Password vault + SSH key item — ALREADY CREATED
 
-4. In 1Password (owner account): create vault **`homelab-agents`**.
-5. In that vault: **New Item → SSH Key** (category `SSH`), title
-   **`agent-ssh-key`**, key type **ed25519**, **Generate** the keypair (leave
-   the passphrase **empty** — the SA must fetch it headless). The item ends up
-   with `private key` / `public key` fields.
-6. Copy the item's **public key** (`ssh-ed25519 AAAA…`).
+4. ✅ **Done (owner, 2026-12-11):** vault **`homelab-agents`** exists and
+   holds the SSH item **`agent-ssh-key`** (ed25519 keypair generated by
+   1Password, empty passphrase, `private key` / `public key` fields). The
+   script targets exactly these names (overrides: `AGENT_GIT_OP_VAULT` /
+   `AGENT_GIT_OP_ITEM`); the first live `agent-git doctor` verifies them
+   authoritatively.
 
-### 3.3 Register the pubkey on the bot account (BOTH key types)
+### 3.3 Pubkey registration on the bot account — ALREADY DONE
 
-7. As the bot: **Settings → SSH and GPG keys → New SSH key**, paste the public
-   key, Key type **Authentication Key**, title `homelab agent-git lane`.
-8. **Repeat** with the SAME public key, Key type **Signing Key**, title
-   `homelab agent-git signing`. (Same two-registration pattern as the nano
-   runbook §5: authentication makes pushes work; signing makes commits show
-   the **Verified** badge.)
+5. ✅ **Done (owner, 2026-12-11):** the item's public key is registered on
+   `rae-hill-bot`. For the record, it must be registered **twice** — Key type
+   **Authentication Key** (makes pushes work) and Key type **Signing Key**
+   (makes commits show the **Verified** badge); same two-registration pattern
+   as the nano runbook §5. `agent-git doctor` + the §3.7 smoke test verify
+   both legs.
 
-### 3.4 Create the service account (read-only)
+### 3.4 Service account — ALREADY CREATED (`homelab-agent-bot-sa`)
 
-9. 1Password → **Developer → Service Accounts** (or
-   <https://my.1password.com/developer-tools/infrastructure-secrets>) →
-   **New Service Account**, name `homelab-agent-git`.
-10. Grant access to **`homelab-agents` only**, permission **Read Items**
-    (NOT "Manage vault", NOT write). No other vaults.
-11. Copy the token (starts with `ops_…`, shown once). Set an expiry if your
-    plan supports it and diarize the rotation (§5).
+6. ✅ **Done (owner, 2026-12-11):** the 1Password service account
+   **`homelab-agent-bot-sa`** exists. Intended grant (verify in the 1Password
+   UI if it was created earlier): **`homelab-agents` only**, permission
+   **Read Items** (NOT "Manage vault", NOT write; no other vaults).
+7. The token (starts with `ops_…`) is shown **once** at creation — if it was
+   not saved, rotate the SA to mint a fresh token (§5), then take it to §3.5.
+   Set an expiry if the plan supports it and diarize the rotation (§5).
 
 ### 3.5 Encrypt the token into the repo (sops — owner only)
 
-12. In the PRIMARY checkout (or this PR's branch, before merge):
+8. In the PRIMARY checkout (or this PR's branch, before merge):
 
 ```sh
 cd ~/git/homelab
@@ -150,8 +149,9 @@ sops nix-config/modules/ai/ai-opencode/secrets/agent-git.yaml
 
 New file — sops picks recipients from the root `.sops.yaml` (creation rule
 `secrets/([^/]+/)?[^/]+\.(yaml|json|env|ini)$` matches this path; encrypts to
-all six host age keys). The file contents must be exactly one key — **the
-value MUST be a quoted string**: unquoted scalars are typed by YAML
+all six host age keys). The value is the `ops_…` token of the service account
+**`homelab-agent-bot-sa`** (§3.4). The file contents must be exactly one key —
+**the value MUST be a quoted string**: unquoted scalars are typed by YAML
 (`type:int` has bitten this repo twice — a leading `ops_` is safe today, but
 quote it so a future token format can't regress):
 
@@ -159,7 +159,7 @@ quote it so a future token format can't regress):
 op_agent_sa_token: "ops_PASTE-THE-SERVICE-ACCOUNT-TOKEN-HERE"
 ```
 
-13. Save, then commit the ciphertext (safe for git):
+9. Save, then commit the ciphertext (safe for git):
 
 ```sh
 git add nix-config/modules/ai/ai-opencode/secrets/agent-git.yaml
@@ -172,17 +172,17 @@ becomes active on the next eval. **Until this file is committed, the wiring in
 this PR is inert by design** (everything builds and evaluates green; the lane
 just reports "SA token file not readable").
 
-### 3.6 Confirm the bot identity constants
+### 3.6 Confirm the bot identity constants — DONE
 
-14. `BOT_USER=rae-hill-bot` is already baked into `scripts/agent-git.sh`. Edit
-    the one remaining constant: replace `TODO-owner-confirms` with the bot's
-    verified (noreply) email from §3.1 step 2 — or, to test first:
-    `AGENT_GIT_BOT_EMAIL=… agent-git doctor`. Commit the constant change
-    (`chore(agent-git): confirm BOT_EMAIL for rae-hill-bot`).
+10. ✅ **Done (owner, 2026-12-11):** both constants are baked into
+    `scripts/agent-git.sh` — `BOT_USER=rae-hill-bot`,
+    `BOT_EMAIL=violet-bot@rae-hill.dev`. No TODO constants remain. To test
+    other identities without editing the file:
+    `AGENT_GIT_BOT_USER=… AGENT_GIT_BOT_EMAIL=… agent-git doctor`.
 
 ### 3.7 Deploy the token file + verify
 
-15. On the workstation (owner/Controller only — deploys are restricted):
+11. On the workstation (owner/Controller only — deploys are restricted):
     `deploy nixos` (or a jacob-only `home-manager switch` on the flake's
     `jacob@nixos`), then:
 
@@ -192,12 +192,12 @@ zsh -c 'echo $OP_AGENT_SA_TOKEN_FILE'                # → the same path
 agent-git doctor                                     # → ALL PASS (§4)
 ```
 
-`agent-git doctor` checks, in order: required commands, token file,
-placeholder constants (WARN), SA auth + vault/item reachability, key fields
-non-empty, temp-agent round-trip (fingerprint match), and `ssh -T
-git@github.com` over the lane reporting `Hi <BOT_USER>!`.
+`agent-git doctor` checks, in order: required commands, token file, bot
+identity (INFO), SA auth + vault/item reachability, key fields non-empty,
+temp-agent round-trip (fingerprint match), and `ssh -T git@github.com` over
+the lane reporting `Hi rae-hill-bot!`.
 
-16. Smoke test end-to-end (scratch branch, then delete it):
+12. Smoke test end-to-end (scratch branch, then delete it):
 
 ```sh
 git switch -c scratch/agent-git-smoke
@@ -209,8 +209,8 @@ agent-git push -u origin scratch/agent-git-smoke   # ask-prompt expected under a
 git push origin --delete scratch/agent-git-smoke   # (owner lane)
 ```
 
-17. Optional: `secrets-check nixos --scope opencode` now resolves
-    `op_agent_sa_token` (it reports it missing until step 13 lands).
+13. Optional: `secrets-check nixos --scope opencode` now resolves
+    `op_agent_sa_token` (it reports it missing until step 9 lands).
 
 ## 4. Agent usage
 
@@ -249,8 +249,8 @@ _Unverified_, which is the honest signal).
 
 **SA token compromised / expiry rotation:**
 
-1. 1Password → Service Accounts → `homelab-agent-git` → **rotate/regenerate**
-   the token (the old token dies immediately).
+1. 1Password → Service Accounts → `homelab-agent-bot-sa` →
+   **rotate/regenerate** the token (the old token dies immediately).
 2. Owner: `sops nix-config/modules/ai/ai-opencode/secrets/agent-git.yaml`,
    replace the quoted value, save, commit the ciphertext.
 3. `deploy nixos` (or HM switch) → `agent-git doctor` → ALL PASS.
@@ -278,11 +278,10 @@ lane is unaffected either way.
 | `agent-git: SA token file not readable: …/op_agent_sa_token`   | §3.5 not done (encrypted yaml uncommitted) or §3.7 not deployed. Check `git log -- nix-config/modules/ai/ai-opencode/secrets/agent-git.yaml`, then HM-switch. Override path: `OP_AGENT_SA_TOKEN_FILE`.                                          |
 | `op item get failed … 401/403 / invalid service account token` | SA token revoked, expired, or edited wrong (YAML re-typing — keep it quoted). Rotate per §5, re-encrypt, switch.                                                                                                                                |
 | `op … isn't an item in the "homelab-agents" vault`             | Item or vault renamed/deleted. Restore the names (`agent-ssh-key` / `homelab-agents`) or set `AGENT_GIT_OP_ITEM` / `AGENT_GIT_OP_VAULT` and update the script constants + this doc.                                                             |
-| `jq … no field matching PRIVATE_KEY`                           | Item is not an SSH-category keypair, or fields were renamed. Regenerate as §3.2 step 5 (the selector tries purpose → id → label, so stock 1Password SSH items always match).                                                                    |
-| `loading the bot private key into the temporary agent failed`  | Key carries a passphrase (must be empty — §3.2 step 5), or op returned an error page (check the printed `op:` lines). `op` unreachable (network/DNS) shows here too: 1Password must be up for the lane to work.                                 |
-| `BOT_EMAIL is still the placeholder`                           | §3.6 not done. Edit the constants or export `AGENT_GIT_BOT_USER` / `AGENT_GIT_BOT_EMAIL`.                                                                                                                                                       |
-| push: `Permission denied (publickey)`                          | Pubkey not registered on the **bot** account as an **Authentication Key** (§3.3 step 7), registered on the wrong account, or bot lost repo access. `agent-git doctor` step 5 shows which account the lane authenticates as.                     |
-| Commits show **Unverified** on GitHub                          | Signing key not registered as **Signing Key** type (§3.3 step 8), or `BOT_EMAIL` is not a verified email on the bot account (use the noreply form, §3.1 step 2).                                                                                |
+| `jq … no field matching PRIVATE_KEY`                           | Item is not an SSH-category keypair, or fields were renamed. Regenerate per §3.2 (the selector tries purpose → id → label, so stock 1Password SSH items always match).                                                                          |
+| `loading the bot private key into the temporary agent failed`  | Key carries a passphrase (must be empty — §3.2), or op returned an error page (check the printed `op:` lines). `op` unreachable (network/DNS) shows here too: 1Password must be up for the lane to work.                                        |
+| push: `Permission denied (publickey)`                          | Pubkey not registered on the **bot** account as an **Authentication Key** (§3.3), registered on the wrong account, or bot lost repo access. The `agent-git doctor` github.com check shows which account the lane authenticates as.              |
+| Commits show **Unverified** on GitHub                          | Signing key not registered as **Signing Key** type (§3.3), or the author email is not verified on the bot account — it must be exactly `violet-bot@rae-hill.dev` (§3.1 step 2).                                                                 |
 | `ssh-keygen -Y sign failed` during commit                      | The temp agent died mid-run (OOM/kill) or `SSH_AUTH_SOCK` was overridden by the caller. Re-run; if persistent, `agent-git doctor`.                                                                                                              |
 | Lane hangs on first push from a fresh machine                  | Host-key pinning prompt — the lane uses `StrictHostKeyChecking=accept-new`, so this should not happen; if it does, `ssh -T git@github.com` once via the owner lane to pin github.com in `~/.ssh/known_hosts`.                                   |
 | Stale agents / temp dirs after a `kill -9` of the script       | The trap can't run under SIGKILL. Clean up: `pkill -f 'ssh-agent -a /tmp/agent-git'` and `rm -rf /tmp/agent-git.*`. (Normal exits — including Ctrl-C and errors — always clean up; verified.)                                                   |

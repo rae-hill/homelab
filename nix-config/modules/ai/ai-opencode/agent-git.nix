@@ -1,8 +1,9 @@
 # agent-git 1Password SSH lane — home-manager side (docs/agent-git-1password.md).
 #
-# Declares the sops secret `op_agent_sa_token` consumed by
-# scripts/agent-git.sh: the 1Password SERVICE ACCOUNT token (read-only on the
-# `homelab-agents` vault) that lets AGENTS fetch the GitHub bot's SSH keypair
+# Declare the sops secret `op_agent_sa_token` consumed by
+# scripts/agent-git.sh: the 1Password SERVICE ACCOUNT token (SA
+# `homelab-agent-bot-sa`, read-only on the `homelab-agents` vault) that lets
+# AGENTS fetch the GitHub bot's SSH keypair
 # at every invocation — the headless commit/push lane for when the owner is
 # not home to touch her YubiKey nano. The bot's PRIVATE KEY itself is NEVER
 # stored in sops; 1Password is the key's source of truth (owner decision
