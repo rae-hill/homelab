@@ -7,7 +7,10 @@
 > stdio server with a sops-delivered service-account token, exercised on all three
 > stacks; the GitHub author-role server (`docs/github-mcp.md`) is the third —
 > workstation-only (opencode/t3code; openclaw deliberately not wired), with a
-> least-privilege `--tools` wrapper and a pathExists-gated sops PAT.
+> least-privilege `--tools` wrapper and a pathExists-gated sops PAT; the GitGuardian
+> incident-triage server (`docs/gitguardian-mcp.md`) is the fourth — workstation-only
+> like GitHub, built from upstream source via its own `uv.lock` (not in nixpkgs), with
+> a scope-fenced PAT and read-allow/triage-write-ask permission rules.
 
 ## 1. The three stacks
 
@@ -219,3 +222,13 @@ Then run the repo gates (`nix build .#checks.x86_64-linux.formatting`, `yarn lin
   env — upstream has no `_FILE` form) + t3 inheritance. openclaw deliberately NOT wired
   (mini's agent does not open PRs — plan §5.3 of `docs/agentic-cicd-plan.md`). Full
   runbook and owner steps: `docs/github-mcp.md`.
+- **GitGuardian (required-check false-positive triage):** `modules/ai/mcp-gitguardian/`
+  (builds upstream ggmcp from its own `uv.lock` via a wheelhouse FOD — not in nixpkgs,
+  not on PyPI — plus the token-resolving/headless wrapper + secretspec) + a
+  pathExists-gated entry in `modules/ai/ai-opencode/mcp.nix` (opencode, PAT via HM sops
+  → `environment.GITGUARDIAN_TOKEN_FILE`; the wrapper exports the VALUE and bakes in
+  `ENABLE_LOCAL_OAUTH=false` — upstream defaults to an interactive browser login) +
+  read-allow/triage-write-ask rules in `modules/ai/ai-opencode/permissions.nix` (MCP
+  tools gate as action `<server>_<tool>`, findLast semantics — catch-all ask FIRST,
+  read allows after) + t3 inheritance. openclaw deliberately NOT wired (mini's agent
+  does not triage incidents). Full runbook and owner steps: `docs/gitguardian-mcp.md`.
