@@ -134,3 +134,54 @@
   is lost. This is the exact failure the never-squash rule (AGENTS.md →
   Shared-repo git safety; `controller-workflow` skill step 6) exists to
   prevent, now with a live specimen.
+
+## 10. Merge-commit method is the standard + ruleset hardened — owner decisions 2026-12-11
+
+- **Decision A — merge method (owner, Violet, 2026-12-11, verbatim):**
+  "instead of rebasing for PR merges, how about merge? So that way we
+  maintain the commit history. We'll have merge commits, but that's fine."
+  This SUPERSEDES "never a merge commit" everywhere (AGENTS.md publish-flow
+  bullet, `controller-workflow` SKILL.md merge step + bans, plan-doc
+  rebase-merge assumptions — all amended on this branch). Rationale:
+  - GitHub's **rebase-and-merge regenerates commits server-side and CANNOT
+    re-sign them** (docs-confirmed, about-commit-signature-verification:
+    "GitHub doesn't have access to the committer's private signing keys, so
+    it can't sign the commit on the user's behalf") — fundamentally
+    incompatible with the `required_signatures` ruleset.
+  - **Merge commits land PR commits untouched** — SHAs, SSH signatures and
+    `Agent-*` trailers preserved — with GitHub signing the merge commit
+    itself (`verified: true` on GitHub; observed live on the #13 merge
+    `5d4ec6ce07` and the #14 merge `1a9a2097f1`).
+  - `gh pr merge --merge` is fully **headless** (API lane), enabling
+    owner-absent merges per the owner's "y'all can merge automatically, no
+    need to wait for me".
+- **Decision B — ruleset hardened (owner, 2026-12-11).** Live `protec main`
+  inventory: `required_signatures` ON + `pull_request` {
+  `allowed_merge_methods: ["merge"]`, `required_approving_review_count: 1`,
+  `require_last_push_approval: true` } + `required_linear_history` REMOVED
+  (merge commits are the standard) + repo-level "Allow merge commits"
+  re-enabled. Squash stays disabled at the repo level — **never-squash is now
+  server-enforced**. This closes item 9's ruleset-gap follow-up.
+- **Interim bypass pattern (until the reviewer-bot approval lane lands):**
+  `required_approving_review_count: 1` is unsatisfiable for
+  Controller-opened PRs — the author is the owner account (`rae-hill`), which
+  cannot self-approve. Merges therefore ride `gh pr merge --merge --admin`
+  WITH the delegated reviewer's verdict quoted in the merge-commit body
+  (`--body`). Specimens: PR #13 (`5d4ec6ce07`) and PR #14 (`1a9a2097f1`) —
+  both merge bodies quote the qwen4-max APPROVE verdict and the bypass
+  rationale.
+- **Backlog pointers:**
+  - Reviewer-bot approval lane (`rae-hill-bot-reviewer` posts formal GitHub
+    approvals via agent-git) — IN FLIGHT on the sibling agent-git branch;
+    when it lands, the `--admin` bypass pattern retires.
+  - Org migration for real collaborator roles (owner backlog) — would give
+    the reviewer bot a distinct identity and unlock non-bypass approvals.
+  - Local verification of GitHub-signed merge commits: they show `%G?` = E
+    locally because GitHub signs merge commits with its **GPG web-flow key**
+    (RSA key ID `B5690EEEBB952194`; public key at
+    <https://github.com/web-flow.gpg> — verified via
+    `git log --show-signature 1a9a2097f1`), NOT an SSH key. Fix = import the
+    web-flow GPG public key into the local keyring; `gpg.ssh.allowedSignersFile`
+    does NOT help (the `ssh_keys` published at `api.github.com/meta` are host
+    keys; there is no `ssh_signing_keys` field). Owner decision needed on
+    where the keyring import is managed (HM `programs.gpg` vs manual).
