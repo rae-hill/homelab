@@ -1,6 +1,6 @@
 ---
 name: controller-workflow
-description: Operating as a Controller agent — the top-level T3-level thread the owner talks to: worktree setup, delegating worker agents, pushing branches, and creating/reviewing/merging GitHub PRs. origin/main is the source of truth and code lands ONLY via a rebased-merged PR (2026-12 flip; GitHub git transport is SSH+YubiKey primary — owner decision 2026-12-10 — with HTTPS+PAT only as an owner-authorized fallback). CONTROLLER-LEVEL ONLY — workers/subagents never push, never create or merge PRs, never deploy, never solicit secrets or ask-prompts. Supersedes the former pushing-to-main skill, deleted in the same change. Use when a Controller branches, delegates, pushes, opens or merges a PR, syncs local main, or hits a GitHub auth failure.
+description: Operating as a Controller agent — the top-level T3-level thread the owner talks to: worktree setup, delegating worker agents, pushing branches, and creating/reviewing/merging GitHub PRs. origin/main is the source of truth and code lands ONLY via a PR merged with the merge-commit method (2026-12 flip; GitHub git transport is SSH+YubiKey primary — owner decision 2026-12-10 — with HTTPS+PAT only as an owner-authorized fallback). CONTROLLER-LEVEL ONLY — workers/subagents never push, never create or merge PRs, never deploy, never solicit secrets or ask-prompts. Supersedes the former pushing-to-main skill, deleted in the same change. Use when a Controller branches, delegates, pushes, opens or merges a PR, syncs local main, or hits a GitHub auth failure.
 ---
 
 # Controller agent workflow (Controller only)
@@ -66,8 +66,9 @@ description: Operating as a Controller agent — the top-level T3-level thread t
 ## Source of truth: `origin/main` (flipped 2026-12)
 
 - **`origin/main` is authoritative** — it used to be local `main`. Code enters
-  `main` ONLY via a GitHub pull request, **rebase-merged by the Controller
-  after a delegated review passes**.
+  `main` ONLY via a GitHub pull request, **merged (merge-commit method) by
+  the Controller after a delegated review passes** (owner decision
+  2026-12-11 — `docs/triage/README.md` item 10).
 - **Local `main` is a sync-only mirror**: `git fetch` + `git merge --ff-only
   origin/main`, run from the PRIMARY checkout only. Never commit to it, never
   move its ref from a linked worktree, never rebase work onto it (branch from
@@ -106,14 +107,32 @@ description: Operating as a Controller agent — the top-level T3-level thread t
    `reviewing-pull-requests` skill to a stronger model (e.g.
    `openrouter/qwen/qwen4-max`); address the findings (extra commits on the
    same branch — the reviewer's verdict + numbered findings are the contract).
-6. **Merge with `gh pr merge --rebase`** (the ask-prompt is the owner gate).
-   **Never squash** — squashing destroys the per-commit `Agent-*` trailers;
-   **never a merge commit; never force-push.** `--rebase` rebases server-side
-   when the branch is mergeable; if GitHub rejects it as stale/conflicted,
-   rebase the branch locally onto fresh `origin/main`, re-run step 2, and get
-   the owner's explicit OK before any `--force-with-lease` on that PR branch
-   (a PR branch nobody else has checked out — `main` is never force-pushed,
-   see bans). Record the force-push in the report.
+6. **Merge with `gh pr merge --merge`** — the **merge-commit method is the
+   standard** (owner decision 2026-12-11, `docs/triage/README.md` item 10):
+   GitHub's rebase-and-merge regenerates commits server-side and CANNOT
+   re-sign them (docs-confirmed: "GitHub doesn't have access to the
+   committer's private signing keys" — github.com docs,
+   about-commit-signature-verification), which is fundamentally incompatible
+   with the `required_signatures` ruleset; a merge commit lands the PR
+   commits untouched (SHAs, SSH signatures, `Agent-*` trailers preserved)
+   with GitHub GPG-signing the merge commit itself (`verified: true` —
+   observed live on #13 `5d4ec6ce07` and #14 `1a9a2097f1`). `gh pr merge`
+   rides the API lane, fully headless — owner-absent merges are authorized
+   ("y'all can merge automatically, no need to wait for me"). The ask-prompt
+   remains the Controller's approval gate; the live `protec main` ruleset
+   (required_signatures + 1 approval + last-push approval, merge-only) is
+   the server-side gate. **Interim bypass pattern:** until the reviewer-bot
+   approval lane lands, the required approval is unsatisfiable for
+   Controller-opened PRs (author = owner account cannot self-approve) →
+   merge with `--admin` and quote the delegated reviewer's verdict in the
+   merge-commit body (`--body`; specimens: #13, #14). **Never squash** —
+   destroys the per-commit `Agent-*` trailers (repo-level squash is disabled
+   server-side); **never force-push.** If GitHub rejects the merge as
+   stale/conflicted, rebase the branch locally onto fresh `origin/main`,
+   re-run step 2, and get the owner's explicit OK before any
+   `--force-with-lease` on that PR branch (a PR branch nobody else has
+   checked out — `main` is never force-pushed, see bans). Record the
+   force-push in the report.
 7. **Sync local `main`** from the PRIMARY checkout: `git fetch origin` +
    `git merge --ff-only origin/main` (keep every other worktree's base
    current, below).
@@ -133,9 +152,9 @@ park finished work promptly.
   re-affirmed at review round 1 on 2026-12-11 — `docs/triage/README.md`
   item 1): `origin` is `git@github.com:rae-hill/homelab.git` in the primary
   checkout AND every worktree, so pushes/fetches ride SSH regardless of any
-  `gh` setting. (`gh config get git_protocol` still reports `https` in
-  `~/.config/gh/config.yml`; it SHOULD be `ssh` — owner flip pending as of
-  2026-12-11. The setting only affects URLs `gh` itself constructs, e.g.
+  `gh` setting. (`gh config get git_protocol` reports `ssh` in
+  `~/.config/gh/config.yml` — flipped by the owner 2026-12-11 10:47 local;
+  the setting only affects URLs `gh` itself constructs, e.g.
   `gh repo clone`, not `origin`.)
   Pushes/fetches authenticate with the **touch-required** auth key
   `id_ed25519_sk_nano_auth` (`docs/nano-yubikey-ssh-enrollment.md` §7–§8):
@@ -199,7 +218,8 @@ park finished work promptly.
   `git write-tree`), tag a snapshot (`git commit-tree` + `git tag`) before
   restoring (AGENTS.md → Shared-repo git safety).
 - Committing to local `main`, or landing anything except through a PR.
-- Squash merges and merge commits (they destroy per-commit `Agent-*` trailers
-  / bisectability).
+- Squash merges — they destroy the per-commit `Agent-*` trailers
+  (repo-level squash is disabled server-side; the merge-commit method is
+  the standard, step 6).
 - Workers pushing, opening/merging PRs, deploying, or soliciting an
   ask-prompt — anything, anywhere, at all.
