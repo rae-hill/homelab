@@ -2,7 +2,7 @@
   {
     "name": "nixpkgs-26.05",
     "url": "https://github.com/NixOS/nixpkgs.git",
-    "rev": "6fcc160353f63555b560f25588925133c8f61f2a",
+    "rev": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
     "branch": "nixos-26.05"
   },
   {
