@@ -224,12 +224,16 @@ Global opencode config lives in home-manager: `nix-config/home-configs/jacob-nix
 `programs.opencode` (V2 schema; opencode from `pkgs-unstable`; theme via `cli.json`).
 Permission policy (ordered rules, last match wins):
 
-- `edit` allowed in the project; external directories ask, except `~/git/*` (allowed)
+- `edit` allowed in the project; external directories ask (permissions.nix declares NO
+  `~/git/*` exception — a doc claim here predated the code and was corrected 2026-12-11;
+  adding the rule is an owner decision, not a doc fix)
 - `shell` asks by default; the allowlist covers read-only inspection, `cp`/`mv`/`mkdir`/
   `touch`/`ln`, git inspection + `git add` + `git commit --no-verify` + the worktree/sync
-  plumbing `git switch`, `git merge --ff-only`, and `git worktree` (detached throwaway
-  checkouts), read-only `gh` (`pr view`/`pr diff`/`pr list`/`pr checks`/`repo view`/
-  `run view`/`run list`), and nix/yarn/dprint tooling
+  plumbing `git switch -c`, `git merge --ff-only`, and `git worktree` (detached throwaway
+  checkouts; destructive flag forms — `worktree remove --force`/`-f`,
+  `switch -c … --discard-changes`/`--force`/`-f` — are re-gated to ask), read-only `gh`
+  (`pr view`/`pr diff`/`pr list`/`pr checks`/`repo view`/`run view`/`run list`), and
+  nix/yarn/dprint tooling
 - `sops`/`sudo` shell commands are denied; `webfetch` asks; plain `git commit`/`git push`, the
   `gh` writes (`pr create`/`pr merge`/`pr review`), `rm`, and anything else not allowlisted asks
 
@@ -294,11 +298,15 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
   touched host/home configs); review `git log --oneline origin/main..HEAD` and the diff for
   plaintext secrets (encrypted sops `ENC[...]` yaml is fine); `git push -u origin <branch>`;
   `gh pr create`; delegate a review (`reviewing-pull-requests` skill, stronger model); address
-  findings; `gh pr merge --rebase`; then sync local `main` ff-only. The opencode ask-prompts on
-  `git push`/`gh pr merge` **ARE the human gates** — GitHub auth is HTTPS + PAT via the `gh`
-  credential helper, so no YubiKey touch is involved and nothing else stops an unapproved
-  publish. Never squash (it destroys the per-commit `Agent-*` trailers), never a merge commit,
-  never force-push.
+  findings; `gh pr merge --rebase` (Controller-executed, ask-gated — owner decision 2026-12-11,
+  `docs/triage/README.md` item 9); then sync local `main` ff-only. The opencode ask-prompts on
+  `git push`/`gh pr merge` **ARE the human approval gates**; the git transport is **SSH +
+  YubiKey** (`origin` is `git@github.com:…`, so pushes ride SSH regardless of `gh`'s
+  `git_protocol` — whose flip to `ssh` is a pending owner step), so a cold-window publish
+  additionally needs the owner's touch on the nano to warm the 15-minute ControlMaster window
+  (`docs/nano-yubikey-ssh-enrollment.md`). HTTPS + PAT is at most a documented owner-authorized
+  fallback — never switch credentials silently. Never squash (it destroys the per-commit
+  `Agent-*` trailers), never a merge commit, never force-push.
 - **Every active worktree must be current with `origin/main` before a push.** A worktree sitting
   on a stale base is the divergence window. Before publishing, rebase active Controller/worker
   branches onto the current `origin/main` (finished work landed via PR or dropped), so the

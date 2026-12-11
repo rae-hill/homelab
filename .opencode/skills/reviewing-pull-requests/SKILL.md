@@ -7,8 +7,9 @@ description: Reviewing a GitHub pull request for this repo — either a human-op
 
 `origin/main` is the source of truth; code lands ONLY via GitHub PR, rebased-merged
 by a **Controller** agent (top-level T3 thread) after a delegated review passes
-(owner-approved doctrine, 2026-12). The Controller delegates review to a STRONGER
-model — today `openrouter/qwen/qwen4-max`.
+(owner-approved doctrine — the 2026-12-11 "Controller merges, ask-gated" decision,
+substantiated in `docs/triage/README.md` item 9). The Controller delegates review to
+a STRONGER model — today `openrouter/qwen/qwen4-max`.
 
 ## Who uses this / two invocation modes
 
@@ -59,6 +60,14 @@ applicable for TS changes; `nix build .#checks.x86_64-linux.shellcheck`,
 nix/shell changes. Nix evaluates the **git tree**, so uncommitted files are
 invisible — in a detached worktree of the PR head everything is committed by
 definition, which is exactly why you review there.
+
+**Worktree bootstrap:** a FRESH detached worktree has no `node_modules` and no
+`.pnp.cjs` (yarn deps are per-checkout) — run `yarn install` inside it before
+the yarn checks when the diff touches TS (or run them from a checkout whose
+deps are already installed, against the worktree's files). The `repos/*`
+submodules are likewise empty in fresh worktrees, but they are excluded from
+the formatting gate and none of the checks above read them, so the nix checks
+pass as-is.
 
 ## Review checklist (repo-specific)
 

@@ -36,7 +36,9 @@
   list_pull_requests`.
   - `push_files` EXCLUDED: agent branch pushes go through git/SSH, where commit signing +
     the nano key already apply.
-  - `merge_pull_request` EXCLUDED: the owner clicks merge, full stop.
+  - `merge_pull_request` EXCLUDED: merges never ride the MCP server — the ask-gated
+    Controller merges via the `gh` CLI (owner decision 2026-12-11, `docs/triage/README.md`
+    item 9; was "the owner clicks merge, full stop" — see the plan's top-of-doc amendment).
 - **The PAT scope is the real fence; the `--tools` allowlist is UX/context hygiene**
   (plan §3.2): fine-grained PAT, `rae-hill/homelab` only, 90-day expiry; Pull requests
   R/W; Contents R/W; **NO Commit statuses** (an author agent cannot green its own PR —
@@ -170,9 +172,11 @@ Workstation only — no fleet host is touched by this feature (mini is not wired
    ask the agent to call `list_pull_requests` (`state=open`) on `rae-hill/homelab` —
    proves PAT auth end-to-end without writing anything.
 5. **t3code:** Settings → Providers → Refresh provider status; the github tools appear.
-6. **Fence proofs:** `tools/list` has no `merge_pull_request` (owner-click-only merges;
-   the server-side block lands with the phase-3 ruleset, plan §7 — until then
-   "agents must not merge" stays convention per AGENTS.md); a raw
+6. **Fence proofs:** `tools/list` has no `merge_pull_request` (merges never ride the MCP
+   server — the ask-gated Controller merges via the `gh` CLI, owner decision 2026-12-11 /
+   triage item 9; WORKERS never merge — convention per AGENTS.md/skills. The server-side
+   ruleset block lands with phase 3, plan §7 — until then the opencode ask-prompt is the
+   only merge gate, triage item 9); a raw
    `POST /repos/rae-hill/homelab/statuses/<sha>` with the author PAT → `403` (Commit
    statuses NONE — an author agent cannot green its own PR even via raw API).
 
@@ -202,7 +206,8 @@ Workstation only — no fleet host is touched by this feature (mini is not wired
   or argv; `/proc/<pid>/environ` is jacob+root only.
 - **Attribution:** every author action appears on GitHub as `rae-hill` (the PAT lives on
   the owner account). Commits carry `Agent-*` trailers (AGENTS.md); PR bodies should too
-  (the phase-1 `opening-prs` skill covers PR-body conventions — separate lane).
+  (the `controller-workflow` skill — drafted as `opening-prs` in the plan — covers
+  PR-body conventions; separate lane).
 
 ## 7. Phase 2 preview — reviewer wrapper + the `set_commit_status` finding
 
@@ -224,12 +229,12 @@ Consequence: plan §6.4's `agent-review/qwen4-max` commit status — and with it
 phase-3 ruleset's required-status-check leg (plan §7) — cannot be posted through the
 local github-mcp-server as pinned. Options for phase 2 (owner decision):
 
-| Option                                     | Shape                                                                                                                  | Trade-off                                                                                       |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| a. Review-only gate (drop the status)      | reviewer wrapper = `pull_request_read,pull_request_review_write,get_file_contents`; ruleset requires the approval only | simplest; loses the machine-readable gate independent of review-dismissal semantics             |
-| b. Status via REST from the reviewer stack | reviewer posts `POST /repos/{owner}/{repo}/statuses/{sha}` (curl + reviewer PAT; statuses R/W per plan §3.2)           | keeps BOTH gates; one shell step outside MCP in the `reviewing-prs` skill; zero new infra       |
-| c. Status via a CI workflow                | a small workflow posts the status after the reviewer signals                                                           | status comes from the Actions identity; extra moving part + a signal channel to build           |
-| d. Remote MCP server for the reviewer leg  | `https://api.githubcopilot.com/mcp/` with the reviewer PAT                                                             | un-pins the version — the very property plan §5.1 chose local mode for; tool surface unverified |
+| Option                                     | Shape                                                                                                                  | Trade-off                                                                                                                                    |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| a. Review-only gate (drop the status)      | reviewer wrapper = `pull_request_read,pull_request_review_write,get_file_contents`; ruleset requires the approval only | simplest; loses the machine-readable gate independent of review-dismissal semantics                                                          |
+| b. Status via REST from the reviewer stack | reviewer posts `POST /repos/{owner}/{repo}/statuses/{sha}` (curl + reviewer PAT; statuses R/W per plan §3.2)           | keeps BOTH gates; one shell step outside MCP in the `reviewing-pull-requests` skill (drafted as `reviewing-prs` in the plan); zero new infra |
+| c. Status via a CI workflow                | a small workflow posts the status after the reviewer signals                                                           | status comes from the Actions identity; extra moving part + a signal channel to build                                                        |
+| d. Remote MCP server for the reviewer leg  | `https://api.githubcopilot.com/mcp/` with the reviewer PAT                                                             | un-pins the version — the very property plan §5.1 chose local mode for; tool surface unverified                                              |
 
 (b) is the closest to plan §6.4's intent with zero new infrastructure.
 

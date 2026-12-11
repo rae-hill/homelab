@@ -1,6 +1,6 @@
 ---
 name: controller-workflow
-description: Operating as a Controller agent — the top-level T3-level thread the owner talks to: worktree setup, delegating worker agents, pushing branches, and creating/reviewing/merging GitHub PRs. origin/main is the source of truth and code lands ONLY via a rebased-merged PR (2026-12 flip; GitHub auth is HTTPS+PAT primary with YubiKey SSH as break-glass). CONTROLLER-LEVEL ONLY — workers/subagents never push, never create or merge PRs, never deploy, never solicit secrets or ask-prompts. Supersedes the former pushing-to-main skill, deleted in the same change. Use when a Controller branches, delegates, pushes, opens or merges a PR, syncs local main, or hits a GitHub auth failure.
+description: Operating as a Controller agent — the top-level T3-level thread the owner talks to: worktree setup, delegating worker agents, pushing branches, and creating/reviewing/merging GitHub PRs. origin/main is the source of truth and code lands ONLY via a rebased-merged PR (2026-12 flip; GitHub git transport is SSH+YubiKey primary — owner decision 2026-12-10 — with HTTPS+PAT only as an owner-authorized fallback). CONTROLLER-LEVEL ONLY — workers/subagents never push, never create or merge PRs, never deploy, never solicit secrets or ask-prompts. Supersedes the former pushing-to-main skill, deleted in the same change. Use when a Controller branches, delegates, pushes, opens or merges a PR, syncs local main, or hits a GitHub auth failure.
 ---
 
 # Controller agent workflow (Controller only)
@@ -9,6 +9,11 @@ description: Operating as a Controller agent — the top-level T3-level thread t
 > deleted in the same change that adds this skill — direct pushes to `main`
 > are gone; landing is PR-only. Any older doc/runbook still citing
 > `pushing-to-main` means this skill.
+>
+> **Skill-name remap.** `docs/agentic-cicd-plan.md` drafted the author-side
+> skill as `opening-prs` and the reviewer-side skill as `reviewing-prs`; the
+> shipped names are `controller-workflow` and `reviewing-pull-requests`. Any
+> doc still citing the drafted names means the shipped skills.
 
 ## Roles: Controller vs worker
 
@@ -45,8 +50,10 @@ description: Operating as a Controller agent — the top-level T3-level thread t
   `worktree_create` + `session.move` (make it the session's cwd), or T3
   `workspaceStrategy`. **Never work in the primary checkout**
   (`/home/jacob/git/homelab`): the owner works on `main` there, unperturbed.
-  The primary checkout is used by agents for exactly two things: the
+  The primary checkout is used by agents for exactly two MUTATING things: the
   `--ff-only` sync of local `main` below, and deploys (`deploying-hosts`).
+  (Read-only exception: the `.husky/_` hook bootstrap in step 3 below copies
+  FROM the primary checkout.)
 - **Workers** get one of two setups, chosen by the Controller:
   - (a) **Share the Controller's worktree** when the file sets are disjoint —
     the worker edits, the Controller integrates and commits. Cheapest; no
@@ -122,15 +129,32 @@ park finished work promptly.
 
 ## GitHub auth
 
-- **Primary transport = HTTPS + PAT via the `gh` credential helper**:
-  `gh auth login` + `gh auth setup-git`; origin URL
-  `https://github.com/rae-hill/homelab.git` (worktrees inherit it; if
-  `git remote -v` shows `git@github.com:…` you are on the SSH/break-glass
-  path below and a touch gate applies). **Pushes and fetches need NO YubiKey
-  touch.** The PAT is a bearer secret in `~/.config/gh/hosts.yml` (0600), so
-  **the physical-presence gate is gone** — the opencode ask-prompts on
-  `git push` / `gh pr merge` **ARE** the human gates. Say that explicitly
-  whenever the owner asks what is holding a publish back.
+- **Primary git transport = SSH + YubiKey** (owner decision 2026-12-10,
+  re-affirmed at review round 1 on 2026-12-11 — `docs/triage/README.md`
+  item 1): `origin` is `git@github.com:rae-hill/homelab.git` in the primary
+  checkout AND every worktree, so pushes/fetches ride SSH regardless of any
+  `gh` setting. (`gh config get git_protocol` still reports `https` in
+  `~/.config/gh/config.yml`; it SHOULD be `ssh` — owner flip pending as of
+  2026-12-11. The setting only affects URLs `gh` itself constructs, e.g.
+  `gh repo clone`, not `origin`.)
+  Pushes/fetches authenticate with the **touch-required** auth key
+  `id_ed25519_sk_nano_auth` (`docs/nano-yubikey-ssh-enrollment.md` §7–§8):
+  the owner physically touches the nano to open a **15-minute ControlMaster
+  warm window** (`~/.ssh/config`: `controlPersist 15m`,
+  `nix-config/home-configs/jacob-nixos.nix`); within the window further
+  pushes need no touch. Warm it ahead of a batch with
+  `ssh -T git@github.com`. The opencode ask-prompts on `git push` /
+  `gh pr merge` are the owner's **approval** gate and the touch on a cold
+  window is the **physical** gate — both are real; never claim a publish
+  has no physical-presence gate.
+- **The `gh` CLI / GitHub MCP API lane rides a token, NOT the git
+  transport**: the active `gh` credential is the `GH_TOKEN` OAuth env token
+  (the author PAT for the MCP wrapper is provisioned per
+  `docs/github-mcp.md` §4). That lane covers PR lifecycle ops (`gh pr
+  create/view/diff`, MCP `create_pull_request`); it never carries git
+  content — the MCP wrapper deliberately excludes `push_files`, and agent
+  branch pushes go through git/SSH, where commit signing + the nano key
+  already apply.
 - **Commit signing is unchanged and touch-free**: `gpg.format=ssh`,
   `user.signingkey = ~/.ssh/yk_ssh_keys/id_ed25519_sk_nano`, enrolled
   `-O no-touch-required -O verify-required`, PIN fed non-interactively via
@@ -139,12 +163,11 @@ park finished work promptly.
   headless signing** (runbook failure-mode table, verified 2026-12-08).
   GitHub verifies SSH signatures regardless of the push transport, so HTTPS
   pushes still show **Verified**.
-- **Break-glass / fallback = SSH**: `git@github.com` with the touch-required
-  auth key `id_ed25519_sk_nano_auth` (runbook §8). The owner must physically
-  touch — "press the sides of" — the nano to open a **15-minute ControlMaster
-  warm window** (`~/.ssh/config`: `controlPersist 15m`,
-  `nix-config/home-configs/jacob-nixos.nix`); within the window further
-  pushes need no touch. Warm it ahead of a batch with `ssh -T git@github.com`.
+- **Fallback (owner-authorized ONLY) = HTTPS + PAT** via the `gh`
+  credential helper (`gh auth setup-git` rewrites the remote to
+  `https://github.com/…`). This is a demoted, documented fallback — never
+  the default (owner decision 2026-12-10: SSH + YubiKey stays primary;
+  triage item 1).
 - **Signing fails with `agent refused operation`?** Desktop/T3-spawned
   sessions can inherit GNOME seahorse as `SSH_ASKPASS` instead of the HM
   session variable. Fix per-command (do NOT disable signing):
@@ -153,10 +176,14 @@ park finished work promptly.
   SSH_SK_PIN_FILE=$HOME/.config/sops-nix/secrets/ssh_sk_pin` before the
   `git commit` (proper fix — wiring these into the T3 service env — is a
   pending follow-up; verified 2026-12-09).
-- **If an SSH push hangs, it is waiting for a touch**: tell the owner. Never
-  kill/retry in a loop, never switch credentials silently.
-- **PAT expiry surfaces as 401/403 from `gh`**: re-run `gh auth login`; SSH
-  remains the fallback meanwhile.
+- **If an SSH push hangs, it is waiting for a touch**: tell the owner (or
+  ask them to warm the window with `ssh -T git@github.com`). Do not
+  kill/retry in a loop, do not switch credentials (no PAT/HTTPS fallbacks
+  without the owner) — rule restored verbatim from the retired
+  `pushing-to-main` skill.
+- **PAT/token expiry surfaces as 401/403 from `gh` API calls** (not from
+  git pushes): re-provision per `docs/github-mcp.md` §4 (owner step) or
+  `gh auth login`. Git pushes/fetches over SSH are unaffected.
 
 ## Still forbidden for everyone (Controller included)
 

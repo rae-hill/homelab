@@ -13,8 +13,8 @@
 # (deploy-ssh-cert: needs-renewal check → broker token → step ssh certificate;
 # on-demand issuance, nothing long-lived at rest).
 #
-# sudo (plan §9): interactive TTYs get morph --passwd automatically; the T3
-# supervisor passes --passcmd 'cat <request_secret file>' explicitly. No
+# sudo (plan §9): interactive TTYs get morph --passwd automatically; the
+# Controller passes --passcmd 'cat <request_secret file>' explicitly. No
 # NOPASSWD anywhere. Legacy flake.nix remote-build-* commands remain available
 # until morph is proven (docs/deploy-runbook.md rollback notes).
 set -euo pipefail
@@ -32,7 +32,7 @@ hosts:
 examples:
   deploy augustus                        # TTY: morph --passwd added for you
   deploy augustus --passwd               # human, explicit
-  deploy augustus --passcmd 'cat /tmp/sudo-pass'   # supervisor one-shot
+  deploy augustus --passcmd 'cat /tmp/sudo-pass'   # Controller one-shot
   deploy all --dry-run                   # eval+print only (morph global flag)
 
 env:
@@ -87,7 +87,7 @@ morph_deploy() { # <on-glob|""> [extra morph args...]
   if [[ -n "$on" ]]; then
     args+=(--on "$on")
   fi
-  # Humans at a TTY get the interactive sudo prompt; agents/supervisors pass
+  # Humans at a TTY get the interactive sudo prompt; agents/Controllers pass
   # --passcmd explicitly (deploying-hosts skill). Never NOPASSWD (plan §9).
   if ! has_sudo_flag "$@" && [[ -t 0 && -t 2 ]]; then
     args+=(--passwd)
@@ -109,7 +109,7 @@ deploy_nixos() {
 
 deploy_mini() {
   echo "deploy: mini — darwin-rebuild over ssh; mini pulls origin/main," >&2
-  echo "deploy:   so pushed state is what lands (supervisor: push BEFORE mini)" >&2
+  echo "deploy:   so merged state is what lands (Controller: merge to origin/main BEFORE mini)" >&2
   ssh jacob@mini.plato-splunk.media \
     'set -e; cd ~/git/homelab && git pull --ff-only && darwin-rebuild switch --flake ".#mini"'
 }

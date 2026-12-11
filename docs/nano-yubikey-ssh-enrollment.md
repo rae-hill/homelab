@@ -7,9 +7,15 @@
 > Coding agents must NOT run any step here that mutates the key or creates
 > secrets (`sops`/`sudo` are denied to agents by policy anyway).
 >
-> **2026-12 doctrine update:** GitHub auth is primarily **HTTPS + PAT** via the
-> `gh` credential helper (`.opencode/skills/controller-workflow/SKILL.md`); the
-> touch-gated SSH auth path in §7–§8 is the **break-glass fallback**. Commit
+> **2026-12 doctrine update:** GitHub git auth stays **SSH + YubiKey
+> primary** (owner decision 2026-12-10, re-affirmed 2026-12-11 —
+> `docs/triage/README.md` item 1): pushes/fetches ride the touch-required
+> auth key's **15-minute ControlMaster warm window** (§7–§8, `~/.ssh/config`
+> `controlPersist 15m`); the owner re-warms with `ssh -T git@github.com`
+> (touch) ahead of a publish batch. The `gh` CLI / GitHub-MCP API lane uses
+> its own token and never changes the git transport; HTTPS + PAT is at most
+> an owner-authorized fallback
+> (`.opencode/skills/controller-workflow/SKILL.md` → GitHub auth). Commit
 > signing with the no-touch key (§4) is unchanged and remains the daily path.
 
 ## 0. Facts this runbook is built on
@@ -251,13 +257,13 @@ ssh-keygen -t ed25519-sk -O verify-required \
   commit signing remains fully non-interactive**.
 - Operating model for pushes: GitHub auth needs a physical touch per NEW
   connection, amortized by the ControlMaster window (15 min `ControlPersist`
-  in the github.com block). The supervisor's push flow already has the owner
+  in the github.com block). The Controller's push flow already has the owner
   in the loop (opencode's `git push` ask-prompt): owner approves → owner
   touches the nano when ssh prompts `Confirm user presence` → push proceeds.
   Warm the window ahead of a batch of agent operations with
   `ssh -T git@github.com`.
 - A cold `git fetch` by an agent with no master connection will **hang
-  waiting for a touch** — agents must surface that to the supervisor
+  waiting for a touch** — agents must surface that to the Controller
   (timeout + report), never retry-loop.
 - Alternative to a second key: flip the existing key's flags in place —
   OpenSSH ≥ 10.5 supports `ssh-keygen -p -O touch-required -f <keyfile>`
@@ -305,8 +311,8 @@ git log --show-signature -1     # expect: Good "git" signature for violet@rae-hi
 - [ ] `secrets-check nixos --scope ssh-sk-nixos` green.
 - [ ] `shred -u "$PINFILE"` done; PIN saved in 1Password (4b); encrypted
       yaml committed.
-- [ ] AGENTS.md/`.opencode/skills/pushing-to-main` understood by the
-      supervisor (push authorization + checklist).
+- [ ] AGENTS.md/`.opencode/skills/controller-workflow` understood by the
+      Controller (push authorization + checklist).
 - [ ] Old yk1 references (`id_ed25519_sk` in other host blocks of
       `jacob-nixos.nix`, remote `authorized_keys`) tracked as a SEPARATE
       migration task — this runbook only re-points github.com.

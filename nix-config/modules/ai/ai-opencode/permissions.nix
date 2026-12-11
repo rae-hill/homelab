@@ -20,6 +20,24 @@ let
 
   allowShellCmd = map (cmd: allow "shell" "${cmd} *");
 
+  # Review m1: re-gate the destructive argument forms the prefix-glob
+  # allowlist cannot exclude (opencode wildcard patterns cannot express
+  # negation). MUST sit after allowShellPrograms in the rules list — rules
+  # are ordered and last match wins (AGENTS.md → Harness). Not exhaustive:
+  # a glob cannot match a flag in arbitrary position with one pattern, so
+  # both the flag-first and the flag-after-path positions are listed; forms
+  # that match no allow pattern at all fall to the catch-all ask anyway, and
+  # the skills forbid these flags outright.
+  askGitDestructive = [
+    (ask "shell" "git switch -c * --discard-changes*")
+    (ask "shell" "git switch -c * --force*")
+    (ask "shell" "git switch -c * -f*")
+    (ask "shell" "git worktree remove --force *")
+    (ask "shell" "git worktree remove -f *")
+    (ask "shell" "git worktree remove * --force*")
+    (ask "shell" "git worktree remove * -f*")
+  ];
+
   allowRepoEdit = allow "edit" "*";
   askExternalDir = ask "external_directory" "*";
   askWebfetch = ask "webfetch" "*";
@@ -74,9 +92,21 @@ let
     "git show"
     "git stash list"
     "git status"
-    "git switch"
+    # Narrowed to the create form (review m1): "git switch -c *" cannot
+    # clobber a branch (the destructive -C form does not match and falls to
+    # the catch-all ask), and plain `git switch <branch>` now asks. The
+    # remaining flag-smuggling forms are re-gated by askGitDestructive below.
+    "git switch -c"
     # git worktree plumbing for Controller/reviewer throwaway checkouts
-    # (--detach cannot clobber a checked-out branch; remove/prune clean up)
+    # (--detach cannot clobber a checked-out branch; remove/prune clean up).
+    # CAVEAT (review m1): allowShellCmd expands "<cmd>" to "<cmd> *", which
+    # opencode's Wildcard.match compiles to a regex matching ANY trailing
+    # args — an allow entry cannot exclude flags by itself ("git worktree
+    # remove *" also matches "git worktree remove --force <dir>", destroying
+    # a dirty worktree without an ask). The destructive forms are re-gated
+    # to ask by askGitDestructive below; agents must never pass --force/-f
+    # or --discard-changes regardless (controller-workflow /
+    # reviewing-pull-requests skills).
     "git worktree add --detach"
     "git worktree list"
     "git worktree prune"
@@ -110,10 +140,23 @@ in
   flake.modules.homeManager.opencode-permissions =
     { ... }:
     {
+      # FLAT list — REQUIRED: opencode's config normalizer decodes each
+      # top-level item against the flat Permission.Rule struct and SILENTLY
+      # SKIPS nested arrays (config/normalize.ts, identical in vendored
+      # v2.1.4 and deployed v2.4.1; live proof 2026-12-11: 1194
+      # "skipped malformed recognized value" warnings at $.permissions.1 in
+      # the opencode server log — every nested group below was inert and the
+      # whole shell allowlist fell to the catch-all ask). Splice the groups
+      # with ++ instead of nesting them. ORDER IS THE SEMANTICS: rules are
+      # ordered and last match wins (AGENTS.md → Harness), so
+      # askGitDestructive must stay after allowShellPrograms, and the
+      # catch-all ask/deny block last.
       programs.opencode.settings.permissions = [
         allowRepoEdit
-        allowShellPrograms
-
+      ]
+      ++ allowShellPrograms
+      ++ askGitDestructive
+      ++ [
         askExternalDir
         askShell
         askWebfetch

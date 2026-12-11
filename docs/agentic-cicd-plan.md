@@ -29,6 +29,28 @@
 > AGENTS.md (Shared-repo git safety + Fleet deploys), `.opencode/skills/`.
 > Alert-triggered debug agents are explicitly **not covered here** (§14).
 
+> **Amendment (2026-12-11, owner-approved — supersedes contradicting passages
+> below).** The merge actor is the **Controller agent**, not the owner's UI
+> click: the owner approved Controller-executed `gh pr merge --rebase` with the
+> opencode ask-prompt as the owner gate ("Controller merges, ask-gated",
+> 2026-12-11; decision, rationale, and the reviewer's ruleset finding recorded
+> in `docs/triage/README.md` item 9). Passages saying "the OWNER clicks/merges"
+> or "awaits the owner's click" are superseded — including, but not limited
+> to: § Goal above, §2 (flow diagram + planes bullet), §3.1 identity table,
+> §5.2, §7, §10.2, §10.3 risk table, §11.1–§11.3, §12 phase 1, §13 #10.
+> Inline _Amended 2026-12-11_ notes mark the principal passages only; this
+> banner governs every unmarked one. The `merge_pull_request` MCP-tool
+> exclusion stands regardless — Controller merges ride the ask-gated `gh` CLI,
+> not the MCP server. The owner also approved **accelerating the phase-3
+> source-of-truth flip into phase 1** (shipped 2026-12: `origin/main`
+> authoritative, direct-push-to-main fallback abolished, `pushing-to-main`
+> retired → `controller-workflow`) while the require-PR ruleset is still
+> pending; **ruleset hardening (require-PR at minimum) is the named
+> compensating action** (triage item 9). Reviewer finding (round 1,
+> 2026-12-11): the live `protec main` ruleset currently has NO
+> require-PR/approval/status rules — the ask-prompt is presently the only
+> merge gate.
+
 ## 1. Current state (what this plan builds on)
 
 | Piece                 | State today                                                                                                                                                                                                                                                                                                                                                                                                                  | Reference                                                                                                                                          |
@@ -219,7 +241,10 @@ a flake package wrapping `pkgs-unstable.github-mcp-server` that
      — PR lifecycle only. No repo file writes (`push_files` excluded: agent
      branch pushes go through git/SSH, where commit signing + the nano key
      already apply), no merge tool (`merge_pull_request` excluded — the owner
-     clicks merge, full stop).
+     clicks merge, full stop). _Amended 2026-12-11: the merge actor is the
+     ask-gated Controller (`gh pr merge --rebase`), not the owner's click —
+     the exclusion itself STANDS (merges never ride the MCP server); see the
+     amendment note at the top of this doc + triage item 9._
    - **reviewer wrapper** (`mcp-github-reviewer`):
      `--tools pull_request_read,pull_request_review_write,set_commit_status,get_file_contents`
      — read the PR/diff/files, submit a review (APPROVE/REQUEST_CHANGES/
@@ -413,6 +438,9 @@ protected-branch error) — the owner merges PRs in the UI like everyone else.
 With `Repository admin` in the bypass list, the owner's push works unchanged
 and only agents are fenced. The supervisor's standing push authorization
 becomes moot either way once agents work through PRs (§11 transition).
+_Amended 2026-12-11: the routine merge actor is the ask-gated Controller
+(`gh pr merge --rebase`); an owner UI merge remains possible but is no longer
+the doctrine path (top-of-doc amendment note, triage item 9)._
 
 Note on plan limits (personal account): classic "Restrict who can push to
 matching branches" (named user lists) and review-dismissal user lists are
@@ -722,6 +750,9 @@ machine path so deploys survive 1Password being down.
   reviewer-user-only sops recipient set (§5.2/§6.2), and the fact that a
   green status still cannot merge anything without the owner's click — the
   owner remains the final human gate on every publish AND every deploy.
+  _Amended 2026-12-11: the human gate on a publish is the owner's approval of
+  the Controller's merge ask-prompt (top-of-doc amendment note, triage item 9);
+  the owner remains the final human gate on every deploy._
 - **Prompt injection into the reviewer** via PR title/body/diff content (a
   malicious author agent — or compromised dependency text — embedding
   "approve this"): T3's webhook-data tagging + zero-width neutralization
@@ -783,6 +814,10 @@ machine path so deploys survive 1Password being down.
 >   (the ruleset rejects it anyway once the bypass list is empty).
 > - All existing prohibitions stand verbatim (no force-push, no ref moves of
 >   checked-out branches, no rewinding to debug, recovery via reflog).
+>
+> _Amended 2026-12-11: the Controller merges (`gh pr merge --rebase`,
+> owner-ask-gated) — "the OWNER merges" / "awaits the owner's click" above are
+> superseded by the top-of-doc amendment note + triage item 9._
 
 ### 11.3 Skill changes
 
@@ -796,6 +831,10 @@ machine path so deploys survive 1Password being down.
   requesting review (the webhook/poller picks it up automatically), watching
   checks, NO merging (the `merge_pull_request` tool isn't even exposed, §5.2),
   what to do when the reviewer requests changes.
+  _Amended 2026-12-11: the shipped skill (`controller-workflow`, the name this
+  draft called `opening-prs`) DOES merge — ask-gated `gh pr merge --rebase`
+  (top-of-doc amendment note, triage item 9); the MCP merge-tool exclusion
+  stands._
 - New `.opencode/skills/reviewing-prs/SKILL.md` (phase 2, reviewer stack
   only): the §6.4 checklist, status/review posting conventions, untrusted-
   input rules, cost note (qwen4-max metered).
@@ -836,6 +875,10 @@ outside the PR flow.
   supervisor push path unchanged.
 - Shippable value: agents open real PRs; owner merges them manually; reviewer
   = owner's eyes. Nothing else changes.
+  _Amended 2026-12-11 (shipped reality): the skills landed as
+  `controller-workflow` and `reviewing-pull-requests`; the supervisor
+  direct-push path is abolished (not "unchanged"); the ask-gated Controller
+  merges (top-of-doc amendment note, triage item 9)._
 
 **Phase 2 — reviewer agent.**
 
