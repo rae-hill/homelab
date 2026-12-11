@@ -115,7 +115,9 @@
   ruleset.
 - **Incident record (dogfood evidence):** PR #12
   (`agent/controller-worker-pr-flow` @ `eca766b134`) was **merged by the owner
-  on 2026-12-10** (merge commit `cf79121a96`, 21:38 UTC) in the belief it was
+  on 2026-12-10** (**squash**-merge commit `cf79121a96`, 21:38 UTC — single
+  parent `0108ea9409`; `eca766b134` is NOT a parent of it, though its content
+  landed identically per `git diff`) in the belief it was
   ready — BEFORE review-round-1 fixes had landed, and before the delegated
   review's verdict had been acted on. Nothing server-side stopped it (see the
   ruleset finding above). This follow-up branch delivers the round-1 fixes
@@ -125,3 +127,10 @@
   Controller-merge decision: an ungated human click with no review state is
   exactly the failure mode the ask-prompt + ruleset combination exists to
   prevent.
+- **The squash also destroyed the commit trailers (dogfood evidence for the
+  never-squash rule):** all seven PR #12 commits carried their
+  `Agent-Tool`/`Agent-Session`/`Agent-Host`/`Agent-Model` trailers; the
+  squashed `cf79121a96` carries NONE — per-commit agent attribution on `main`
+  is lost. This is the exact failure the never-squash rule (AGENTS.md →
+  Shared-repo git safety; `controller-workflow` skill step 6) exists to
+  prevent, now with a live specimen.

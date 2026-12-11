@@ -257,13 +257,13 @@ ssh-keygen -t ed25519-sk -O verify-required \
   commit signing remains fully non-interactive**.
 - Operating model for pushes: GitHub auth needs a physical touch per NEW
   connection, amortized by the ControlMaster window (15 min `ControlPersist`
-  in the github.com block). The supervisor's push flow already has the owner
+  in the github.com block). The Controller's push flow already has the owner
   in the loop (opencode's `git push` ask-prompt): owner approves → owner
   touches the nano when ssh prompts `Confirm user presence` → push proceeds.
   Warm the window ahead of a batch of agent operations with
   `ssh -T git@github.com`.
 - A cold `git fetch` by an agent with no master connection will **hang
-  waiting for a touch** — agents must surface that to the supervisor
+  waiting for a touch** — agents must surface that to the Controller
   (timeout + report), never retry-loop.
 - Alternative to a second key: flip the existing key's flags in place —
   OpenSSH ≥ 10.5 supports `ssh-keygen -p -O touch-required -f <keyfile>`

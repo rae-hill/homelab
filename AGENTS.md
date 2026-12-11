@@ -224,7 +224,9 @@ Global opencode config lives in home-manager: `nix-config/home-configs/jacob-nix
 `programs.opencode` (V2 schema; opencode from `pkgs-unstable`; theme via `cli.json`).
 Permission policy (ordered rules, last match wins):
 
-- `edit` allowed in the project; external directories ask, except `~/git/*` (allowed)
+- `edit` allowed in the project; external directories ask (permissions.nix declares NO
+  `~/git/*` exception — a doc claim here predated the code and was corrected 2026-12-11;
+  adding the rule is an owner decision, not a doc fix)
 - `shell` asks by default; the allowlist covers read-only inspection, `cp`/`mv`/`mkdir`/
   `touch`/`ln`, git inspection + `git add` + `git commit --no-verify` + the worktree/sync
   plumbing `git switch -c`, `git merge --ff-only`, and `git worktree` (detached throwaway
