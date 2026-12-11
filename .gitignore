@@ -17,6 +17,12 @@ private/
 .env-serve-test
 .e2e-log-dump.txt
 
+# nixpkgs reference clones (scripts/reference-repos.sh): symlinks into the
+# shared ~/.cache/homelab-reference-repos cache — never git-tracked. Pins live
+# in repos/reference-repos.json; see docs/reference-repos.md.
+repos/nixpkgs-26.05
+repos/nixpkgs-unstable
+
 .pnp.*
 .yarn/*
 !.yarn/patches

@@ -104,8 +104,12 @@ nix-config/
 
 ### NixOS Package & Module Reference
 
-Vendored nixpkgs submodules provide browsable NixOS module source for determining available options
-(after a fresh clone, run `git submodule update --init` to populate `repos/`):
+Vendored nixpkgs trees provide browsable NixOS module source for determining available options.
+They are NO LONGER submodules: shared reference clones pinned in `repos/reference-repos.json` are
+symlinked into `repos/nixpkgs-*` — after a fresh clone/worktree run `reference-repos` (devshell) or
+`bash scripts/reference-repos.sh` once, and every `./repos/nixpkgs-*/...` path below stays valid
+through the symlink (docs/reference-repos.md). The rest of `repos/` remains submodules (`git
+submodule update --init` to populate):
 
 | User says                                       | Resolves to                                                            |
 | ----------------------------------------------- | ---------------------------------------------------------------------- |

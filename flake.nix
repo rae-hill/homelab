@@ -99,6 +99,13 @@
           (
             pkgs:
             config.constants.shell.checkScriptText pkgs {
+              name = "reference-repos";
+              text = builtins.readFile ./scripts/reference-repos.sh;
+            }
+          )
+          (
+            pkgs:
+            config.constants.shell.checkScriptText pkgs {
               name = "husky-pre-push";
               text = builtins.readFile ./.husky/pre-push;
               shell = "sh";
@@ -157,6 +164,9 @@
                   sops
                   age
                   nixfmt
+                  # JSON tooling — scripts/reference-repos.sh parses/rewrites
+                  # repos/reference-repos.json with it.
+                  jq
                   # Fleet deployment dispatcher (scripts/deploy.sh -> morph for
                   # the remote NixOS hosts; docs/morph-deploy-plan.md). morph
                   # 1.8.0 is packaged in nixpkgs-26.05 (pkgs/by-name/mo/morph).
@@ -262,6 +272,21 @@
                   # .opencode/skills/deploying-hosts/SKILL.md.
                   command = ''
                     exec "${self}/scripts/deploy.sh" "$@"
+                  '';
+                }
+                {
+                  name = "reference-repos";
+                  help = "Manage shared nixpkgs reference clones: [ensure] (default) | status | update <name|all> [rev] — docs/reference-repos.md";
+                  # Dispatcher lives in scripts/reference-repos.sh (linted via
+                  # flake.lintedShellScripts above). PRJ_ROOT keeps the manifest
+                  # read/write pointed at the live git checkout, not the store
+                  # copy of the script. Run `reference-repos` (ensure) once per
+                  # fresh clone/worktree to symlink repos/nixpkgs-* from the
+                  # machine-wide cache; NO startup hook on purpose — a first-ever
+                  # ensure fetches ~1 GB per nixpkgs pin and must never silently
+                  # hang shell entry.
+                  command = ''
+                    exec "${self}/scripts/reference-repos.sh" "$@"
                   '';
                 }
                 {

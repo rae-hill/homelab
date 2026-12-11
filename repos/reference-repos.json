@@ -1,0 +1,14 @@
+[
+  {
+    "name": "nixpkgs-26.05",
+    "url": "https://github.com/NixOS/nixpkgs.git",
+    "rev": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+    "branch": "nixos-26.05"
+  },
+  {
+    "name": "nixpkgs-unstable",
+    "url": "https://github.com/NixOS/nixpkgs.git",
+    "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+    "branch": "nixos-unstable"
+  }
+]

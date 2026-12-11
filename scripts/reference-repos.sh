@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# reference-repos — manage the shared reference clones that replace the giant
+# vendored nixpkgs git submodules (docs/reference-repos.md).
+#
+#   reference-repos [ensure]                 # idempotent default: cache + symlinks
+#   reference-repos status                   # manifest rev vs cache HEAD vs symlink
+#   reference-repos update <name|all> [rev]  # re-point pin(s); refresh cache + manifest
+#   reference-repos --help
+#
+# Architecture: ONE shallow clone per entry lives in a machine-wide cache
+# (~/.cache/homelab-reference-repos/<name>; override with REFERENCE_REPOS_CACHE),
+# pinned by repos/reference-repos.json (the single source of truth for revs),
+# and is symlinked into the CURRENT checkout/worktree as repos/<name>. Fresh
+# git worktrees therefore never re-clone gigabytes of nixpkgs history. Nix
+# evaluation never reads repos/ — nixpkgs comes from flake.lock — so this is
+# purely human/agent browsing infrastructure.
+#
+# Safety guarantees (this script is called by agents):
+#   - NEVER deletes a populated repos/<name> directory (pre-migration submodule
+#     checkout): warns and skips. Migrate manually per docs/reference-repos.md.
+#   - The only thing ever removed automatically is a symlink (stale re-point).
+#   - No cache data is ever deleted; on corruption, remove the cache dir
+#     yourself and re-run `ensure` (see runbook).
+#
+# Requires: git, jq (the devshell provides both).
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: reference-repos [ensure]              create/refresh cache clones + repos/<name> symlinks (idempotent)
+       reference-repos status                show manifest rev vs cache HEAD vs symlink per entry
+       reference-repos update <name> <rev>   re-point a pin: fetch rev, checkout, update manifest
+       reference-repos update all            re-sync every entry to its manifest pin (= ensure)
+       reference-repos --help                this text
+
+env:
+  REFERENCE_REPOS_CACHE   cache root (default: $XDG_CACHE_HOME/homelab-reference-repos)
+  PRJ_ROOT                repo root (devshell sets it; else derived via git)
+
+manifest: repos/reference-repos.json — [{name, url, rev, branch?}]
+docs:     docs/reference-repos.md
+EOF
+}
+
+die() {
+  echo "reference-repos: ERROR: $*" >&2
+  exit 1
+}
+
+warn() {
+  echo "reference-repos: WARNING: $*" >&2
+}
+
+# info goes to STDERR: sync_cache echoes the resolved sha on stdout and is
+# consumed via command substitution — progress messages must not pollute it.
+info() {
+  echo "reference-repos: $*" >&2
+}
+
+# --- locations ---------------------------------------------------------------
+
+repo_root="${PRJ_ROOT:-}"
+if [[ -z "${repo_root}" ]]; then
+  repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" \
+    || die "not inside a git checkout (and PRJ_ROOT unset)"
+fi
+manifest_path="${repo_root}/repos/reference-repos.json"
+cache_root="${REFERENCE_REPOS_CACHE:-${XDG_CACHE_HOME:-${HOME}/.cache}/homelab-reference-repos}"
+
+command -v jq >/dev/null 2>&1 || die "jq is required but not on PATH (enter the devshell: nix develop)"
+[[ -f "${manifest_path}" ]] || die "manifest not found: ${manifest_path}"
+
+# --- manifest helpers --------------------------------------------------------
+
+manifest_names() {
+  jq -r '.[].name' "${manifest_path}"
+}
+
+# field <name> <key> — empty string when absent
+field() {
+  jq -r --arg n "$1" --arg k "$2" '.[] | select(.name == $n) | .[$k] // empty' "${manifest_path}"
+}
+
+require_entry() {
+  [[ -n "$(field "$1" rev)" ]] \
+    || die "no manifest entry '$1' (known: $(manifest_names | tr '\n' ' '))"
+}
+
+# set_manifest_rev <name> <rev> — rewrite the manifest pin (atomic via mv)
+set_manifest_rev() {
+  local name="$1" rev="$2" tmp
+  tmp="$(mktemp "${manifest_path}.XXXXXX")"
+  jq --arg n "${name}" --arg r "${rev}" \
+    'map(if .name == $n then .rev = $r else . end)' \
+    "${manifest_path}" >"${tmp}" \
+    || { rm -f "${tmp}"; die "failed to rewrite ${manifest_path}"; }
+  mv "${tmp}" "${manifest_path}"
+}
+
+# --- cache clone helpers -----------------------------------------------------
+
+# fetch_rev <cache_dir> <rev> — make <rev> locally available, shallow when possible.
+fetch_rev() {
+  local dir="$1" rev="$2"
+  if git -C "${dir}" cat-file -e "${rev}^{commit}" 2>/dev/null; then
+    return 0
+  fi
+  info "fetching ${rev} into ${dir} ..."
+  # GitHub serves shallow fetch-by-SHA (uploadpack.allowAnySHA1InWant). If the
+  # server refuses want-by-sha, fall back to a blobless fetch of all refs —
+  # still bounded (trees/commits only, no file contents until checkout) and it
+  # always reaches any published rev. See docs/reference-repos.md failure modes.
+  if ! git -C "${dir}" fetch --depth 1 origin "${rev}"; then
+    warn "shallow fetch-by-rev failed; falling back to --filter=blob:none fetch of all refs"
+    git -C "${dir}" fetch --filter=blob:none origin
+  fi
+  git -C "${dir}" cat-file -e "${rev}^{commit}" 2>/dev/null \
+    || die "rev ${rev} still missing after fetch — bad pin, or unreachable on origin?"
+}
+
+# sync_cache <name> <rev> — ensure the cache clone exists and has <rev> checked
+# out detached; echoes the FULL resolved sha of <rev>.
+sync_cache() {
+  local name="$1" rev="$2" url dir current_url full
+  url="$(field "${name}" url)"
+  [[ -n "${url}" ]] || die "manifest entry '${name}' has no url"
+  dir="${cache_root}/${name}"
+  if [[ ! -d "${dir}/.git" ]]; then
+    [[ ! -e "${dir}" ]] \
+      || die "${dir} exists but is not a git clone — inspect and remove it manually"
+    info "creating reference clone ${dir}"
+    mkdir -p "${dir}"
+    git -C "${dir}" init -q
+  fi
+  current_url="$(git -C "${dir}" remote get-url origin 2>/dev/null || true)"
+  if [[ "${current_url}" != "${url}" ]]; then
+    if [[ -n "${current_url}" ]]; then
+      git -C "${dir}" remote set-url origin "${url}"
+    else
+      git -C "${dir}" remote add origin "${url}"
+    fi
+  fi
+  fetch_rev "${dir}" "${rev}"
+  full="$(git -C "${dir}" rev-parse --verify "${rev}^{commit}")"
+  local head
+  head="$(git -C "${dir}" rev-parse HEAD 2>/dev/null || true)"
+  if [[ "${head}" != "${full}" ]]; then
+    git -C "${dir}" checkout -q --detach "${full}"
+  fi
+  echo "${full}"
+}
+
+# link_repo <name> — symlink repos/<name> -> cache clone in the CURRENT checkout.
+# Never touches real directories (warn + skip).
+link_repo() {
+  local name="$1" dir link target
+  dir="${cache_root}/${name}"
+  link="${repo_root}/repos/${name}"
+  if [[ -L "${link}" ]]; then
+    target="$(readlink "${link}")"
+    if [[ "${target}" == "${dir}" ]]; then
+      return 0
+    fi
+    warn "re-pointing stale symlink repos/${name} (${target} -> ${dir})"
+    rm "${link}" # a symlink, never a directory — safe by construction
+    ln -s "${dir}" "${link}"
+    return 0
+  fi
+  if [[ -e "${link}" ]]; then
+    warn "repos/${name} is a real directory (pre-migration submodule checkout?) — leaving it alone."
+    warn "  To migrate to the shared clone, see docs/reference-repos.md § Post-merge cleanup."
+    return 0
+  fi
+  mkdir -p "${repo_root}/repos"
+  ln -s "${dir}" "${link}"
+  info "linked repos/${name} -> ${dir}"
+}
+
+# --- subcommands -------------------------------------------------------------
+
+cmd_ensure() {
+  local name rev
+  while IFS= read -r name; do
+    rev="$(field "${name}" rev)"
+    sync_cache "${name}" "${rev}" >/dev/null
+    link_repo "${name}"
+  done < <(manifest_names)
+  info "ensure complete (cache: ${cache_root})"
+}
+
+cmd_status() {
+  local name rev dir head link link_state target
+  printf '%-18s %-13s %-13s %s\n' "NAME" "MANIFEST" "CACHE HEAD" "repos/<name>"
+  while IFS= read -r name; do
+    rev="$(field "${name}" rev)"
+    dir="${cache_root}/${name}"
+    link="${repo_root}/repos/${name}"
+    if [[ -d "${dir}/.git" ]]; then
+      head="$(git -C "${dir}" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+    else
+      head="missing"
+    fi
+    if [[ -L "${link}" ]]; then
+      target="$(readlink "${link}")"
+      if [[ "${target}" == "${dir}" ]]; then
+        link_state="symlink ok"
+      else
+        link_state="STALE symlink -> ${target}"
+      fi
+    elif [[ -e "${link}" ]]; then
+      link_state="real dir (not managed)"
+    else
+      link_state="absent"
+    fi
+    printf '%-18s %-13s %-13s %s\n' "${name}" "${rev:0:12}" "${head}" "${link_state}"
+  done < <(manifest_names)
+}
+
+cmd_update() {
+  local target="${1:-}" new_rev="${2:-}" name full
+  [[ -n "${target}" ]] || { usage; die "update needs <name|all> [rev]"; }
+  if [[ "${target}" == "all" ]]; then
+    [[ -z "${new_rev}" ]] || die "'update all' takes no rev — update entries one by one"
+    info "update all: re-syncing every entry to its manifest pin"
+    cmd_ensure
+    return 0
+  fi
+  require_entry "${target}"
+  if [[ -n "${new_rev}" ]]; then
+    # Fetch + checkout FIRST so a bad rev never rewrites the manifest.
+    full="$(sync_cache "${target}" "${new_rev}")"
+    set_manifest_rev "${target}" "${full}"
+    info "pinned ${target} at ${full} (repos/reference-repos.json updated — commit it)"
+  else
+    full="$(field "${target}" rev)"
+    sync_cache "${target}" "${full}" >/dev/null
+    info "${target} re-synced to manifest pin ${full}"
+  fi
+  link_repo "${target}"
+}
+
+main() {
+  if [[ $# -eq 0 ]]; then
+    set -- ensure
+  fi
+  local cmd="$1"
+  shift
+  case "${cmd}" in
+    ensure) cmd_ensure "$@" ;;
+    status) cmd_status "$@" ;;
+    update) cmd_update "$@" ;;
+    -h | --help | help) usage ;;
+    *)
+      usage
+      die "unknown subcommand: ${cmd}"
+      ;;
+  esac
+}
+
+main "$@"
