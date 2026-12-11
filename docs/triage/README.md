@@ -185,3 +185,50 @@
     does NOT help (the `ssh_keys` published at `api.github.com/meta` are host
     keys; there is no `ssh_signing_keys` field). Owner decision needed on
     where the keyring import is managed (HM `programs.gpg` vs manual).
+
+## 11. Permission gates under T3 full-access — audit + owner decisions 2026-12-11 (plugin built; deploy pending)
+
+- **The audit (research triage, 2026-12-11).** Every T3 thread runs
+  runtimeMode **"full-access"**; T3's OpenCode adapter injects a session rule
+  `{action:"*",resource:"*",effect:"allow"}` AFTER all HM config rules
+  (`repos/t3code` `provider-opencode/src/server/v2/adapter.ts` `sessionRules()`
+  ~:375-393, `writeRules` ~:2841-2851/:3470-3482). opencode evaluates with
+  **findLast** (vendored v2.1.4 `permission.ts` `evaluate()` :74-84 +
+  `configured()` :145-150; identical minified `HU`/`Og` in deployed v2.4.1,
+  extracted and executed against the live rule list). Result, proven
+  empirically: under T3 the wildcard outvotes EVERYTHING — allowlist,
+  catch-all asks, even the `sops`/`sudo` denies. `git push` / `gh pr merge` /
+  `sops` / `sudo -i` / `rm -rf` all evaluated to ALLOW with no ask event
+  emitted. Doctrine claiming "ask-prompts ARE the human gates" was fiction
+  under T3 (true in plain opencode sessions only).
+- **The lever (audit-verified).** The `permission.evaluate` plugin hook fires
+  AFTER all rule layers (config + session + savedRules) and its returned
+  `event.effect`/`event.message` are authoritative (v2.1.4 `permission.ts`
+  :166-177; v2.4.1 `trigger("permission","evaluate",…)` → `{effect:Y.effect,…}`).
+  The hook receives the AGGREGATE event (all per-command resources the
+  tree-sitter splitter produced + the any-ask→ask effect), once per assert.
+  Bonus (v2.4.1): unattended contexts turn an escalated ask into deny
+  ("nobody is present") — scheduled runs fail closed.
+- **Owner decisions (2026-12-11):** build **Option A** (HM-managed plugin gate,
+  mode-independent, one shared opencode server covers Controller + delegates +
+  scheduled tasks) **+ Option C** (doctrine truthfulness corrections:
+  AGENTS.md permission-policy + publish-flow gate inventory,
+  controller-workflow ask-prompt claims incl. scoping the physical-presence
+  claim to the SSH transport, deploying-hosts sudo cross-ref). **Interim
+  posture until deployed:** proceed as today — chat authorization is the gate.
+- **Built (branch `feat/permission-gate-plugin`):** plugin
+  `nix-config/modules/ai/ai-opencode/permission-gate-plugin.js` (+ node:test
+  suite, devshell `permission-gate-test`, flake check `permission-gate`),
+  HM deployment via `permission-gate.nix` (auto-discovered
+  `~/.config/opencode/plugin/` symlink — proven present in the built
+  activation tree), doctrine edits, and the runbook **`docs/permission-gates.md`**
+  (4-layer stack + citations, class table, canary suite, savedRules caveat,
+  troubleshooting, deployment notes). savedRules audit (read-only, 150 rows):
+  no direct `git push *` saved allow, but `git -C *`, `git -c *`, `bash *`,
+  `git reset *`, `git update-ref *`, `git branch *`, `git rebase *`,
+  `git merge *`, `rm *`, `systemctl --user *`, `curl *`, `webfetch *`, `nix *`,
+  interpreter wrappers — listed in runbook §5; NOT deleted (owner decision).
+- **Deploy sequence (post-merge):** HM switch → `systemctl --user restart
+  t3code` → Controller runs the runbook §6 canary suite (must-ask canary
+  expects a card; `sudo true` expects deny; controls stay fluid; subagent +
+  scheduled-task surfaces; log corroboration) and records results here.

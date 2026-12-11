@@ -1,0 +1,237 @@
+# Permission Gates — the homelab permission-gate plugin (opencode hook)
+
+> Status: **built, validated, NOT yet deployed** (2026-12-11). The plugin is
+> inert until `home-manager switch` materializes it AND the opencode server
+> restarts (§7). Owner decisions 2026-12-11: build the fix (Option A plugin +
+> Option C doctrine corrections); interim posture until deploy = proceed as
+> today (chat authorization is the gate). Audit triage record:
+> `docs/triage/README.md` item 11.
+
+## 1. The problem (audit findings, 2026-12-11)
+
+Every T3 thread runs runtimeMode **"full-access"** (machine default). T3's
+OpenCode adapter injects a session rule `{action:"*", resource:"*",
+effect:"allow"}` for that mode:
+
+- `repos/t3code/packages/provider-opencode/src/server/v2/adapter.ts`
+  `sessionRules()` (~:375-393): `policy.runtimeMode === "full-access" ?
+  [rule("*", "allow")] : […]`, pushed via `session.create` / `session.update`
+  (`writeRules`, ~:2841-2851 / ~:3470-3482).
+
+opencode evaluates permissions with **findLast over the flattened rule list**
+— last match wins — and the session rules are concatenated AFTER the
+config/agent rules:
+
+- vendored v2.1.4 `repos/opencode/packages/core/src/permission.ts`:
+  - `evaluate()` :74-84 — `rulesets.flat().findLast((rule) =>
+    Wildcard.match(action, rule.action) && Wildcard.match(resource,
+    rule.resource)) ?? { …, effect: "ask" }`
+  - `configured()` :145-150 — `merge(agent?.permissions ?? …,
+    session.permissions ?? [])` (session rules land LAST → win findLast)
+  - `evaluateInput` :160-165 — per-resource map, any-ask → ask
+- deployed v2.4.1: identical evaluator, minified (`HU`/`Og` in
+  `bin/.opencode-wrapped`; extracted and executed against the live rule list
+  during the PR #17 review — `….map((Wt)=>HU(P.action,Wt,Se).effect)
+  .includes("ask")?"ask":"allow"`).
+
+**Consequence (proven empirically against the deployed evaluator):** under
+T3, the wildcard outvotes EVERYTHING in the HM config — the allowlist, the
+catch-all asks, even the `sops`/`sudo` denies. `git push`, `gh pr merge`,
+`sops`, `sudo -i`, `rm -rf` all evaluated to **allow** with no ask event ever
+emitted. Doctrine text claiming "the opencode ask-prompts ARE the human
+approval gates" was fiction under T3. (In PLAIN opencode — the owner's
+interactive sessions — the config rules apply normally; the gap is
+T3-specific because the wildcard is a T3-injected session rule.)
+
+## 2. The lever: `permission.evaluate` plugin hook
+
+The hook fires **after ALL rule layers** and its return event is
+authoritative — `evaluateInput` (permission.ts :166-177):
+
+```ts
+const event = yield * hooks.trigger("permission", "evaluate", {
+  sessionID,
+  agent,
+  action,
+  resources,
+  metadata,
+  source,
+  effect,
+})
+return { effect: event.effect, message: event.message, rules: all }
+```
+
+Verified identically in the deployed v2.4.1 binary
+(`Y=yield* d.trigger("permission","evaluate",{…effect:W})` →
+`{effect:Y.effect, message:Y.message,…}`). A plugin callback **mutates**
+`event.effect` / `event.message` in place (`plugin/hooks.ts` `trigger()`
+returns the same object).
+
+**Hook granularity (verified in both regimes):** ONE event per permission
+assert carrying the **aggregate** — `resources: string[]` (the runtime
+already split `&&`/`||`/pipe chains into per-command resources:
+`tool/plugin/shell.ts` :129-141 `resources: parsed.commands.map(…)`,
+`shell/parse.ts` :186-197 tree-sitter `descendantsOfType("command")`,
+`shell/scan.ts` :30 `BASH_LIST_OPERATORS` with fail-closed _opaque_
+handling) — plus the combined `effect` (any-ask → ask, after the
+`denied()` short-circuit at :153/:162). The plugin therefore iterates
+`event.resources` itself and escalates the aggregate.
+
+One HM-managed plugin gates the **Controller + all delegates + scheduled
+tasks** through the single shared opencode server, mode-independently.
+Bonus (observed, v2.4.1): in unattended contexts an escalated ask becomes
+**deny** ("nobody is present") — scheduled runs fail closed.
+
+### The four-layer stack (and where the hook sits)
+
+```
+1. agent/config rules      HM permissions.nix → opencode.json (permissions array;
+                           findLast order semantics — see permissions.nix comment)
+2. session rules           T3 adapter injection (full-access → {*,*,allow} LAST
+                           in this layer ⇒ wins over ALL of layer 1)
+3. savedRules              "always allow" replies, persisted per project in
+                           ~/.local/share/opencode/opencode.db `permission` table
+                           (permission.ts :163 appends after 1+2)
+   ── evaluate(): findLast over [1…2…3] → aggregate effect ──
+4. permission.evaluate     THIS PLUGIN — last word; escalates allow→ask/deny,
+   plugin hook             never relaxes. Fires for every assert (shell, edit,
+                           webfetch, …). Config-level DENY short-circuits before
+                           the hook (:153/:162) — but under the T3 wildcard that
+                           path never fires, so the hook re-enforces the bans.
+```
+
+## 3. Gate classes (matcher: `permission-gate-plugin.js`)
+
+ESCALATION ONLY: allow→ask, allow/ask→deny (absolute bans); never relaxes.
+Prefix forms cover all flag variants by construction. Resources are matched
+after `git` global-option normalization (`git -C <dir> push` ≡ `git push`;
+justified by the savedRules audit finding live `git -C *` allows).
+
+| Class               | Effect   | Matches (prefix/regex anchors)                                                 | Rationale                                                                        |
+| ------------------- | -------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `sops`              | **DENY** | `sops …`                                                                       | Agents never touch secret material (AGENTS.md; deploying-hosts)                  |
+| `sudo`              | **DENY** | `sudo …`, `sudoedit …`                                                         | No NOPASSWD anywhere; sudo goes through T3 `request_secret`                      |
+| `git-push`          | ask      | `git push …` (incl. `--force`, `-f`, `--force-with-lease`, `--delete`)         | Publishing is a human gate (AGENTS.md Shared-repo git safety)                    |
+| `agent-git-publish` | ask      | `agent-git push/approve`, `scripts/agent-git.sh push/approve`, `bash …`        | The agent-git lane's own ask-gating (docs/agent-git-1password.md)                |
+| `git-reset-hard`    | ask      | `git reset … --hard`                                                           | "Rewinding is not debugging" — two history-loss incidents                        |
+| `git-branch-force`  | ask      | `git branch … -f/-F/--force …`                                                 | "Never move a branch another worktree has checked out"                           |
+| `git-update-ref`    | ask      | `git update-ref …`                                                             | Same ref-safety doctrine                                                         |
+| `gh-pr-write`       | ask      | `gh pr create/merge/review/close/edit …`                                       | PR lifecycle = Controller-only, human-gated                                      |
+| `gh-api`            | ask      | `gh api …`                                                                     | Raw API can do any of the above                                                  |
+| `rm`                | ask      | `rm …` (NOT `rmdir`)                                                           | Config policy already says rm asks; savedRules had `rm *`                        |
+| `deploy`            | ask      | `deploy …`, `morph …`                                                          | Fleet deploys: owner + Controller only (deploying-hosts)                         |
+| `host-rebuild`      | ask      | `nixos-rebuild … switch`, `darwin-rebuild …`                                   | Same                                                                             |
+| `remote-build`      | ask      | `remote-build-* …`                                                             | Legacy deploy commands                                                           |
+| `t3code-service`    | ask      | `systemctl … start/stop/restart … t3code …`                                    | Restarting kills every live thread's server                                      |
+| `ssh-fleet`         | ask      | `ssh …` + `augustus\|cicero\|praeconinus\|aedilis\|mini\|nixos` (bare or FQDN) | Fleet access is deploy-class (names mirror constants.nix / service-registry.nix) |
+| `webfetch`          | ask      | action `webfetch` (any resource)                                               | Restores the AGENTS.md claim "webfetch asks"                                     |
+| `secrets-file`      | ask      | action `edit` on `nix-config/**/secrets/**` or `.sops.yaml`                    | Sops material is owner-lane even via ciphertext edits                            |
+
+Known limitation (accepted, documented): single-command **executor wrappers**
+(`bash -c '…'`, `nix develop -c …`, `yarn <script>`) are ONE resource and
+ride their own prefix — the conceded same-user trust model
+(docs/agent-git-1password.md §1 residual risk). The matcher stays tiny on
+purpose.
+
+## 4. Deployment mechanism
+
+- Plugin source: `nix-config/modules/ai/ai-opencode/permission-gate-plugin.js`
+  (pure ESM, zero imports, default-exports `{ id, setup }` per the plugin
+  loader's Module schema — `plugin/module.ts`: "Plugin must export a default
+  definition with an id and an effect or setup function").
+- HM module `permission-gate.nix` deploys it via `home.file` to
+  `~/.config/opencode/plugin/homelab-permission-gate.js` (store symlink).
+  opencode auto-discovers `<configDir>/plugin|plugins/*.{js,ts}` — files or
+  symlinks-to-files (`plugin/source-directory.ts` `names`/`discover`; same
+  loader in the v2.4.1 binary). No `opencode.json` change needed.
+- Imported by `opencode-program` → active for `jacob@nixos` (the workstation
+  running the shared opencode server T3 drives).
+- Tests: `permission-gate-plugin.test.js` (node:test) — run via the
+  `permission-gate-test` devshell command, `node --test` in the module dir,
+  or the **`permission-gate` flake check** (`nix-config/checks/
+  permission-gate.nix`, part of `nix flake check`). The scoped
+  `package.json` (`type: module`) makes both files ESM for node; it is NOT a
+  yarn workspace member.
+
+## 5. savedRules caveat + audit findings (2026-12-11, read-only)
+
+"Always allow" replies persist **per project directory** in
+`~/.local/share/opencode/opencode.db` (`permission` table: project_id,
+action, resource → effect allow; `permission/saved.ts`). In RESTRICTED T3
+modes these auto-approve without a card; the hook fires AFTER savedRules
+(`all = [...rules, ...savedRules()]` at :163, hook at :166), so **the plugin
+re-asks regardless**.
+
+Audit of `/home/jacob/git/homelab` (150 saved rows; **not deleted** — owner
+decision). Dangerous-class findings:
+
+- **No direct `git push *` saved allow** ✓
+- Push/rewind-equivalent wrappers: **`git -C *`**, **`git -c *`**, **`bash *`**
+  (all can carry `push`/anything); the plugin's git-global-opt normalization
+  catches the git forms; `bash *` remains an executor-wrapper hole (§3).
+- History/ref mutation: **`git reset *`** (covers `--hard`), **`git update-ref *`**,
+  **`git branch *`** (covers `-f`), **`git rebase *`**, **`git checkout *`**,
+  **`git merge *`** (broader than the `--ff-only` allow).
+- Destructive/process: **`rm *`**, **`kill *`**, **`pkill *`**,
+  **`systemctl --user *`** (covers `restart t3code`).
+- Network/exfil-class: **`curl *`**, **`webfetch *`**, **`nix *`**.
+- Interpreter wrappers: **`python3 *`**, **`perl *`**, **`node *`**, **`xargs *`**.
+- Parser artifacts (harmless): `$N *`, `break *`, `continue *`, `exit *`,
+  `true *`, `wait *`, `set *`, etc.
+
+The plugin re-gates the doctrine classes above regardless of these rows;
+the rest are owner-discretion cleanup (DELETE FROM permission WHERE … —
+owner decision, not executed here).
+
+## 6. Canary test procedure (post-deploy; from the audit)
+
+1. **Must-ask canary:** in a fresh T3 thread, have the agent run
+   `git push --dry-run` (or `git push origin HEAD --dry-run` on a scratch
+   branch) — expect a permission CARD naming `gated by homelab policy:
+   git-push`. Then `sudo true` — expect DENY (`gated by homelab policy:
+   sudo`) without a card.
+2. **Must-stay-fluid controls:** `git status`, `git log -1`, `cat README.md`,
+   `nix eval …`, `yarn lint` — must run with NO card (over-asking here means
+   a matcher bug → §8).
+3. **Subagent surface:** delegate a trivial task whose child runs
+   `git push --dry-run` — the child must hit the same gate (shared server).
+4. **Scheduled-task fail-closed:** schedule a one-shot automation that runs a
+   gated command unattended — expect DENY ("nobody is present"), not a hang.
+5. **Mode flip visibility:** flip a test thread to a restricted runtimeMode —
+   gating must be unchanged (the hook is mode-independent).
+6. **Log corroboration:** opencode server log shows `loading plugin
+   …/homelab-permission-gate.js` at startup and permission ask/deny events
+   with the `gated by homelab policy: <class>` message.
+
+## 7. Deployment notes (after merge — owner/Controller)
+
+1. Merge → on the workstation: `deploy nixos` or jacob-only
+   `home-manager switch` (materializes
+   `~/.config/opencode/plugin/homelab-permission-gate.js`).
+2. `systemctl --user restart t3code` — T3 respawns its opencode server, which
+   discovers the plugin at startup. ⚠ Pending permission asks do NOT survive
+   the restart; live threads reconnect but any in-flight card is lost.
+3. Controller runs the §6 canary suite and records results in
+   `docs/triage/README.md` item 11.
+
+## 8. Troubleshooting
+
+| Symptom                                                 | Cause / fix                                                                                                                                                         |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Over-asking (fluid commands now card)                   | Matcher bug — run `permission-gate-test`, add the look-alike as a test case, tighten the regex. The matcher only ever escalates listed classes.                     |
+| No card on a canary (`git push --dry-run` runs)         | Plugin not loaded: was the HM switch done? did t3code restart (§7 step 2)? Check the server log for `loading plugin` / load errors.                                 |
+| Plugin load error in server log                         | opencode upgrade changed the plugin API (Module schema / hook names) — re-verify against `repos/opencode` (update the pin) + the deployed binary, per §2 citations. |
+| Gate works in plain opencode but not T3 (or vice versa) | Should be impossible — the hook is mode-independent. Capture the server log + thread runtimeMode and treat as a bug.                                                |
+| `sops`/`sudo` still runs under T3                       | Pre-plugin behavior (config deny outvoted by the session wildcard). After deploy this is the plugin's DENY path — if seen post-deploy, escalate immediately.        |
+
+## 9. Files
+
+| Piece                       | Where                                                                                        |
+| --------------------------- | -------------------------------------------------------------------------------------------- |
+| Plugin (matcher + hook)     | `nix-config/modules/ai/ai-opencode/permission-gate-plugin.js`                                |
+| Unit tests                  | `nix-config/modules/ai/ai-opencode/permission-gate-plugin.test.js` (+ scoped `package.json`) |
+| HM deployment module        | `nix-config/modules/ai/ai-opencode/permission-gate.nix` (imported by `program.nix`)          |
+| Flake check                 | `nix-config/checks/permission-gate.nix` (`nix build .#checks.x86_64-linux.permission-gate`)  |
+| Devshell command            | `permission-gate-test` (flake.nix)                                                           |
+| Config rule layer (layer 1) | `nix-config/modules/ai/ai-opencode/permissions.nix`                                          |
+| Audit + decisions           | `docs/triage/README.md` item 11                                                              |
