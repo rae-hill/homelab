@@ -243,6 +243,21 @@ Permission policy (ordered rules, last match wins):
 - `sops`/`sudo` shell commands are denied; `webfetch` asks; plain `git commit`/`git push`, the
   `gh` writes (`pr create`/`pr merge`/`pr review`), `rm`, and anything else not allowlisted asks
 
+**REALITY UNDER T3 (audit 2026-12-11, `docs/permission-gates.md`):** every T3 thread runs
+runtimeMode "full-access", whose adapter injects a session rule `{action:"*",resource:"*",
+effect:"allow"}` AFTER these config rules — and opencode evaluates with `findLast` (last match
+wins), so under T3 the wildcard outvotes the entire list above, **including the sops/sudo
+denies**. The config rules above govern PLAIN opencode sessions only. The mode-independent
+enforcement layer is the HM-deployed **`homelab-permission-gate` plugin**
+(`nix-config/modules/ai/ai-opencode/permission-gate.nix`): its `permission.evaluate` hook fires
+after ALL rule layers and escalates — **ASK**: `git push` (all force variants), `agent-git
+push`/`approve`, `git reset --hard`, `git branch -f`, `git update-ref`, `gh pr
+create/merge/review/close/edit`, `gh api`, `rm`, `deploy`/`morph`, `nixos-rebuild … switch`,
+`darwin-rebuild`, `remote-build-*`, `systemctl start|stop|restart …t3code…`, `ssh` to fleet
+hosts, `webfetch`, edits to `nix-config/**/secrets/**` + `.sops.yaml`; **DENY**: `sops`,
+`sudo`/`sudoedit`. It never relaxes. In unattended contexts an escalated ask becomes deny
+(fail-closed). Runbook, canary suite, savedRules caveat: `docs/permission-gates.md`.
+
 If an action is asked/denied, surface it to the user — do not try to route around it.
 
 ## Commits
@@ -316,12 +331,18 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
   findings; `gh pr merge --merge` (Controller-executed, ask-gated — merge-commit method per
   owner decision 2026-12-11, `docs/triage/README.md` item 10; until the reviewer-bot approval
   lane lands, merges needing the ruleset's required approval ride `--admin` with the
-  delegated verdict quoted in the merge-commit body); then sync local `main` ff-only. The
-  opencode ask-prompts on `git push`/`gh pr merge` **ARE the human approval gates**; the git
-  transport is **SSH + YubiKey** (`origin` is `git@github.com:…`; `gh config git_protocol`
-  is `ssh` since 2026-12-11), so a cold-window publish additionally needs the owner's touch
-  on the nano to warm the 15-minute ControlMaster window
-  (`docs/nano-yubikey-ssh-enrollment.md`). HTTPS + PAT is at most a documented owner-authorized
+  delegated verdict quoted in the merge-commit body); then sync local `main` ff-only. The human
+  gates on a publish — REAL inventory (2026-12-11 audit; plain opencode ask-prompts alone were
+  overridden under T3 full-access, `docs/permission-gates.md`): **(i)** the
+  **permission-gate plugin** ask card on `git push`/`gh pr merge` (the plugin hook is the
+  enforcement layer that actually emits it under T3); **(ii)** the GitHub **ruleset** on `main`
+  (`required_signatures` + required approval leg — reviewer-bot lane pending, `--admin` interim
+  with the delegated verdict quoted, above); **(iii)** the **YubiKey touch** for the SSH git
+  transport on cold windows ONLY (`origin` is `git@github.com:…`; `gh config git_protocol`
+  is `ssh` since 2026-12-11 — a cold-window `git push` needs the owner's touch on the nano to
+  warm the 15-minute ControlMaster window, `docs/nano-yubikey-ssh-enrollment.md`; the `gh` API
+  lane — PR merges — has **no** touch); **(iv)** `request_secret` for sudo/deploys. HTTPS + PAT
+  is at most a documented owner-authorized
   fallback — never switch credentials silently. Merge commits are the STANDARD: GitHub's
   rebase-and-merge regenerates commits server-side and cannot re-sign them (incompatible with
   the `required_signatures` ruleset), while a merge commit lands PR commits untouched — SHAs,

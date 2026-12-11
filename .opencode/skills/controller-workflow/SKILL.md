@@ -101,8 +101,11 @@ description: Operating as a Controller agent — the top-level T3-level thread t
    (`ENC[AES256_GCM,…]`) is fine and expected; plaintext keys/tokens/PINs are
    a **hard stop** (unwind before pushing, tell the owner, rotate anything
    exposed).
-4. **`git push -u origin <branch>`** — the opencode ask-prompt is the human
-   gate. The Controller may solicit it; **workers may not**.
+4. **`git push -u origin <branch>`** — the **permission-gate plugin's** ask
+   card is the human gate (`docs/permission-gates.md`; the plain opencode
+   ask-prompt alone is overridden under T3 full-access — the plugin hook is
+   what actually emits the card). The Controller may solicit it; **workers
+   may not**.
 5. **`gh pr create`**, then **delegate a PR review** per the
    `reviewing-pull-requests` skill to a stronger model (e.g.
    `openrouter/qwen/qwen4-max`); address the findings (extra commits on the
@@ -118,8 +121,9 @@ description: Operating as a Controller agent — the top-level T3-level thread t
    with GitHub GPG-signing the merge commit itself (`verified: true` —
    observed live on #13 `5d4ec6ce07` and #14 `1a9a2097f1`). `gh pr merge`
    rides the API lane, fully headless — owner-absent merges are authorized
-   ("y'all can merge automatically, no need to wait for me"). The ask-prompt
-   remains the Controller's approval gate; the live `protec main` ruleset
+   ("y'all can merge automatically, no need to wait for me"). The
+   permission-gate plugin's ask card (`docs/permission-gates.md`) remains
+   the Controller's approval gate; the live `protec main` ruleset
    (required_signatures + 1 approval + last-push approval, merge-only) is
    the server-side gate. **Interim bypass pattern:** until the reviewer-bot
    approval lane lands, the required approval is unsatisfiable for
@@ -162,10 +166,15 @@ park finished work promptly.
   warm window** (`~/.ssh/config`: `controlPersist 15m`,
   `nix-config/home-configs/jacob-nixos.nix`); within the window further
   pushes need no touch. Warm it ahead of a batch with
-  `ssh -T git@github.com`. The opencode ask-prompts on `git push` /
-  `gh pr merge` are the owner's **approval** gate and the touch on a cold
-  window is the **physical** gate — both are real; never claim a publish
-  has no physical-presence gate.
+  `ssh -T git@github.com`. The permission-gate plugin's ask cards on
+  `git push` / `gh pr merge` (`docs/permission-gates.md`) are the owner's
+  **approval** gate; the **physical** gate (touch on a cold window) applies
+  to the **SSH git transport ONLY** — the `gh` API lane (PR merges) has no
+  touch and never had one (2026-12-11 audit correction: the earlier
+  "both are real / never claim a publish has no physical-presence gate"
+  claim over-stated the API lane). Never claim an SSH-transport publish
+  has no physical-presence gate, and never claim an API-lane merge has
+  one.
 - **The `gh` CLI / GitHub MCP API lane rides a token, NOT the git
   transport**: the active `gh` credential is the `GH_TOKEN` OAuth env token
   (the author PAT for the MCP wrapper is provisioned per
