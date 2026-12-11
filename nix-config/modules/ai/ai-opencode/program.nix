@@ -10,6 +10,7 @@
         opencode-theme
         opencode-web
         opencode-providers
+        opencode-agent-git
       ];
 
       programs.opencode = {

@@ -78,6 +78,8 @@
         # `nix build .#checks.x86_64-linux.shellcheck` builds these specs, which
         # run ShellCheck over the exact script text.
         # - scripts/e2e.sh: the devshell `e2e` command execs the same file.
+        # - scripts/agent-git.sh: the devshell `agent-git` command execs the
+        #   same file (headless agent commit/push lane; docs/agent-git-1password.md).
         # - .husky/pre-push: the flake-eval gate moved out of lint-staged's
         #   stash/restore window (see docs/nix-store-poisoning/README.md);
         #   husky executes hook files with sh.
@@ -101,6 +103,13 @@
             config.constants.shell.checkScriptText pkgs {
               name = "reference-repos";
               text = builtins.readFile ./scripts/reference-repos.sh;
+            }
+          )
+          (
+            pkgs:
+            config.constants.shell.checkScriptText pkgs {
+              name = "agent-git";
+              text = builtins.readFile ./scripts/agent-git.sh;
             }
           )
           (
@@ -287,6 +296,18 @@
                   # hang shell entry.
                   command = ''
                     exec "${self}/scripts/reference-repos.sh" "$@"
+                  '';
+                }
+                {
+                  name = "agent-git";
+                  help = "Headless agent git lane: agent-git <commit|push|approve|doctor> (write lane: bot identity + 1Password SSH key via throwaway ssh-agent; review lane: approve as reviewer bot; docs/agent-git-1password.md)";
+                  # Script body lives in scripts/agent-git.sh (linted via
+                  # flake.lintedShellScripts above). Self-contained: operates on
+                  # the git repo in the CWD, so the store copy is fine (e2e
+                  # pattern). Push stays ask-gated in opencode permissions —
+                  # only `agent-git commit` is allowlisted.
+                  command = ''
+                    exec "${self}/scripts/agent-git.sh" "$@"
                   '';
                 }
                 {
