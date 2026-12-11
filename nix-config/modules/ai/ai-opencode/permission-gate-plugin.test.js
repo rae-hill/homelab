@@ -5,7 +5,16 @@
 // type:module so both files load as ESM).
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { classifyShell, gatePermissionEvent, isSecretsPath, stripGitGlobalOpts } from "./permission-gate-plugin.js"
+import {
+  classifyRm,
+  classifyShell,
+  gatePermissionEvent,
+  isSecretsPath,
+  normalizeAbsPath,
+  stripGitGlobalOpts,
+  tokenizeShellWords,
+  withinAllowedPrefixes,
+} from "./permission-gate-plugin.js"
 import plugin from "./permission-gate-plugin.js"
 
 const shell = (resource, effect = "allow") => gatePermissionEvent({ action: "shell", resources: [resource], effect })
@@ -75,12 +84,17 @@ test("agent-git push/approve gate in every spelling; commit/doctor do not", () =
 })
 
 // ── history-rewrite classes ────────────────────────────────────────────────
-test("git reset --hard / branch -f / update-ref gate; safe forms don't", () => {
+test("git reset (ANY form — owner decision 2026-12-11b) / branch -f / update-ref gate", () => {
   for (
     const c of [
       "git reset --hard",
       "git reset --hard HEAD~1",
       "git reset HEAD~3 --hard",
+      "git reset --soft HEAD~1",
+      "git reset --mixed HEAD~1",
+      "git reset",
+      "git reset HEAD~1",
+      "git -C /repo reset --hard x",
       "git branch -f main feat/x",
       "git branch --force main",
       "git branch main -f",
@@ -91,8 +105,8 @@ test("git reset --hard / branch -f / update-ref gate; safe forms don't", () => {
   }
   for (
     const c of [
-      "git reset --soft HEAD~1",
-      "git reset",
+      "git resetx",
+      "git restore x",
       "git branch -d feat/x",
       "git branch -D feat/x",
       "git branch feature-x",
@@ -122,12 +136,96 @@ test("gh pr writes + gh api gate; read-only gh does not", () => {
   }
 })
 
-// ── rm vs rmdir ────────────────────────────────────────────────────────────
-test("rm gates; rmdir/look-alikes don't", () => {
-  assert.equal(shell("rm -rf /tmp/x").effect, "ask")
-  assert.equal(shell("rm").effect, "ask")
+// ── rm: directory-scoped allowance (owner decision 2026-12-11b) ────────────
+test("rm look-alikes are not rm", () => {
   assert.equal(shell("rmdir x").effect, "allow")
   assert.equal(shell("rmagic x").effect, "allow")
+})
+test("rm scoped: every path inside sanctioned prefixes → sanctioned allow (even over incoming ask)", () => {
+  for (
+    const c of [
+      "rm /tmp/x",
+      "rm -rf /tmp/opencode/stale-dir",
+      "rm -rf /tmp/x /tmp/y /var/tmp/z",
+      "rm /var/tmp/build-cache",
+      "rm -rf /home/jacob/.t3/worktrees/homelab/t3-deadbeef",
+      "rm -r /home/jacob/.local/share/opencode/worktree/old",
+      "rm /home/jacob/git/homelab/scratch.txt",
+      "rm -rf /home/jacob/git/homelab/packages/foo/dist",
+      "rm -rf /tmp/trailing/",
+      "rm -f -- /tmp/x",
+      "rm /tmp/*",
+      "rm \"/tmp/opencode/foo bar\"",
+      "rm '/tmp/opencode/foo bar'",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", `${c} (incoming allow)`)
+    assert.equal(shell(c, "ask").effect, "allow", `${c} (downgrade over ask)`)
+  }
+})
+test("rm adversarial: ANY unprovable/outside path → ask", () => {
+  for (
+    const c of [
+      "rm -rf /home/jacob/secrets",
+      "rm -rf /tmp/x /home/jacob/y", // mixed inside/outside
+      "rm -rf /home/jacob/y /tmp/x", // order flipped
+      "rm foo", // relative (no cwd in event → unprovable)
+      "rm -rf .",
+      "rm -rf ..",
+      "rm ~/x", // tilde
+      "rm $TMP/x", // env var
+      "rm", // no args
+      "rm -rf", // flags only, no paths
+      "rm -", // bare dash is a filename → relative
+      "rm /tmp/../home/jacob/x", // lexical traversal escapes
+      "rm /tmp/*/../../home/x", // glob traversal escapes
+      "rm /home/jacob/git/homelab-secrets/x", // prefix look-alike
+      "rm -rf /home/jacob/.t3/worktrees-evil", // prefix look-alike
+      "rm /tmp-evil/x", // prefix look-alike (/tmp base)
+      "rm /etc/passwd",
+      "rm /home/jacob/git/homelab/.git/objects/x", // .git guard
+      "rm -rf /home/jacob/git/homelab/.git", // .git guard
+      "rm /tmp/repo/.git", // .git guard anywhere
+      "rm \"/tmp/x", // unbalanced quote → fail closed
+      "rm /tmp/a\\ b", // backslash escape not interpreted → relative token → fail closed
+      "rm -- -weird /tmp/x", // post-"--" relative filename
+      "rm $(echo /tmp/x)", // command substitution → unprovable tokens
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (stays ask)`)
+  }
+})
+test("rm downgrade never beats other gated classes in the same event", () => {
+  // scoped rm + ask-class → ask wins
+  assert.equal(shellMany(["rm -rf /tmp/x", "git push origin y"]).effect, "ask")
+  assert.equal(shellMany(["rm -rf /tmp/x", "git push origin y"], "ask").effect, "ask")
+  // scoped rm + deny-class → deny wins (denies can NEVER be downgraded)
+  assert.equal(shellMany(["rm -rf /tmp/x", "sops edit y"]).effect, "deny")
+  assert.equal(shellMany(["rm -rf /tmp/x", "sudo true"], "ask").effect, "deny")
+  // scoped + unscoped rm together → ask
+  assert.equal(shellMany(["rm -rf /tmp/x", "rm -rf /home/jacob/y"]).effect, "ask")
+})
+test("rm downgrade never applies to incoming deny, and non-rm asks are untouched", () => {
+  assert.equal(shell("rm -rf /tmp/x", "deny").effect, "deny")
+  assert.equal(shell("git status", "ask").effect, "ask")
+})
+test("rm matcher primitives", () => {
+  assert.equal(classifyRm("rm /tmp/x"), "scoped")
+  assert.equal(classifyRm("rm x"), "unscoped")
+  assert.equal(classifyRm("rm \"/tmp/unbalanced"), "unscoped") // fail-closed, NOT null
+  assert.equal(classifyRm("rmdir /tmp/x"), null)
+  assert.equal(classifyRm("echo rm /tmp/x"), null)
+  assert.deepEqual(tokenizeShellWords("rm \"/tmp/a b\" c"), ["rm", "/tmp/a b", "c"])
+  assert.equal(tokenizeShellWords("rm \"/tmp/unbalanced"), null)
+  assert.equal(normalizeAbsPath("/tmp//a/./b/../c/"), "/tmp/a/c")
+  assert.equal(normalizeAbsPath("/tmp/../home/x"), "/home/x")
+  assert.equal(normalizeAbsPath("/../etc"), "/etc")
+  assert.equal(normalizeAbsPath("rel/path"), null)
+  assert.equal(normalizeAbsPath("~/x"), null)
+  assert.ok(withinAllowedPrefixes("/tmp"))
+  assert.ok(!withinAllowedPrefixes("/tmpx"))
+  assert.ok(!withinAllowedPrefixes("/home/jacob/git/homelab-secrets"))
 })
 
 // ── deploys ────────────────────────────────────────────────────────────────
@@ -214,7 +312,8 @@ test("multi-resource: any deny → deny; else any ask → ask; else passthrough"
   // per-command resources, aggregate effect from the rule layers
   assert.equal(shellMany(["agent-git commit -m x", "agent-git push origin x"]).effect, "ask")
   assert.equal(shellMany(["git add x", "sops edit y"]).effect, "deny")
-  assert.equal(shellMany(["git add x", "rm -rf /tmp/y"]).effect, "ask")
+  assert.equal(shellMany(["git add x", "rm -rf /home/jacob/y"]).effect, "ask") // unscoped rm
+  assert.equal(shellMany(["git add x", "rm -rf /tmp/y"]).effect, "allow") // scoped rm (2026-12-11b)
   assert.equal(shellMany(["git add x", "git status"]).effect, "allow")
   assert.equal(shellMany(["git push x"], "ask").effect, "ask")
 })
