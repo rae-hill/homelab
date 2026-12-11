@@ -92,9 +92,10 @@ tree and is ingested into every flake source (~2 GB per deploy copy before the
 
 ### Keeping Vendored Submodules Up To Date
 
-The vendored submodules are **not** refreshed automatically and drift stale
-over time. Before relying on vendored source as a reference — especially for
-an upstream whose behavior changed across versions — **re-pin first**, then
+The vendored submodules — and the nixpkgs reference clones — are **not**
+refreshed automatically and drift stale over time. Before relying on vendored
+source as a reference — especially for an upstream whose behavior changed
+across versions — **re-pin first**, then
 confirm it matches the version this repo actually builds.
 
 > **Critical: corroborate the vendored version with the pinned Nix distro.**
