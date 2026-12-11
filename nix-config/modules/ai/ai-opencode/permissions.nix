@@ -140,11 +140,23 @@ in
   flake.modules.homeManager.opencode-permissions =
     { ... }:
     {
+      # FLAT list — REQUIRED: opencode's config normalizer decodes each
+      # top-level item against the flat Permission.Rule struct and SILENTLY
+      # SKIPS nested arrays (config/normalize.ts, identical in vendored
+      # v2.1.4 and deployed v2.4.1; live proof 2026-12-11: 1194
+      # "skipped malformed recognized value" warnings at $.permissions.1 in
+      # the opencode server log — every nested group below was inert and the
+      # whole shell allowlist fell to the catch-all ask). Splice the groups
+      # with ++ instead of nesting them. ORDER IS THE SEMANTICS: rules are
+      # ordered and last match wins (AGENTS.md → Harness), so
+      # askGitDestructive must stay after allowShellPrograms, and the
+      # catch-all ask/deny block last.
       programs.opencode.settings.permissions = [
         allowRepoEdit
-        allowShellPrograms
-        askGitDestructive
-
+      ]
+      ++ allowShellPrograms
+      ++ askGitDestructive
+      ++ [
         askExternalDir
         askShell
         askWebfetch
