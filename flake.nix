@@ -311,6 +311,17 @@
                   '';
                 }
                 {
+                  name = "permission-gate-test";
+                  help = "Run the opencode permission-gate plugin matcher unit tests (node --test)";
+                  # Suite lives beside the plugin (nix-config/modules/ai/
+                  # ai-opencode/permission-gate-plugin.test.js); also wired as
+                  # the `permission-gate` flake check (checks/permission-gate.nix)
+                  # and documented in docs/permission-gates.md.
+                  command = ''
+                    cd "$PRJ_ROOT/nix-config/modules/ai/ai-opencode" && exec node --test
+                  '';
+                }
+                {
                   name = "fmt";
                   help = "Format code with dprint using Nix store plugins";
                   # `--` is required: dprint's `--plugins` takes multiple values and
