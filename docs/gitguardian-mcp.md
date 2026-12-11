@@ -363,10 +363,19 @@ nix eval --json '.#homeConfigurations.jacob@nixos.config.programs.opencode.setti
   | jq -e 'if type=="array" and all(.[]; type=="object") then "FLAT" else "NESTED" end'
 ```
 
-Verified 2026-12-11: **FLAT, 89 rules**; `ask gitguardian_* *` at index 74,
-the nine `allow gitguardian_<read-tool> *` rules at 75–83, i.e. allows AFTER
-the catch-all ask (findLast ⇒ reads allow, every other gitguardian action ask;
-no rule matches `gitguardian_ignore_internal_incident` except the catch-all).
+Verified 2026-12-11 on the rebased tree (base `e7ff8f2efe` — PR #17 moved
+the catch-all asks to the FRONT and the allows AFTER them under findLast):
+**FLAT, 92 rules**; `ask gitguardian_* *` at index 4 (with the other
+lane-default catch-alls), the nine `allow gitguardian_<read-tool> *` rules at
+74–82 (after `allowShellPrograms`), i.e. allows AFTER the catch-all ask.
+A verbatim port of the deployed evaluator (`permission.ts` `evaluate()`
+findLast + `util/wildcard.ts` `Wildcard.match`) run against the emitted rule
+list confirms the traces: every read tool → allow; `ignore_/resolve_/reopen_
+internal_incident`, `add_internal_incident_comment`,
+`create_internal_incident_code_fix_request`, `scan_secrets`, the public-
+monitoring reads, `revoke_secret`, and an arbitrary future `gitguardian_*`
+tool → ask (each matches ONLY the catch-all); the #17 shell-lane ordering is
+left intact (`git status`→allow, `agent-git push`→ask, `sops`/`sudo`→deny).
 
 ### 6.4 Post-provisioning (owner, after §4)
 
