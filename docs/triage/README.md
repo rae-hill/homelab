@@ -336,3 +336,65 @@
   (scanner-opaque artifact), `$S -i` ask-not-deny (physics), F2
   exact-decode-into-repo allow (owner policy), `git p` (static gap) — the
   last two flagged for owner visibility. Canary §6 untouched.
+- **PR #20 review round 3 (2026-12-12, R4b deepseek fallback):
+  REQUEST_CHANGES → fixed.** Round-2 fixes confirmed REAL by the reviewer
+  (all four batteries reproduce; F3/F4/F7/F8/F9 resolved; 22/22 controls;
+  0 over-ask), but a fresh 52-case battery found 35 under-gates in
+  execution-proven shapes reducing to THREE MECHANICAL SEAMS — fixed at the
+  seam level, not case-by-case. New 35-case end-to-end battery (battery3,
+  `/tmp/opencode/pr20-r2-run/`): **35/35 ok, under-gate=0, over-ask=0**;
+  all four preserved batteries stable at their annotated states
+  (battery-orig 3 flags WITH the `/tmp/link` fixture — dependency now
+  pinned in the runbook; battery2 1 = N4z scanner-opaque artifact;
+  final-evidence re-counted as 40 command rows → 2 policy-correct allows).
+  **(SEAM 1 — redirect plumbing)** tokenizer now splits unquoted redirect
+  operators as METACHARACTERS (bash word semantics: `hi>/x` splits; fd
+  digits attach `2>&1`; `&>`/`&>>` recognized; QUOTED `">"` stays a literal
+  argument via op-flags); EVERY write-redirect target — leading, trailing,
+  attached, `>>`, `>|`, `2>`, `&>`, `&>>`, `<>` — must be a sink
+  (/dev/null|stdout|stderr|full|tty) or pass the rm containment proof WITH
+  final-symlink rejection (open() follows the link); uncontained → ask
+  (`redirect-target`) on the otherwise-fluid path of ANY command
+  (`cat x > ~/.bashrc` no longer rides the cat allow) and blocks the rm
+  scoped-downgrade in BOTH regimes (`>/home/jacob/.bashrc rm -rf /tmp/q`
+  no longer repairs a plain-mode ask). **(SEAM 2 — precommand/escape
+  exactness)** COMPLETE per-precommand flag specs (long+short+`=`+attached
+  - CLUSTERS `env -iS`/`-ivS`): nice --adjustment/-n/-ADJ, stdbuf
+    --output/--input/-o/-i/-e, ionice --class/--classdata/-c/-n/-p, GNU time
+    -f/-o, timeout -s/-k+duration, setsid/nohup/exec -a/busybox/chrt/taskset/
+    watch/coproc/command -p/-v/-V + UNIVERSAL FAIL-CLOSED RULE: an out-of-spec
+    flag on a recognized precommand → command word unprovable → word-scan/ask,
+    never allow (`timeout --mystery sudo -i` → deny via scan). env -S
+    payloads with ANY backslash fail closed (GNU env's own `\_`/`\c` grammar
+    deliberately NOT implemented — reviewer-endorsed; D14 `sudo\c` still
+    denies via word-scan, D13 `\_sudo` asks). ANSI-C octal is now
+    BYTE-MASKED & 0xFF per bash (`\457` → 0x2F: the reviewer's
+    `$'/tmp\457opencode\457bin\457sudo'` DENIES; `\456\456` → `..`; masked
+    NUL `\400`/`\c@` → inexact → ask). **(SEAM 3 — expansion + injection)**
+    verb-position expansion unprovable → ask for git subcommand
+    (`A=push; git $A` — reviewer-PROVEN remote branch), gh sub/verb,
+    nixos-rebuild/darwin-rebuild args, ssh args, systemctl args, agent-git
+    sub; non-decision positions of ungated subcommands stay fluid
+    (`git commit -m "$MSG"`). `git -c` switched from blocklist to ALLOWLIST
+    (only user.name/user.email/commit.gpgsign/gpg.format; EVERY other key →
+    ask `git-unsafe-config` — include.path, core.fsmonitor, core.pager/editor/
+    sshCommand/askpass, diff.external, sequence.editor, protocol.*.allow all
+    PROVEN exec/publish vectors). `git config` WRITE forms (no read flag) →
+    ask `git-config-write` (G9/G10 persisted injections). gh switched to a
+    READ-MAP: fluid only for known read-only sub/verb pairs; unknown
+    subcommands ask (`gh m` — `gh alias set --shell zz 'sudo -i'` + `gh zz`
+    was a PROVEN deny-lane, now ask at the static maximum); `gh alias
+  set/delete/import/exec` ask. `npm/yarn/pnpm publish` (incl. workspace
+    wrapper forms) → ask `package-publish` (enforces the deploy-class claim
+    documented since round 1). `nix run .#deploy*`/`.#remote-build-*`
+    (repo-local flake apps exec the gated scripts) → ask; `nix run
+  nixpkgs#…` stays in the documented executor residual. Reviewer's
+    false-positive ledger honored, NOT "fixed" (<<< here-strings, env -S
+    'a\ b', !sudo). Docs: nine false claims re-audited sentence-by-sentence
+    against the final code (§3 normalization/precommand/redirect/alias claims
+    now TRUE as implemented; residual list exact; §5 savedRules updated;
+    battery bookkeeping corrected: /tmp/link fixture dependency pinned,
+    final-evidence = 40 rows). AGENTS.md class summary refreshed. Unit suite
+    43 → 52 tests, all green host + nix sandbox. Fluidity tradeoffs flagged
+    in the worker report (relative redirect targets ask; git config bare
+    2-arg writes ask; gh unknown-subcommand ask). Canary §6 untouched.

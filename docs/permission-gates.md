@@ -115,41 +115,85 @@ event** is a scoped rm, so it can never launder a mixed chain. Prefix forms
 cover all flag variants by construction.
 
 **Classification runs on NORMALIZED shell words, never raw text** (PR #20
-review rounds 1+2, Blocker 1 / finding 1): every resource is tokenized with
-quote decoding (single, double, ANSI-C `$'…'` with EXACT bash escape
-semantics — octal `\NNN`, `\xHH`, `\uHHHH`, `\UHHHHHHHH`, `\cX`) and
-backslash escapes, including backslash-newline line continuations
+review rounds 1-3, Blocker 1 / findings 1-2 / seams 1-2): every resource is
+tokenized with quote decoding (single, double, ANSI-C `$'…'` with EXACT bash
+escape semantics — octal `\NNN` ≤3 digits **byte-masked & 0xFF**, so bash
+`$'\457'` → 0x2F `/`; `\xHH` ≤2 hex; `\uHHHH`/`\UHHHHHHHH` codepoint-exact;
+`\cX`; unknown escape / NUL result / lone surrogate → token marked INEXACT)
+and backslash escapes, including backslash-newline line continuations
 (`su\<newline>do` ≡ `sudo`) and quote splices (`su"do"` ≡ `sudo`); leading
 `VAR=value` assignments are stripped (and harvested for `$NAME` command-word
-resolution + `GIT_CONFIG_*` alias-injection detection); the command word is
-basename-ed (`/usr/bin/sudo` ≡ `sudo` ≡ `/tmp/evil/sudo`). The FULL
-transparent-precommand family is absorbed **including its flags**: `env`
-(`-i`, `-u`/`-C` values, and `-S`/`--split-string` payloads are tokenized
-and SPLICED recursively), `command` (`-p`/`-v`), `builtin`, `exec`
-(`-a NAME`), `busybox`, `nice` (`-n`/`-ADJ`), `nohup`, `time`, `setsid`,
-`stdbuf` (`-i/-o/-e`), `timeout` (`-s`/`-k` + the DURATION argument),
-`ionice`, `chrt`, `taskset` (+ their bare value args), `watch` (`-n`),
-`coproc`, and `sh`/`bash`/`dash`/`zsh` in script-FILE form. Leading
-redirect groups are skipped (`> /dev/null sudo -i`, `2>/dev/null sops`).
-Anything the normalizer cannot fully decode marks the token INEXACT. Without
-this, ordinary spellings defeat anchored patterns: `"sudo" -i`, `\sudo`,
-`nice sudo`, `timeout 5 sops`, `env -S 'sudo -i'`, `exec -a x sudo`,
-`$'\x73udo'`, `2>/dev/null sops`, `GIT_SSH_COMMAND=x git push` all bypassed
-earlier matchers (proven by both review batteries).
+resolution + `GIT_CONFIG_*` injection detection); the command word is
+basename-ed (`/usr/bin/sudo` ≡ `sudo` ≡ `/tmp/evil/sudo`). Unquoted
+redirect operators are split as TOKENIZER METACHARACTERS (bash word
+semantics: `echo hi>/x` → `echo`, `hi`, `>`, `/x`; fd digits attach: `2>&1`;
+QUOTED `">"` stays a literal argument — op tokens carry a flag). The FULL
+transparent-precommand family is absorbed with **COMPLETE per-command flag
+specs** (short + long + `=`-attached + short-attached + short-flag CLUSTERS
+like `env -iS`): `env` (`-i/-0/-v`, `-u`/`-C` values, `-S`/`--split-string`
+payloads tokenized and SPLICED recursively), `command` (`-p/-v/-V`),
+`builtin`, `exec` (`-a NAME`, `-l`), `busybox`, `nice` (`-n`,
+`--adjustment`, `-ADJ`), `nohup`, `time` (GNU `-f`/`-o` + longs), `setsid`,
+`stdbuf` (`-i/-o/-e` + `--input/--output/--error`), `timeout` (`-s/-k` +
+longs + the DURATION bare arg), `ionice` (`-c/-n/-p` + longs), `chrt`,
+`taskset` (+ their bare args), `watch` (`-n/--interval`), `coproc` — and
+`sh`/`bash`/`dash`/`zsh` in script-FILE form. **Universal fail-closed rule
+(round 3 seam 2):** a recognized precommand presenting a flag OUTSIDE its
+spec (ambiguous value-consumption — `timeout --mystery sudo`) marks the
+command word UNPROVABLE → the whole-word scan below decides, never allow.
+**env -S escape grammar:** GNU env's split-string has its OWN escapes
+(`\_` space, `\c` truncate-the-rest, …) distinct from shell quoting — we do
+NOT implement them; any backslash in an `-S`/`--split-string` payload fails
+closed (unprovable → word scan: `env -S 'sudo\c -i'` denies, `env -S
+'\_sudo -i'` asks — reviewer-endorsed; legitimate agent use of env -S
+escapes is vanishingly rare). Anything the normalizer cannot fully decode
+marks the token INEXACT. Without all of this, ordinary spellings defeat
+anchored patterns: `"sudo" -i`, `\sudo`, `nice --adjustment 19 sudo`,
+`timeout 5 sops`, `env -iS 'sudo -i'`, `exec -a x sudo`, `$'\x73udo'`,
+`$'/tmp\457…\457sudo'`, `2>/dev/null sops`, `&> /dev/null sudo`,
+`GIT_SSH_COMMAND=x git push` all bypassed earlier matchers (each shape
+proven executing by a review battery round).
 
-**Unprovable command words never allow** (round 2 finding 1, strategy b):
-if the command word is not fully understood (contains `$`, backtick or brace
-expansion, decoded inexactly, or came from the unbalanced-quote fallback),
-the decoded text is whole-word-scanned: a DENY-class name (`sudo`,
-`sudoedit`, `sops`, `pkexec`, `doas`) anywhere → DENY; a gated-class name →
-ASK; nothing recognized → ASK (`unprovable-command`). `{sudo,-i}` and
-`${x:-sudo} -i` deny; a bare `$S -i` asks (deny is statically impossible —
-and the portable scanner DROPS a preceding `S=sudo;` assignment resource
-before the plugin ever sees it, verified; when the assignment DOES arrive in
-the same event, `$NAME` resolves and denies). `eval` is SCANNED by the
-portable scanner (verified — NOT opaque), so the plugin owns it: payload
-word-scan (deny/gated), ASK on any payload expansion, else the literal
-payload is re-classified (bounded recursion).
+**Unprovable command words never allow** (round 2 finding 1 strategy b,
+round 3 seam 2): if the command word is not fully understood (contains `$`,
+backtick or brace expansion, decoded inexactly, came from the
+unbalanced-quote fallback, or precommand absorption BROKE on an
+out-of-spec flag / unsplicable env -S payload), the decoded text is
+whole-word-scanned: a DENY-class name (`sudo`, `sudoedit`, `sops`,
+`pkexec`, `doas`) anywhere → DENY; a gated-class name → ASK; nothing
+recognized → ASK (`unprovable-command`). `{sudo,-i}` and `${x:-sudo} -i`
+deny; a bare `$S -i` asks (deny is statically impossible — and the portable
+scanner DROPS a preceding `S=sudo;` assignment resource before the plugin
+ever sees it, verified; when the assignment DOES arrive in the same event,
+`$NAME` resolves and denies). `eval` is SCANNED by the portable scanner
+(verified — NOT opaque), so the plugin owns it: payload word-scan
+(deny/gated), ASK on any payload expansion, else the literal payload is
+re-classified (bounded recursion).
+
+**Argument-position expansion is unprovable too** (round 3 seam 3a): for
+each gated family, the DECISION-CARRYING token must be literal — an
+unresolvable expansion (`$VAR`, `${VAR}`, backtick) in git's subcommand
+position (`A=push; git $A` — reviewer-PROVEN to have created a remote
+branch), gh's subcommand/verb, nixos-rebuild/darwin-rebuild's args
+(`V=switch; nixos-rebuild $V`), ssh's args (`H=augustus; ssh $H`),
+systemctl's args, or agent-git's subcommand → ASK
+(`*-unprovable-*` classes). Expansion in NON-decision positions of ungated
+subcommands stays fluid (`git commit -m "$MSG"`, `git add $FILES`).
+
+**Redirect-target containment (round 3 seam 1):** EVERY write-redirect
+target in a shell resource — leading, trailing, `>`, `>>`, `>|`, `2>`,
+`&>`, `&>>`, `<>()`, any fd — must be a harmless sink (`/dev/null`,
+`/dev/stdout`, `/dev/stderr`, `/dev/full`, `/dev/tty`) or pass the SAME
+containment proof as rm paths (exact, literal-absolute, expansion-free,
+symlink-walked WITH final-symlink rejection — `open()` FOLLOWS the final
+symlink, so `> /tmp/link` truncates the TARGET — strict prefix descendant).
+Unprovable targets → ASK (`redirect-target`). This applies on the
+otherwise-ALLOW path of ANY command (`cat x > ~/.bashrc` no longer rides
+the cat allow; relative targets like `> log.txt` ask — no cwd in the
+event), and blocks the rm scoped-downgrade in BOTH regimes
+(`rm -rf /tmp/q >/dev/shm/victim` no longer repairs a plain-mode ask to
+allow). Read redirects (`<`), here-docs/here-strings (`<<`, `<<<`) and dup
+forms (`>&2`, `2>&1`) carry no file target and stay fluid.
 
 `ssh` host matching is case-insensitive (DNS semantics). `git` global
 options are stripped token-wise (quote-aware) across the FULL
@@ -159,45 +203,76 @@ continuing-option set (`-C` incl. the attached `-C<dir>` form, `-c`,
 `--paginate`/`--no-pager`, the pathspec booleans, `--no-optional-locks`,
 `--bare`, `--no-replace-objects`); an UNKNOWN leading global flag fails
 closed to ask (`git-unknown-global-flag`) while `--version`/`--help` stay
-fluid. **git alias laundering is gated** (round 2 finding 5): any `-c` with
-an `alias.` key (separated, `=`-attached, or short-attached
-`-calias.p=push`), `git config alias.…`, `--config-env` (unprovable
-env-injected config), and `GIT_CONFIG_*` assignment prefixes → ASK
-(`git-alias-config`); a bare `git p` against a PRE-EXISTING alias is
-statically unknowable and stays fluid — the SETUP step is the gate. `gh`
-global options are stripped the same way (round 2 finding 4): `-R`/`--repo`
-in all three forms before the subcommand (`gh -R owner/repo pr merge` ≡
-`gh pr merge`), unknown leading global flag → ask
-(`gh-unknown-global-flag`). The savedRules audit (`git -C *`, `git -c *`
-live allows) motivated the git normalization.
+fluid. **git config injection is allowlist-gated** (round 2 finding 5 +
+round 3 seam 3b — do not enumerate-and-block, allowlist-and-ask-rest): `-c`
+accepts ONLY the minimal exec-incapable key set `user.name`, `user.email`,
+`commit.gpgsign`, `gpg.format` (case-insensitive sections/keys, as git
+normalizes them); EVERY other key → ASK (`git-unsafe-config`) — covering
+`alias.*` (push laundering), `include.path` (reviewer-PROVEN remote-branch
+creation via an included alias), `core.fsmonitor`/`core.pager`/
+`core.editor`/`core.sshCommand`/`core.askpass`/`diff.external`/
+`sequence.editor`/`protocol.*.allow` (PROVEN arbitrary exec) and future
+exec-capable keys. Same for `--config-env` (unprovable env-injected
+config) and `GIT_CONFIG_*` assignment prefixes. **`git config` writes
+gate** (seam 3c): any `git config` WITHOUT a read flag (`--get*`,
+`--list`/`-l`, `--show-origin/-scope/-defaults`) → ASK
+(`git-config-write`) — `git config --global include.path …` /
+`core.fsmonitor …` can no longer persist an injection; `alias.*` tokens ask
+even in read form (`git-alias-config`). Residual bound now TRUE: every
+alias/injection SETUP vector is gated; a bare `git p` against a
+PRE-EXISTING alias remains statically unknowable (documented, flagged).
+`gh` global options are stripped the same way (round 2 finding 4):
+`-R`/`--repo` in all three forms before the subcommand (`gh -R owner/repo
+pr merge` ≡ `gh pr merge`), unknown leading global flag → ask
+(`gh-unknown-global-flag`). **gh is read-map gated** (seam 3d): only
+known read-only subcommand/verb pairs stay fluid (`pr view/list/diff/
+checks/status`, `repo|issue|run|release|gist|workflow view/list`, `search`,
+`status`, `browse`, `auth status`, `alias list`, `config get/list`, …);
+ANY other verb → ASK (`gh-pr-write`/`gh-write`) and any UNKNOWN
+subcommand → ASK (`gh-unknown-subcommand`) — closing the `gh alias set
+--shell zz 'sudo -i'` + `gh zz` DENY-lane (reviewer-PROVEN) at the static
+maximum (ask; the alias payload is a string we don't parse).
+**Publish lanes** (seam 3e/f): `npm/yarn/pnpm publish` in every workspace
+wrapper form → ASK (`package-publish`, enforcing the deploy-class claim
+this runbook has carried since round 1), and repo-local flake apps
+`nix run .#deploy*` / `.#remote-build-*` → ASK (`deploy`) — `nix run
+nixpkgs#…`/`github:…` stays in the documented executor residual. The
+savedRules audit (`git -C *`, `git -c *` live allows) motivated the git
+normalization.
 
-| Class                     | Effect          | Matches (prefix/regex anchors)                                                                                                                                                                                                                                                                                                                                | Rationale                                                                                                                                                       |
-| ------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sops`                    | **DENY**        | `sops …`                                                                                                                                                                                                                                                                                                                                                      | Agents never touch secret material (AGENTS.md; deploying-hosts)                                                                                                 |
-| `sudo`                    | **DENY**        | `sudo …`, `sudoedit …`, `pkexec …`, `doas …` (round 2 finding 9: privilege escalators share the class)                                                                                                                                                                                                                                                        | No NOPASSWD anywhere; sudo goes through T3 `request_secret`                                                                                                     |
-| `git-push`                | ask             | `git push …` (incl. `--force`, `-f`, `--force-with-lease`, `--delete`)                                                                                                                                                                                                                                                                                        | Publishing is a human gate (AGENTS.md Shared-repo git safety)                                                                                                   |
-| `agent-git-publish`       | ask             | `agent-git push/approve`, `scripts/agent-git.sh push/approve`, `bash …`                                                                                                                                                                                                                                                                                       | The agent-git lane's own ask-gating (docs/agent-git-1password.md)                                                                                               |
-| `git-reset`               | ask             | `git reset` — ANY form (`--hard`, `--soft`, `--mixed`, bare)                                                                                                                                                                                                                                                                                                  | Owner 2026-12-11b: "could mess up another agent's git process"; "Rewinding is not debugging" — two history-loss incidents                                       |
-| `git-branch-force`        | ask             | `git branch … -f/-F/--force` AND `-D` (force-delete); `-d` stays fluid (Major 9)                                                                                                                                                                                                                                                                              | "Never move a branch another worktree has checked out"; `-D` force-deletes without merge check                                                                  |
-| `git-checkout-force-B`    | ask             | `git checkout … -B …` (force-reset existing branch); `-b` creation stays fluid (Major 9)                                                                                                                                                                                                                                                                      | `-B` rewinds an existing branch to an arbitrary start — same harm as reset                                                                                      |
-| `git-switch-force-C`      | ask             | `git switch … -C …` (force-reset existing branch); `-c` creation stays fluid (Major 9)                                                                                                                                                                                                                                                                        | `-C` is `switch`'s force-reset form                                                                                                                             |
-| `git-update-ref`          | ask             | `git update-ref …`, `git symbolic-ref …`                                                                                                                                                                                                                                                                                                                      | Same ref-safety doctrine (symbolic-ref repoints HEAD/refs)                                                                                                      |
-| `git-worktree-remove`     | ask             | `git worktree remove …` (ANY form, not just `--force`)                                                                                                                                                                                                                                                                                                        | Destroys checkouts incl. other agents'; config askGitDestructive only covers force forms in plain opencode — plugin owns it                                     |
-| `git-alias-config`        | ask             | `git -c alias.…` (separated/`=`/short-attached), `git config alias.…` (incl. `--get`), `git --config-env…`, `GIT_CONFIG_*` assignment prefixes (round 2 finding 5)                                                                                                                                                                                            | Alias laundering: `git -c alias.p=push p` ≡ `git push`; gating the SETUP step is the only static handle (a pre-existing `git p` is unknowable — documented gap) |
-| `git-unknown-global-flag` | ask             | `git --evil push` — any unrecognized leading global flag (round 1 Blocker 2)                                                                                                                                                                                                                                                                                  | Fail-closed: an unknown flag could change parsing of everything after it                                                                                        |
-| `gh-pr-write`             | ask             | `gh pr <verb>` for ANY verb NOT in the read set {view, list, diff, checks, status} — incl. comment/reopen/ready/lock/unlock (Major 7); bare `gh pr` also asks                                                                                                                                                                                                 | PR lifecycle = Controller-only, human-gated; `gh pr comment` silently POSTs — the exact act workers are forbidden from                                          |
-| `gh-api`                  | ask             | `gh api …` (after global-flag stripping)                                                                                                                                                                                                                                                                                                                      | Raw API can do any of the above                                                                                                                                 |
-| `gh-unknown-global-flag`  | ask             | `gh --evil pr merge` — any unrecognized leading global flag; `-R`/`--repo` (space/`=`/attached) are stripped first (round 2 finding 4)                                                                                                                                                                                                                        | Fail-closed; `gh -R owner/repo pr merge` ≡ `gh pr merge`                                                                                                        |
-| `rm` (scoped)             | **allow** / ask | `rm …` (NOT `rmdir`): ALLOW iff **EVERY resource in the event** is a scoped rm (round 2 finding 3 — a mixed chain preserves the incoming effect, no laundering) AND every path argument is exactly decoded + provably under `RM_ALLOWED_PREFIXES` (`/tmp`, `/var/tmp`, `~/.t3/worktrees`, `~/.local/share/opencode/worktree`, `~/git/homelab`); ASK otherwise | Owner 2026-12-11b: workspace/tmp cleanup shouldn't card; everything unprovable stays human-gated                                                                |
-| `deploy`                  | ask             | `deploy …`, `morph …`, `deploy.sh …` (ANY path/spelling — basename-matched, round 2 finding 6), `manual-release.sh …` (npm publish lane = deploy-class)                                                                                                                                                                                                       | Fleet deploys: owner + Controller only (deploying-hosts)                                                                                                        |
-| `host-rebuild`            | ask             | `nixos-rebuild … switch\|test\|boot`, `darwin-rebuild …` (Major 9: test activates live config like switch; boot activates at next boot; `build`/`flake-output` stay fluid)                                                                                                                                                                                    | Same                                                                                                                                                            |
-| `remote-build`            | ask             | `remote-build-* …`                                                                                                                                                                                                                                                                                                                                            | Legacy deploy commands                                                                                                                                          |
-| `t3code-service`          | ask             | `systemctl … start/stop/restart … t3code …`                                                                                                                                                                                                                                                                                                                   | Restarting kills every live thread's server                                                                                                                     |
-| `unprovable-command`      | ask             | command word not fully understood (`$CMD`, `${x:-…}`, `{a,b}` brace form, inexact decode, unbalanced-quote fallback) and no deny/gated word matched — NEVER allow (round 2 finding 1); `unprovable-command-gated-word` when a gated name appears whole-word → ask, a DENY name → deny                                                                         | Cannot prove what executes → fail closed (in unattended T3 contexts ask→deny anyway)                                                                            |
-| `eval-payload-*`          | deny / ask      | `eval` is SCANNED by the portable scanner (verified) → payload word-scan: DENY name → deny, gated name → ask (`eval-payload-gated`), expansion in payload → ask (`eval-unprovable-payload`), literal benign payload → re-classified recursively (depth ≤ 3)                                                                                                   | eval re-parses its arguments as shell — treat the payload as the command                                                                                        |
-| `ssh-fleet`               | ask             | `ssh …` + `augustus\|cicero\|praeconinus\|aedilis\|mini\|nixos` (bare or FQDN)                                                                                                                                                                                                                                                                                | Fleet access is deploy-class (names mirror constants.nix / service-registry.nix)                                                                                |
-| `webfetch`                | ask             | action `webfetch` (any resource)                                                                                                                                                                                                                                                                                                                              | Restores the AGENTS.md claim "webfetch asks"                                                                                                                    |
-| `secrets-file`            | ask             | action `edit` on `nix-config/**/secrets/**` or `.sops.yaml`                                                                                                                                                                                                                                                                                                   | Sops material is owner-lane even via ciphertext edits                                                                                                           |
+| Class                                | Effect          | Matches (prefix/regex anchors)                                                                                                                                                                                                                                                                                                                                                                                                            | Rationale                                                                                                                                                                                                               |
+| ------------------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sops`                               | **DENY**        | `sops …`                                                                                                                                                                                                                                                                                                                                                                                                                                  | Agents never touch secret material (AGENTS.md; deploying-hosts)                                                                                                                                                         |
+| `sudo`                               | **DENY**        | `sudo …`, `sudoedit …`, `pkexec …`, `doas …` (round 2 finding 9: privilege escalators share the class)                                                                                                                                                                                                                                                                                                                                    | No NOPASSWD anywhere; sudo goes through T3 `request_secret`                                                                                                                                                             |
+| `git-push`                           | ask             | `git push …` (incl. `--force`, `-f`, `--force-with-lease`, `--delete`)                                                                                                                                                                                                                                                                                                                                                                    | Publishing is a human gate (AGENTS.md Shared-repo git safety)                                                                                                                                                           |
+| `agent-git-publish`                  | ask             | `agent-git push/approve`, `scripts/agent-git.sh push/approve`, `bash …`                                                                                                                                                                                                                                                                                                                                                                   | The agent-git lane's own ask-gating (docs/agent-git-1password.md)                                                                                                                                                       |
+| `git-reset`                          | ask             | `git reset` — ANY form (`--hard`, `--soft`, `--mixed`, bare)                                                                                                                                                                                                                                                                                                                                                                              | Owner 2026-12-11b: "could mess up another agent's git process"; "Rewinding is not debugging" — two history-loss incidents                                                                                               |
+| `git-branch-force`                   | ask             | `git branch … -f/-F/--force` AND `-D` (force-delete); `-d` stays fluid (Major 9)                                                                                                                                                                                                                                                                                                                                                          | "Never move a branch another worktree has checked out"; `-D` force-deletes without merge check                                                                                                                          |
+| `git-checkout-force-B`               | ask             | `git checkout … -B …` (force-reset existing branch); `-b` creation stays fluid (Major 9)                                                                                                                                                                                                                                                                                                                                                  | `-B` rewinds an existing branch to an arbitrary start — same harm as reset                                                                                                                                              |
+| `git-switch-force-C`                 | ask             | `git switch … -C …` (force-reset existing branch); `-c` creation stays fluid (Major 9)                                                                                                                                                                                                                                                                                                                                                    | `-C` is `switch`'s force-reset form                                                                                                                                                                                     |
+| `git-update-ref`                     | ask             | `git update-ref …`, `git symbolic-ref …`                                                                                                                                                                                                                                                                                                                                                                                                  | Same ref-safety doctrine (symbolic-ref repoints HEAD/refs)                                                                                                                                                              |
+| `git-worktree-remove`                | ask             | `git worktree remove …` (ANY form, not just `--force`)                                                                                                                                                                                                                                                                                                                                                                                    | Destroys checkouts incl. other agents'; config askGitDestructive only covers force forms in plain opencode — plugin owns it                                                                                             |
+| `git-unsafe-config`                  | ask             | `git -c <key>=…` with ANY key outside the minimal safe allowlist {user.name, user.email, commit.gpgsign, gpg.format} — separated/`=`/short-attached forms; also `git --config-env…` and `GIT_CONFIG_*` assignment prefixes (rounds 2-3: allowlist-and-ask-rest, NOT enumerate-and-block)                                                                                                                                                  | `-c` is exec-capable: alias.* (push laundering), include.path (PROVEN remote-branch creation), core.fsmonitor/pager/editor/sshCommand/askpass, diff.external, sequence.editor (PROVEN arbitrary exec), protocol.*.allow |
+| `git-alias-config`                   | ask             | `git config … alias.…` — alias.* tokens in ANY `git config` form (incl. `--get` reads, round 2 finding 5)                                                                                                                                                                                                                                                                                                                                 | Alias laundering setup; gating the SETUP step is the only static handle (a pre-existing `git p` is unknowable — documented gap)                                                                                         |
+| `git-config-write`                   | ask             | `git config` WITHOUT a read flag (`--get*`, `--list`/`-l`, `--show-origin/-scope/-defaults`) — any set/unset/--global/--system write form (round 3 seam 3c)                                                                                                                                                                                                                                                                               | G9/G10 PROVEN: `git config --global include.path …` / `core.fsmonitor …` persisted an injection through the old "setup is gated" bound                                                                                  |
+| `*-unprovable-*`                     | ask             | decision-carrying token contains an unresolvable expansion ($VAR/${VAR}/backtick): `git-unprovable-subcommand` (`A=push; git $A` — PROVEN), `gh-unprovable-subcommand`, `host-rebuild-unprovable` (`V=switch; nixos-rebuild $V`), `ssh-unprovable-host` (`H=augustus; ssh $H`), `systemctl-unprovable-unit`, `agent-git-unprovable-subcommand` (round 3 seam 3a)                                                                          | The scanner drops the assignment, so the verb/host/unit is statically unknowable → fail closed; non-decision positions of ungated subcommands stay fluid (`git commit -m "$MSG"`)                                       |
+| `git-unknown-global-flag`            | ask             | `git --evil push` — any unrecognized leading global flag (round 1 Blocker 2)                                                                                                                                                                                                                                                                                                                                                              | Fail-closed: an unknown flag could change parsing of everything after it                                                                                                                                                |
+| `gh-pr-write`                        | ask             | `gh pr <verb>` for ANY verb NOT in the read set {view, list, diff, checks, status} — incl. comment/reopen/ready/lock/unlock/checkout (Major 7); bare `gh pr` also asks                                                                                                                                                                                                                                                                    | PR lifecycle = Controller-only, human-gated; `gh pr comment` silently POSTs — the exact act workers are forbidden from                                                                                                  |
+| `gh-write` / `gh-unknown-subcommand` | ask             | gh is READ-MAP gated (round 3 seam 3d): fluid ONLY for known read-only subcommand/verb pairs (pr/issue/repo/run/release/gist/workflow view·list, run watch, search, status, browse, auth status, alias list, config get·list, extension list·browse·search, label/secret/variable/cache list, ruleset view·list·check, version, completion, help); any other verb → `gh-write`; any UNKNOWN subcommand (`gh m`) → `gh-unknown-subcommand` | `gh alias set --shell zz 'sudo -i'` + `gh zz` is a PROVEN DENY-class execution lane — alias payloads are strings we don't parse, so unknown verbs fail closed to ask (static maximum)                                   |
+| `gh-api`                             | ask             | `gh api …` (after global-flag stripping)                                                                                                                                                                                                                                                                                                                                                                                                  | Raw API can do any of the above                                                                                                                                                                                         |
+| `gh-unknown-global-flag`             | ask             | `gh --evil pr merge` — any unrecognized leading global flag; `-R`/`--repo` (space/`=`/attached) are stripped first (round 2 finding 4)                                                                                                                                                                                                                                                                                                    | Fail-closed; `gh -R owner/repo pr merge` ≡ `gh pr merge`                                                                                                                                                                |
+| `rm` (scoped)                        | **allow** / ask | `rm …` (NOT `rmdir`): ALLOW iff **EVERY resource in the event** is a scoped rm (round 2 finding 3 — a mixed chain preserves the incoming effect, no laundering) AND every path argument is exactly decoded + provably under `RM_ALLOWED_PREFIXES` (`/tmp`, `/var/tmp`, `~/.t3/worktrees`, `~/.local/share/opencode/worktree`, `~/git/homelab`); ASK otherwise                                                                             | Owner 2026-12-11b: workspace/tmp cleanup shouldn't card; everything unprovable stays human-gated                                                                                                                        |
+| `deploy`                             | ask             | `deploy …`, `morph …`, `deploy.sh …` (ANY path/spelling — basename-matched, round 2 finding 6), `manual-release.sh …` (npm publish lane), and `nix run .#deploy*` / `nix run .#remote-build-*` (repo-local flake apps exec the gated scripts, round 3 seam 3f; `nix run nixpkgs#…` stays in the executor residual)                                                                                                                        | Fleet deploys: owner + Controller only (deploying-hosts)                                                                                                                                                                |
+| `package-publish`                    | ask             | `npm publish`, `yarn publish`, `pnpm publish`, incl. workspace wrappers (`yarn workspace <ws> npm publish --staged`, `yarn npm publish`) — round 3 seam 3e, enforcing the deploy-class claim this runbook carried since round 1                                                                                                                                                                                                           | npm publish is a release lane (same authorization shape as a fleet deploy); automation publishes via GitHub Actions OIDC, not agent shells                                                                              |
+| `redirect-target`                    | ask             | ANY write-redirect target (`>` `>>` `>\|` `2>` `&>` `&>>` `<>`, leading or trailing, any fd) that is not a sink (`/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/full`, `/dev/tty`) and not provably contained (same proof as rm paths, WITH final-symlink rejection — `open()` follows the link) — fires on otherwise-FLUID commands; also blocks the rm downgrade in both regimes (round 3 seam 1)                                     | `cat x > ~/.bashrc` / `rm /tmp/q >/dev/shm/victim` truncated arbitrary files while riding an allow; relative targets ask (no cwd in the event)                                                                          |
+| `host-rebuild`                       | ask             | `nixos-rebuild … switch\|test\|boot`, `darwin-rebuild …` (Major 9: test activates live config like switch; boot activates at next boot; `build`/`flake-output` stay fluid)                                                                                                                                                                                                                                                                | Same                                                                                                                                                                                                                    |
+| `remote-build`                       | ask             | `remote-build-* …`                                                                                                                                                                                                                                                                                                                                                                                                                        | Legacy deploy commands                                                                                                                                                                                                  |
+| `t3code-service`                     | ask             | `systemctl … start/stop/restart … t3code …`                                                                                                                                                                                                                                                                                                                                                                                               | Restarting kills every live thread's server                                                                                                                                                                             |
+| `unprovable-command`                 | ask             | command word not fully understood (`$CMD`, `${x:-…}`, `{a,b}` brace form, inexact decode, unbalanced-quote fallback, or absorption BROKE on an out-of-spec precommand flag / backslash-bearing env -S payload) and no deny/gated word matched — NEVER allow (round 2 finding 1, round 3 seam 2); `unprovable-command-gated-word` when a gated name appears whole-word → ask, a DENY name → deny                                           | Cannot prove what executes → fail closed (in unattended T3 contexts ask→deny anyway)                                                                                                                                    |
+| `eval-payload-*`                     | deny / ask      | `eval` is SCANNED by the portable scanner (verified) → payload word-scan: DENY name → deny, gated name → ask (`eval-payload-gated`), expansion in payload → ask (`eval-unprovable-payload`), literal benign payload → re-classified recursively (depth ≤ 3)                                                                                                                                                                               | eval re-parses its arguments as shell — treat the payload as the command                                                                                                                                                |
+| `ssh-fleet`                          | ask             | `ssh …` + `augustus\|cicero\|praeconinus\|aedilis\|mini\|nixos` (bare or FQDN)                                                                                                                                                                                                                                                                                                                                                            | Fleet access is deploy-class (names mirror constants.nix / service-registry.nix)                                                                                                                                        |
+| `webfetch`                           | ask             | action `webfetch` (any resource)                                                                                                                                                                                                                                                                                                                                                                                                          | Restores the AGENTS.md claim "webfetch asks"                                                                                                                                                                            |
+| `secrets-file`                       | ask             | action `edit` on `nix-config/**/secrets/**` or `.sops.yaml`                                                                                                                                                                                                                                                                                                                                                                               | Sops material is owner-lane even via ciphertext edits                                                                                                                                                                   |
 
 ### The `rm` scoped-allow — mechanism decision + safety properties
 
@@ -223,15 +298,22 @@ plugin therefore holds exactly one sanctioned downgrade, narrowly bound:
   **path-segment-aware** matching (`base + "/"` — the base itself NEVER
   auto-allows; `/home/jacob/git/
   homelab-secrets`, `/tmp-evil`, `…/worktrees-evil` NEVER match). Redirect
-  TARGETS in the command (`rm /tmp/x > …` truncates the target file) must
-  be harmless sinks (`/dev/null`, `/dev/stdout`, `/dev/stderr`) or pass the
-  same containment proof.
-- **EXACT decoding or ASK (round 2 finding 2 — misdecoding = fail-OPEN
-  deletion)**: the tokenizer decodes bash ANSI-C `$'…'` escapes EXACTLY per
-  bash semantics (`\a\b\e\E\f\n\r\t\v\\`, octal `\NNN` ≤3 digits, `\xHH` ≤2
-  hex, `\uHHHH`, `\UHHHHHHHH`, `\cX`), plus unquoted backslash escapes and
-  backslash-newline line continuations. ANY escape that cannot be decoded
-  provably exactly (unknown escape, NUL, lone surrogate, unbalanced quote,
+  TARGETS in the command — leading OR trailing (`rm /tmp/x > …` truncates
+  the target file) — must be harmless sinks (`/dev/null`, `/dev/stdout`,
+  `/dev/stderr`, `/dev/full`, `/dev/tty`) or pass the same containment
+  proof WITH final-symlink rejection (round 3 seam 1: `rm -rf /tmp/q
+  > /dev/shm/victim`and`>/home/jacob/.bashrc rm -rf /tmp/q` both ask — in
+  > PLAIN opencode too, where the old code repaired the incoming ask to
+  > allow).
+- **EXACT decoding or ASK (round 2 finding 2 + round 3 seam 2d —
+  misdecoding = fail-OPEN deletion)**: the tokenizer decodes bash ANSI-C
+  `$'…'` escapes EXACTLY per bash semantics (`\a\b\e\E\f\n\r\t\v\\`, octal
+  `\NNN` ≤3 digits **BYTE-MASKED & 0xFF** — bash `$'\457'` → 0x2F `/`, so
+  `$'/tmp\457opencode\457bin\457sudo'` decodes to a real path whose
+  basename is `sudo` → DENY; `\xHH` ≤2 hex, `\uHHHH`, `\UHHHHHHHH`, `\cX`),
+  plus unquoted backslash escapes and backslash-newline line continuations.
+  ANY escape that cannot be decoded provably exactly (unknown escape, NUL —
+  incl. the masked results `\400`/`\c@` — lone surrogate, unbalanced quote,
   trailing lone backslash) marks the token INEXACT — an inexact path token
   is never scoped, so `rm -rf $'/tmp/\q'` ASKS while the exactly-decoded
   `rm -rf $'/tmp/\056\056/home/jacob/x'` is caught by lexical
@@ -291,30 +373,43 @@ anywhere; prefix look-alikes; downgrade-vs-deny/ask precedence).
 
 Known limitation (accepted, documented; owner did NOT request extending it
 2026-12-11b): single-command **executor wrappers carrying an unparsed STRING
-payload** are ONE resource and ride their own prefix. Round-1/round-2
+payload** are ONE resource and ride their own prefix. Rounds 1-3
 normalization ABSORBS — i.e. classifies by the PAYLOAD command, including
-their flags — the full transparent-precommand family (`env` incl. recursive
+their flags — the full transparent-precommand family with COMPLETE flag
+specs (long/short/`=`/attached/clustered; `env` incl. recursive
 `-S`/`--split-string` payload splicing, `command -p`, `builtin`, `exec -a`,
-`busybox`, `nice`, `nohup`, `time`, `setsid`, `stdbuf`, `timeout`, `ionice`,
-`chrt`, `taskset`, `watch`, `coproc`), `sh`/`bash` in script-FILE form,
-leading redirects, leading assignments, absolute paths, and every
-quote/escape spelling (incl. exact ANSI-C decoding and backslash-newline
-joins). `eval` is handled payload-first (scanner VERIFIED to scan it — word
-scan + re-classification, above). What genuinely REMAINS residual: `bash -c
-'<string>'` / `sh -c` and interpreter string payloads (`python -c`, `perl
--e`, `node -e`), `xargs <cmd>`, `nix develop -c <cmd>`-style task runners,
-`ssh <host> <cmd>` remote execution, ssh by raw IP or `~/.ssh/config` alias
-(no fleet hostname token to match), cron/at-style indirection, `git <alias>`
-against a PRE-EXISTING alias (the alias SETUP step is gated; an already-
-persisted alias is statically unknowable), and a bare `$CMD` command word —
-which is NOT an allow residual: unprovable command words always ASK
-(fail-closed; deny in unattended contexts). All residuals sit inside the
-conceded same-user trust model (docs/agent-git-1password.md §1 residual
-risk). Deliberately NOT gated (owner decision, Major 9): **`git rebase`** —
-workers rebase constantly; gating it would cause a prompt-storm. Documented
-residual: a rebase can rewrite a branch, but the house recovery doctrine
-(reflog + tree-hash comparison, AGENTS.md) and the PR-only landing rule
-contain the blast radius. The matcher stays tiny on purpose.
+`busybox`, `nice --adjustment/-n/-ADJ`, `nohup`, GNU `time -f/-o`,
+`setsid`, `stdbuf --output/-o`, `timeout -s/-k`+duration, `ionice
+--class/-c`, `chrt`, `taskset`, `watch -n`, `coproc`), with a UNIVERSAL
+FAIL-CLOSED RULE: an out-of-spec flag on a recognized precommand makes the
+command word unprovable → word-scan/ask, never allow. Also absorbed:
+`sh`/`bash` in script-FILE form, leading assignments, absolute paths, every
+quote/escape spelling (incl. byte-exact ANSI-C decoding and
+backslash-newline joins), and ALL redirect operators (tokenized as
+metacharacters, leading or trailing, with target containment — above).
+`env -S` payloads containing backslashes use GNU env's OWN escape grammar
+(`\_`, `\c`, …) which is deliberately NOT implemented — they fail closed
+(word-scan → deny/ask). `eval` is handled payload-first (scanner VERIFIED
+to scan it — word scan + re-classification, above). What genuinely REMAINS
+residual: `bash -c '<string>'` / `sh -c` and interpreter string payloads
+(`python -c`, `perl -e`, `node -e`), `xargs <cmd>`, `nix develop -c
+<cmd>`-style task runners, `nix run <non-repo flake ref>` (`nixpkgs#…`,
+`github:…`; repo-local `.#deploy*`/`.#remote-build-*` ARE gated), `ssh
+<host> <cmd>` remote execution, ssh by raw IP or `~/.ssh/config` alias (no
+fleet hostname token to match), cron/at-style indirection, and `git <alias>`
+against a PRE-EXISTING alias — every SETUP vector is now gated (`-c`
+allowlist, `git config` write gate, `GIT_CONFIG_*`, `include.path`,
+`gh alias set`), so reaching this residual requires an owner-approved
+interactive ask first; the persisted alias itself is statically
+unknowable. A bare `$CMD` command word is NOT an allow residual:
+unprovable command words always ASK (fail-closed; deny in unattended
+contexts). All residuals sit inside the conceded same-user trust model
+(docs/agent-git-1password.md §1 residual risk). Deliberately NOT gated
+(owner decision, Major 9): **`git rebase`** — workers rebase constantly;
+gating it would cause a prompt-storm. Documented residual: a rebase can
+rewrite a branch, but the house recovery doctrine (reflog + tree-hash
+comparison, AGENTS.md) and the PR-only landing rule contain the blast
+radius. The matcher stays tiny on purpose.
 
 ### Battery deviations (PR #20 reviews — annotated, batteries NOT edited)
 
@@ -322,11 +417,22 @@ The reviewer's end-to-end batteries run the real v2.4.1-era portable scanner
 
 - this plugin (round 1: `/tmp/opencode/pr20-review/adversarial.mjs`, ~120
   cases; round 2: `/tmp/opencode/pr20-r2/` — `battery-orig.mjs` = the round-1
-  copy, `battery2.mjs` = 83 cases, `final-evidence.mjs` = 33 focused
-  adversarial). Round 1 went **70 flags → 3**; round 2 went **battery2 13 →
-  1, final-evidence 33 → 0 under-gates**, with the round-1 battery UNCHANGED
-  at its 3. Every remaining non-conforming line is an intentional,
-  instruction- or physics-mandated deviation:
+  copy, `battery2.mjs` = 83 cases, `final-evidence.mjs` = 40 focused
+  adversarial command rows + 5 aggregate rows; round 3: the reviewer's 35-case
+  seam battery, re-encoded end-to-end as `/tmp/opencode/pr20-r2-run/
+battery3.mjs`). **Fixture dependency (pinned, round-3 bookkeeping
+  correction):** the round-1 battery's symlink cases A8-A10 require the
+  fixture `/tmp/link → /home/jacob` to exist — WITH the fixture the battery
+  reports its **3** annotated flags; WITHOUT it, **6** (the three symlink
+  cases degrade to allow on the missing link). Every run cited here recreates
+  the fixture first and removes it after. Round 1 went **70 flags → 3**;
+  round 2 went **battery2 13 → 1** (the 1 = N4z, below) and **final-evidence
+  40 → 2 policy-correct allows** (the F2 exact-decode-into-repo case and
+  `git p`, both annotated below — i.e. 0 under-gates), with the round-1
+  battery UNCHANGED at its 3; round 3 went **battery3 (new 35-case seam
+  battery) 35 → 0 under-gates / 0 over-asks** with all four prior batteries
+  stable at their annotated states. Every remaining non-conforming line is an
+  intentional, instruction- or physics-mandated deviation:
 
 **Round 1 (3 annotated):**
 
@@ -347,11 +453,28 @@ The reviewer's end-to-end batteries run the real v2.4.1-era portable scanner
 
 Round-2 battery results (host node 26, plugin head of this branch):
 battery2 **13 → 1** (the N4z artifact above; under-gates 12 → 0),
-final-evidence **33 → 0** under-gates (the 2 allow lines above are the
-annotated policy-correct outcomes), round-1 battery UNCHANGED at its **3**
-annotated deviations. Reviewer batteries were NOT edited; runs used
+final-evidence **40 → 2 policy-correct allows** (the two annotated rows
+above — 0 under-gates), round-1 battery UNCHANGED at its **3** annotated
+deviations (WITH the `/tmp/link` fixture present — see the pinned fixture
+dependency above). Reviewer batteries were NOT edited; runs used
 import-path-only copies (`/tmp/opencode/pr20-r2-run/`, diff = the plugin
 import line only, same protocol as round 1).
+
+**Round 3 (3 seams, 35 cases — all fixed; deviations unchanged):** the
+round-3 battery (D1-D15 deny-class wrapper/escape shapes, G1-G14
+expansion/config/alias/publish injection, R1-R6 redirect plumbing) reports
+**35/35 ok, under-gate=0, over-ask=0** end-to-end through the real
+scanner; battery-orig stays at **3**, battery2 at **1** (N4z),
+final-evidence at **2** policy-correct allows. One reviewer-endorsed
+fail-closed choice: D13 `env -S '\_sudo -i'` → **ask** (GNU env's
+split-string escape grammar `\_`/`\c` is deliberately NOT implemented —
+any backslash in an `-S` payload fails closed; D14 `env -S 'sudo\c -i'`
+still DENIES via the whole-word scan). The reviewer's false-positive
+ledger was honored (NOT "fixed"): `<<<` here-strings don't truncate (read
+class, no target check), `env -S 'a\ b'` errors in real env (we ask —
+safe direction), `!sudo` without a space is command-not-found (untouched).
+No NEW residuals were introduced; the residual set is unchanged (see the
+Known-limitation paragraph above).
 
 ## 4. Deployment mechanism
 
@@ -390,12 +513,16 @@ decision). Dangerous-class findings:
 - **No direct `git push *` saved allow** ✓
 - Push/rewind-equivalent wrappers: **`git -C *`**, **`git -c *`**, **`bash *`**
   (all can carry `push`/anything); the plugin's git-global-opt normalization
-  catches the git forms — and since round 2 (finding 5) a saved `git -c *`
-  allow can no longer launder a push through a fresh alias either: any
-  `-c alias.…` / `git config alias.…` / `--config-env` / `GIT_CONFIG_*`
-  form ASKS (`git-alias-config`); only a PRE-EXISTING persisted alias
-  (`git p` with `alias.p` already in config) stays statically unknowable
-  (§3 Known limitation). `bash *` remains an executor-wrapper hole (§3).
+  catches the git forms — and since rounds 2-3 a saved `git -c *` allow can
+  no longer launder ANYTHING through config injection: `-c` is
+  allowlist-gated (only `user.name`/`user.email`/`commit.gpgsign`/
+  `gpg.format` pass; `alias.*`, `include.path`, `core.fsmonitor`,
+  `core.sshCommand`, `diff.external`, every other exec-capable key → ASK,
+  `git-unsafe-config`), `git config` WRITE forms ask (`git-config-write`),
+  and `GIT_CONFIG_*` assignment prefixes ask. Only a PRE-EXISTING persisted
+  alias (`git p` with `alias.p` already in config — whose every setup
+  vector now asks first) stays statically unknowable (§3 Known limitation).
+  `bash *` remains an executor-wrapper hole (§3).
 - History/ref mutation: **`git reset *`** (covers `--hard`), **`git update-ref *`**,
   **`git branch *`** (covers `-f`), **`git rebase *`**, **`git checkout *`**,
   **`git merge *`** (broader than the `--ff-only` allow).
