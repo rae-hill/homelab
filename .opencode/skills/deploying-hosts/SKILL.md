@@ -73,7 +73,15 @@ description: Deploying homelab hosts (deploy <host> / morph / nixos-rebuild / da
 ## Sudo mechanics (Controller)
 
 `sudo` shell commands are DENIED to agents by permission policy, and morph
-needs remote root for activation. The Controller path is a **one-shot secret,
+needs remote root for activation. **Cross-ref (2026-12-11 audit,
+`docs/permission-gates.md`):** under T3 full-access the config-level `deny`
+was itself overridden by the injected session wildcard — `request_secret`
+was and remains the REAL sudo gate (an agent with no password cannot
+activate regardless of permission rules), and the `homelab-permission-gate`
+plugin enforces the `sudo`/`sudoedit` DENY at the hook layer where the
+config deny could be outvoted (POST-DEPLOY; interim posture per
+`docs/permission-gates.md` — until the plugin is deployed, `request_secret`
+alone is the gate). The Controller path is a **one-shot secret,
 never a standing grant**:
 
 1. `request_secret` with `delivery: "file"` — the owner supplies the remote

@@ -248,6 +248,132 @@ Permission policy (ordered rules, last match wins):
 - `sops`/`sudo` shell commands are denied; `webfetch` asks; plain `git commit`/`git push`, the
   `gh` writes (`pr create`/`pr merge`/`pr review`), `rm`, and anything else not allowlisted asks
 
+**REALITY UNDER T3 (audit 2026-12-11, `docs/permission-gates.md`):** every T3 thread runs
+runtimeMode "full-access", whose adapter injects a session rule `{action:"*",resource:"*",
+effect:"allow"}` AFTER these config rules — and opencode evaluates with `findLast` (last match
+wins), so under T3 the wildcard outvotes the entire list above, **including the sops/sudo
+denies**. The config rules above govern PLAIN opencode sessions only. The mode-independent
+enforcement layer is the HM-deployed **`homelab-permission-gate` plugin**
+(`nix-config/modules/ai/ai-opencode/permission-gate.nix`): its `permission.evaluate` hook fires
+after ALL rule layers and escalates — **ASK**: `git push`/`send-pack`/`http-push` (all force
+variants — the plumbing spellings are the same publish lane, round 6 BL1: send-pack REALLY
+PUSHED; round 7: the DASHED BUILTIN twins `git-push`, `/nix/store/…/libexec/git-core/git-push`
+classify identically — ANY `git-*` command word is rewritten to its spaced form, unknown
+dashed names ask fail-closed — and server plumbing `git daemon|receive-pack|upload-pack|
+upload-archive|http-backend|shell` asks in BOTH spellings), `agent-git
+push`/`approve` (any spelling, basename-matched), `git reset` (ANY form — another agent's git
+process), `git branch -f/-D`, `git checkout -B` / `git switch -C`, `git update-ref` /
+`symbolic-ref`, `git worktree remove`, git config injection (`-c` is ALLOWLIST-gated: only
+user.name/user.email/commit.gpgsign/gpg.format pass — `alias.*`, include.path, core.fsmonitor,
+core.sshCommand, diff.external et al. ask; `git config` WRITE forms ask; `--config-env`,
+`GIT_CONFIG_*` env ask; `--exec-path[=DIR]` asks — external-subcommand hijack), `gh` (READ-MAP
+gated: known read-only subcommand/verb pairs fluid, every other verb AND every unknown
+subcommand ask — `gh alias set`+`gh zz` was a proven deny-lane; after `-R/--repo` global-flag
+stripping; round 7 R1 overturn: `gh repo clone` asks again — clone executes repo hooks and
+forwards post-`--` flags into git clone unexamined), `rm` (UNLESS **every resource in the event** is a scoped rm whose path arguments
+AND redirect targets PROVABLY sit under the sanctioned dirs `/tmp`, `/var/tmp`, the agent
+worktree dirs, or the repo checkouts — the one sanctioned auto-allow; fail-closed:
+expansions/globs, inexact escapes, symlink components, checkout roots, worktree umbrellas and
+the bases themselves always ask; owner decision 2026-12-11b), ANY write-redirect target
+outside sinks/sanctioned dirs on ANY otherwise-fluid command (`cat x > ~/.bashrc` → ask;
+redirect-target containment), EXECUTOR ASSIGNMENTS (round-5 A5 + round-6 M1/M4 state-executor
+list — CLOSED CANON since round 8, full gate/benign/residual rulings in the runbook ENV-CANON
+table — ask even for PLAIN-SCALAR values: `PATH` (command-name hijack, execution-proven),
+`LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH`, `PYTHONPATH`, `PERL5LIB`, `RUBYLIB`, `TCLLIBPATH`, `BASH_ENV`,
+`ENV`, `NODE_OPTIONS`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `SSH_ASKPASS`, `SSH_AUTH_SOCK`
+(round 7: fake-agent socket mediates every key op + touch-gated signature), `SUDO_ASKPASS`,
+`GPG_AGENT_INFO`, `OPENER`, `CDPATH`, `PROMPT_COMMAND`, `SHELL`, `HOME`,
+`XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS` (M1: `HOME=/tmp/evil git p` ran a planted `~/.gitconfig`
+alias — execution-proven), `GIT_TEMPLATE_DIR`, `GIT_SSH_COMMAND`/`GIT_SSH`/`GIT_EXTERNAL_DIFF`/
+`GIT_PAGER`/`GIT_EDITOR`/`GIT_SEQUENCE_EDITOR`/`GIT_ASKPASS`/`GIT_EXEC_PATH`/
+`GIT_PROXY_COMMAND`/`GIT_ALLOW_PROTOCOL`/`GIT_PROTOCOL_FROM_USER` (round 7: re-enable the
+`ext::` transport, which runs a program)/`GIT_CONFIG*`, the round-8 execution-proven additions
+`MANPAGER`/`MANOPT`/`LESSOPEN`/`LESSCLOSE`/`RSYNC_RSH`/`NIX_SSHOPTS` (the `*PAGER` suffix regex
+no longer requires an underscore — MANPAGER missed while PAGER matched: a half-closed family),
+plus `SSH_CONFIG`/`SSH_CONFIG_HOME` (OpenSSH ≥9.8 `-F` twins), `NIX_REMOTE`/`NIX_BUILD_HOOK`/
+`NIX_CONF_DIR`/`NIX_USER_CONF_FILES`, `RSYNC_PATH`, `SVN_SSH`, `JAVA_HOME`/`GOROOT`, the
+build-tool canon (`CC`/`CXX`/`LD`/`FC`/`PC`/`AR`/`AS`/`NM`/`RANLIB`/`STRIP`/`OBJCOPY`/
+`OBJDUMP`/`READELF`, `_`-prefixed CC/CXX/LD, `*LINKER`, `RUSTC`), `npm_config_*`, and any
+`*EDITOR`/`*PAGER`/`*VISUAL`/`*BROWSER`/`*RSH` (ANY alphanumeric prefix; bare forms included —
+`BROWSER` round 7: git help/web--browse launches it); PLUS any assignment
+with a non-plain-scalar value — spaces, `$`, backtick, backslash, leading `~`; non-executor
+bare scalars like `A=1 git status` stay fluid; declaration forms `export`/`declare -x`/
+`typeset`/`readonly`/`local` classify the same WHENEVER visible, and `set -a`/`-o allexport`
+ask), SHELL-STATE BUILTINS (`hash -p` command-name hijack, `enable -f` dlopen, `source FILE`/
+`. FILE` — ask; `trap '<payload>' <sig…>` word-scanned like eval — deny words DENY, else ask
+(EXIT/DEBUG/ERR deferred execution, round 6 BL3; list/remove/disable fluid); documented
+asymmetry: `bash FILE` stays residual, neither parses contents),
+git EXEC-CAPABLE FLAGS with any verb (`--template[=]`, `--upload-pack`/clone `-u`,
+`--receive-pack`, `--trailer-command`, `ext::` transport URLs, filter-branch filters,
+`rebase -x/--exec`, `bisect run`, `submodule foreach
+<cmd>` (payload-scanned), `submodule--helper` (ANY form — the plumbing foreach itself calls,
+sh -c's a payload per submodule, round 7 BLOCKER 2), `tag -f/-d` (history-mutating, round 6 M3) → ask),
+PACKAGE-RUNNER payloads
+(`npx`/`corepack`/`bunx`/`pnpx` absorbed as precommands; `npm exec/x`, `yarn dlx/exec`,
+`pnpm dlx/exec/x`, `bun x` re-classify the payload; `--node-arg` payload flags fail closed —
+`npx sudo -i` DENIES, `npx npm publish`
+asks), `deploy`/`morph`/`deploy.sh`/`manual-release.sh`/`nix run <ANY-ref>#deploy*|
+#remote-build*` (+ unknown `nix` flags and local/unknown `nix run` ref shapes ask; remote
+non-deploy refs stay residual BUT attr/argv deny words DENY; `--build-hook[=]` and
+`nix profile install|remove|upgrade` ask), `npm|yarn|pnpm|cargo publish`, `nixos-rebuild … switch|test|boot`,
+`darwin-rebuild`, `home-manager switch|activate` + `sd-switch` (round 8 B4: HM switch
+reconfigures the machine INCLUDING the permission-gate plugin — activation coherence;
+build/generations fluid), `remote-build-*`, `systemctl` ANY-unit mutation verbs
+(start/stop/restart/reload/kill/enable/disable/mask/unmask/isolate/… — round 8 S5-S8;
+reads status/`list-*`/show/`is-*` fluid; t3code keeps its pinned class), `ssh`/`sftp`/`sshfs` to
+fleet hosts (+ ssh-family `-o ProxyCommand`/`LocalCommand`/`PermitLocalCommand`/
+`KnownHostsCommand`/`Include` ask REGARDLESS of host — local exec / config indirection, rounds
+6 BL4 + 7 BL3; `ssh`/`scp`/`sftp`/`sshfs` `-F <configfile>`, `ssh -I <pkcs11.so>`, `scp`/`sftp`/`sshfs`
+`-S <program>`/`-o ProxyCommand`, `rsync -e/--rsh/--rsync-path` (separated, attached `-e/path`, clustered `-ave`
+— regex+doc realigned round 7) ask regardless of host/target — each names an executor or an
+unprovable config file; `scp`/`rsync`/`sftp`/`sshfs` fleet-host specs ask), the ROUND-8
+FLEET-DESTINATION CROSS-CUT (B1 — fleet reach is about DESTINATIONS, not command words:
+fleet hosts in `ssh://`/`ssh-ng://`/`git+ssh://`/`sftp://` URLs ask in ANY tool — `git fetch
+ssh://augustus/…` RAN git-upload-pack ON the host — incl. flag-attached `--remote=`/`--store=`/
+`--to=` forms; `[user@]fleet:path` specs ask for git/nix-copy-closure; `systemctl`/`journalctl`/
+`machinectl`/`busctl` et al. `-H`/`-M`/`--host[=]`/`--machine[=]` `<fleet>` ask;
+`NIX_REMOTE`/`NIX_SSHOPTS` are executor-env gated; curl/wget to fleet hosts NOT gated —
+documented judgment: HTTP APIs are service-authenticated, ssh transport is shell), `webfetch`, edits to `nix-config/**/secrets/**` + `.sops.yaml` + `~/.config/sops*`
+(rounds 7-8: on EVERY write surface — the WRITE-VERB CANON `cp`/`mv`/`install`/`tee`/`dd of=`/
+`sed -i`/`truncate`/`ln`/`unlink`/`shred`/`patch`/`chmod`/`chown`/`rsync`/`scp`/`tar`/`zip`/
+`unzip`/compressors with ANY secrets path argument asks (`secrets-write`), plus `rm` and
+write-redirects even inside a sanctioned repo checkout; carve-outs documented: VCS worktree
+ops on tracked files, repo formatters, read verbs), the gate's OWN enforcement surface
+(`self-protect`: the same write-verb canon targeting `~/.config/opencode/**` — deployed plugin
+file, plugin dir/symlink, opencode.json — asks; `kill`/`pkill`/`killall` naming
+t3code/opencode/t3 asks (`enforcement-process`), expanding kill targets ask; BOUND:
+mistake-filter for parsed direct spellings — `bash -c` payload tampering stays in the
+conceded executor residual; /nix/store targets are root-owned+immutable backstop), ANY unprovable command
+word OR decision-carrying argument (`$CMD`, `${x:-…}`, `{a,b}`, `git $A`, `ssh $H`,
+`nixos-rebuild $V` — never allow; `eval` and `-c`-style string payloads are word-scanned +
+re-classified); **DENY**: `sops`, `sudo`/`sudoedit`/`pkexec`/`doas` (never downgraded —
+detection covers every single-command spelling probed by EIGHT review-battery rounds —
+**bounded by the documented residual set, not unlimited**: quotes/escapes/byte-exact ANSI-C,
+the full precommand family incl. package runners with COMPLETE flag specs, clusters and
+`env -S` payload splicing — out-of-spec flags and GNU-escape payloads fail closed (the
+sanitized word-scan recovers `env -S '\_sudo …'` to DENY) — redirects (`&>`, `2>`,
+leading/trailing), assignments, absolute paths; whole-word scan catches deny names inside
+unprovable command words). Documented residuals (§3 of the runbook — a CLASS description with
+examples, NOT an exhaustive enumeration, round 6 M3: the class is "any command that executes
+another program/string the matcher does not parse"): **the BOUNDED
+DECLARATION LANE (round 5 B1 — upstream, NOT plugin-fixable: parse.ts :224-225
+`if (item.declaration) continue`, identical skip verified in the deployed v2.4.1 binary —
+`export/declare/typeset/readonly/local/unset` statements and bare `VAR=value;` statements
+never reach the hook, so `export GIT_SSH_COMMAND='sudo -i'; git fetch` is invisible;
+mitigations + upstream issue draft at `docs/permission-gates-upstream-issue-draft.md`,
+NOT posted — owner decides)**, `git rebase`
+(owner-accepted), executor STRING payloads (`bash -c`, interpreters, `xargs`, `nix
+develop/shell -c`, `bash|sh <script-file>` CONTENTS — basename-only classification,
+`nix run <remote ref>` non-deploy attrs), arbitrary runner packages
+(`npx cowsay` — like any ungated command name), ssh by IP/config-alias + remote exec, cron/at +
+`systemd-run --user --scope <cmd>` (scheduler/unit wrappers), RENAMED/COPIED/SYMLINKED
+executables (`cp git-push /tmp/mygit` — a non-`git-*` name is invisible to the matcher;
+round-7 concession), interpreter MODE env vars (`PYTHONINSPECT=1 python3 x.py` — the bare
+interpreter is already residual), config redirection (`git -C`/`--git-dir` load a target repo's config — kept fluid by design,
+every setup vector gated), `git <alias>` against a pre-existing alias, and the scanner's
+quote-blind `>` mangling (fail-closed ask). In unattended contexts an escalated ask becomes deny
+(fail-closed). Runbook, canary suite, savedRules caveat: `docs/permission-gates.md`.
+
 If an action is asked/denied, surface it to the user — do not try to route around it.
 
 ## Commits
@@ -321,12 +447,18 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
   findings; `gh pr merge --merge` (Controller-executed, ask-gated — merge-commit method per
   owner decision 2026-12-11, `docs/triage/README.md` item 10; until the reviewer-bot approval
   lane lands, merges needing the ruleset's required approval ride `--admin` with the
-  delegated verdict quoted in the merge-commit body); then sync local `main` ff-only. The
-  opencode ask-prompts on `git push`/`gh pr merge` **ARE the human approval gates**; the git
-  transport is **SSH + YubiKey** (`origin` is `git@github.com:…`; `gh config git_protocol`
-  is `ssh` since 2026-12-11), so a cold-window publish additionally needs the owner's touch
-  on the nano to warm the 15-minute ControlMaster window
-  (`docs/nano-yubikey-ssh-enrollment.md`). HTTPS + PAT is at most a documented owner-authorized
+  delegated verdict quoted in the merge-commit body); then sync local `main` ff-only. The human
+  gates on a publish — REAL inventory (2026-12-11 audit; plain opencode ask-prompts alone were
+  overridden under T3 full-access, `docs/permission-gates.md`): **(i)** the
+  **permission-gate plugin** ask card on `git push`/`gh pr merge` (the plugin hook is the
+  enforcement layer that actually emits it under T3); **(ii)** the GitHub **ruleset** on `main`
+  (`required_signatures` + required approval leg — reviewer-bot lane pending, `--admin` interim
+  with the delegated verdict quoted, above); **(iii)** the **YubiKey touch** for the SSH git
+  transport on cold windows ONLY (`origin` is `git@github.com:…`; `gh config git_protocol`
+  is `ssh` since 2026-12-11 — a cold-window `git push` needs the owner's touch on the nano to
+  warm the 15-minute ControlMaster window, `docs/nano-yubikey-ssh-enrollment.md`; the `gh` API
+  lane — PR merges — has **no** touch); **(iv)** `request_secret` for sudo/deploys. HTTPS + PAT
+  is at most a documented owner-authorized
   fallback — never switch credentials silently. Merge commits are the STANDARD: GitHub's
   rebase-and-merge regenerates commits server-side and cannot re-sign them (incompatible with
   the `required_signatures` ruleset), while a merge commit lands PR commits untouched — SHAs,

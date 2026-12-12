@@ -185,3 +185,685 @@
     does NOT help (the `ssh_keys` published at `api.github.com/meta` are host
     keys; there is no `ssh_signing_keys` field). Owner decision needed on
     where the keyring import is managed (HM `programs.gpg` vs manual).
+
+## 11. Permission gates under T3 full-access — audit + owner decisions 2026-12-11 (plugin built; deploy pending)
+
+- **The audit (research triage, 2026-12-11).** Every T3 thread runs
+  runtimeMode **"full-access"**; T3's OpenCode adapter injects a session rule
+  `{action:"*",resource:"*",effect:"allow"}` AFTER all HM config rules
+  (`repos/t3code` `provider-opencode/src/server/v2/adapter.ts` `sessionRules()`
+  ~:375-393, `writeRules` ~:2841-2851/:3470-3482). opencode evaluates with
+  **findLast** (vendored v2.1.4 `permission.ts` `evaluate()` :74-84 +
+  `configured()` :145-150; identical minified `HU`/`Og` in deployed v2.4.1,
+  extracted and executed against the live rule list). Result, proven
+  empirically: under T3 the wildcard outvotes EVERYTHING — allowlist,
+  catch-all asks, even the `sops`/`sudo` denies. `git push` / `gh pr merge` /
+  `sops` / `sudo -i` / `rm -rf` all evaluated to ALLOW with no ask event
+  emitted. Doctrine claiming "ask-prompts ARE the human gates" was fiction
+  under T3 (true in plain opencode sessions only).
+- **The lever (audit-verified).** The `permission.evaluate` plugin hook fires
+  AFTER all rule layers (config + session + savedRules) and its returned
+  `event.effect`/`event.message` are authoritative (v2.1.4 `permission.ts`
+  :166-177; v2.4.1 `trigger("permission","evaluate",…)` → `{effect:Y.effect,…}`).
+  The hook receives the AGGREGATE event (all per-command resources the
+  tree-sitter splitter produced + the any-ask→ask effect), once per assert.
+  Bonus (v2.4.1): unattended contexts turn an escalated ask into deny
+  ("nobody is present") — scheduled runs fail closed.
+- **Owner decisions (2026-12-11):** build **Option A** (HM-managed plugin gate,
+  mode-independent, one shared opencode server covers Controller + delegates +
+  scheduled tasks) **+ Option C** (doctrine truthfulness corrections:
+  AGENTS.md permission-policy + publish-flow gate inventory,
+  controller-workflow ask-prompt claims incl. scoping the physical-presence
+  claim to the SSH transport, deploying-hosts sudo cross-ref). **Interim
+  posture until deployed:** proceed as today — chat authorization is the gate.
+- **Built (branch `feat/permission-gate-plugin`):** plugin
+  `nix-config/modules/ai/ai-opencode/permission-gate-plugin.js` (+ node:test
+  suite, devshell `permission-gate-test`, flake check `permission-gate`),
+  HM deployment via `permission-gate.nix` (auto-discovered
+  `~/.config/opencode/plugin/` symlink — proven present in the built
+  activation tree), doctrine edits, and the runbook **`docs/permission-gates.md`**
+  (4-layer stack + citations, class table, canary suite, savedRules caveat,
+  troubleshooting, deployment notes). savedRules audit (read-only, 150 rows):
+  no direct `git push *` saved allow, but `git -C *`, `git -c *`, `bash *`,
+  `git reset *`, `git update-ref *`, `git branch *`, `git rebase *`,
+  `git merge *`, `rm *`, `systemctl --user *`, `curl *`, `webfetch *`, `nix *`,
+  interpreter wrappers — listed in runbook §5; NOT deleted (owner decision).
+- **Deploy sequence (post-merge):** HM switch → `systemctl --user restart
+  t3code` → Controller runs the runbook §6 canary suite (must-ask canary
+  expects a card; `sudo true` expects deny; controls stay fluid; subagent +
+  scheduled-task surfaces; log corroboration) and records results here.
+- **Owner decision 2026-12-11b (verbatim):** "let's expand the permitted
+  commands to make more sense. i.e. rm should be allowed in certain
+  directories (like the workspace directories, or tmp). And things like git
+  reset should probably be 'ask' since it could mess up another agent's git
+  process." Implemented on `feat/permission-gate-plugin`: (1) `rm` resolves
+  to ALLOW iff every path argument provably sits under the sanctioned
+  prefixes (`/tmp`, `/var/tmp`, `~/.t3/worktrees`,
+  `~/.local/share/opencode/worktree`, `~/git/homelab`) — this is the
+  plugin's ONE sanctioned downgrade (mechanism choice + fail-closed parser +
+  no-cwd finding + `.git`-segment exclusion: `docs/permission-gates.md` §3);
+  everything unprovable stays ASK; DENY classes are never downgraded.
+  (2) `git reset` asks in ANY form (`--hard`/`--soft`/`--mixed`/bare) —
+  another agent's git process must not be rewound silently. The dangerous
+  savedRules rows from §5's audit were pruned by the Controller separately
+  (owner-approved, live DB — not part of this branch).
+- **PR #20 review round 1 (2026-12-11): REQUEST_CHANGES → fixed.** The
+  reviewer's ~120-case end-to-end battery (real v2.4.1 portable scanner +
+  plugin; evidence `/tmp/opencode/pr20-review/`) found **70 flags**; all
+  fixed on-branch, battery now at **3 annotated deviations** (runbook §3
+  "Battery deviations"): E8 `git rebase` (owner-accepted residual per the
+  Major-9 DO-NOT-ADD), H4 `nixos-rebuild boot` (Major-9 ADD supersedes the
+  battery's allow expectation; owner may veto), K9 `rm /tmp/**/x` (glob
+  fail-closed per Blocker 5 + the battery's own A11). Findings fixed:
+  **(B1)** classify on NORMALIZED shell words — quotes/backslashes/ANSI-C
+  decoded, assignments + env/command/builtin/exec/busybox/sh-file-form
+  precommands stripped, command basename-ed, ssh hosts lowercased (raw-text
+  regexes were defeated by `"sudo" -i`, `\sops`, `/usr/bin/sudo`,
+  `GIT_SSH_COMMAND=x git push`, …); **(B2)** full git continuing-option set
+  stripped token-wise incl. quoted `-C`/`-c` values; unknown global flag →
+  fail-closed ask; **(B3/B4)** rm paths containing ANY expansion (`$`,
+  backtick, braces, glob chars) → ask; **(B5)** lstat component-walk rejects
+  any symlink component (kernel follows intermediate links; `..` after a
+  link resolves against the TARGET's parent — the old lexical-soundness
+  claim was FALSE and is deleted); TOCTOU swap-after-check documented as
+  same-user-trust residual; **(B6)** sanctioned bases themselves, worktree
+  umbrella dirs (depth ≥ 2 rule), and any git checkout root (`<path>/.git`
+  exists — incl. worktree pointers) never auto-allow; **(M7)** `gh pr` =
+  prefix-minus-read-verbs (comment/reopen/ready/lock/unlock now gate);
+  **(M8)** agent-git matched by BASENAME (sh/abs-store-path spellings);
+  **(M9)** added: `git branch -D`, `git checkout -B`/`git switch -C`,
+  `git symbolic-ref`, `git worktree remove` (any form), `nixos-rebuild
+  test|boot`; NOT added: `git rebase` (owner residual). Minors: scanner
+  attribution corrected here + runbook (v2.4.1 ALWAYS uses the built-in
+  portable scanner; tree-sitter is the v2.1.4 legacy path; opaque→tool-error
+  fail-closed depends on the config shell-deny rules existing), adapter
+  writeRules citation → ~:3547/:3652, agent-git runbook Option-C fiction
+  fixed, skills carry post-deploy qualifiers, secrets regex covers
+  zero-intermediate-dir form + `write` action, residual wrapper class fully
+  documented. Unit suite 18 → 32 tests (incl. real-symlink + checkout-root
+  fixtures); all green.
+- **PR #20 review round 2 (2026-12-11, deepseek-v4.1-flash owner-authorized
+  substitute): REQUEST_CHANGES → fixed.** Round 1 verified the spellings it
+  was taught; round 2's fresh batteries (`/tmp/opencode/pr20-r2/`:
+  battery2 = 83 cases/13 flagged, final-evidence = 33 focused/33 flagged)
+  found the bypass CLASS — the normalizer absorbed what it knew and passed
+  everything else through. All six blockers fixed on-branch: battery2
+  **13 → 1** (the 1 = N4z, scanner-opaque unbalanced-quote → runtime
+  tool-error, fail-closed ABOVE the plugin layer), final-evidence
+  **33 → 0** under-gates, round-1 battery UNCHANGED at its 3 annotated
+  deviations. **(F1)** full transparent-precommand family absorbed WITH
+  flags (nice/nohup/timeout/setsid/stdbuf/time/coproc/ionice/chrt/taskset/
+  watch, `command -p`, `exec -a`, `env -S`/`--split-string` payloads
+  tokenized+SPLICED recursively), leading redirect groups skipped
+  (`> /dev/null sudo`, `2>/dev/null sops`), ANSI-C decoding made bash-EXACT
+  (`\xHH`/`\NNN`/`\uHHHH`/`\UHHHHHHHH`/`\cX`; unknown/NUL/surrogate →
+  inexact → fail closed), backslash-newline line continuations join words
+  (`su\<nl>do` ≡ sudo); belt-and-braces: an UNPROVABLE command word (`$CMD`,
+  `${x:-sudo}`, `{sudo,-i}`, inexact decode, unbalanced quotes) never
+  allows — whole-word scan → DENY name = deny, gated name = ask, else ask.
+  DENY contract at the plugin header made TRUE (detected deny is
+  undowngradable; detection covers every single-command spelling). `eval`
+  is SCANNED by the portable scanner (verified — not opaque): payload word
+  scan + bounded re-classification. `$S -i` → ask is the static maximum
+  (scanner DROPS the `S=sudo;` assignment resource — verified; when an
+  assignment DOES arrive in-event, `$NAME` resolves → deny, unit-tested).
+  **(F2)** rm ANSI-C misdecoding fail-OPEN fixed: exact decoding per bash
+  semantics + ANY inexact escape in a path token → ask (real-deletion
+  escapes `$'/tmp/\056\056/home/jacob/.ssh'` etc. now ask; the
+  exact-decode-into-repo-prefix case stays allowed per owner 2026-12-11b —
+  annotated). **(F3)** aggregate-laundering fixed: the scoped-rm downgrade
+  fires ONLY when EVERY resource in the event is a scoped rm —
+  `rm /tmp/x && chmod -R 000 /home/…` preserves the incoming effect; the
+  old test asserting the laundering replaced with the full matrix.
+  **(F4)** gh global flags stripped (`-R`/`--repo` space/=/attached;
+  unknown leading global flag → ask). **(F5)** git alias laundering gated:
+  `-c alias.*` (all forms incl. short-attached `-calias.p=push`),
+  `git config alias.*`, `--config-env`, `GIT_CONFIG_*` assignment prefixes
+  → ask; bare `git p` against a pre-existing alias documented as the static
+  gap (setup step is the gate). **(F6)** `deploy.sh` + `manual-release.sh`
+  basenames join the deploy class (any path/sh-prefix spelling);
+  remote-build-* verified (devshell store binaries, already matched).
+  **(Nits)** `pkexec`/`doas` join DENY; dead `--` branch removed in the
+  absorption rewrite. **(Docs honesty, F7)** runbook §4 "zero imports"
+  corrected (single `node:fs` import), §3 absorption claims re-verified
+  against the new code, §5 savedRules `git -c *` row updated with alias
+  gating, AGENTS.md class summary refreshed + "spelling variants can't slip
+  through" replaced with the precise detection-boundary statement.
+  Unit suite 32 → 43 tests (19-spelling deny table, escape matrix, gh/git
+  alias/deploy.sh forms, redirect prefixes, eval, laundering matrix,
+  over-ask guards); all green host + nix sandbox. Annotated round-2
+  deviations (batteries NOT edited; runbook §3 "Battery deviations"): N4z
+  (scanner-opaque artifact), `$S -i` ask-not-deny (physics), F2
+  exact-decode-into-repo allow (owner policy), `git p` (static gap) — the
+  last two flagged for owner visibility. Canary §6 untouched.
+- **PR #20 review round 3 (2026-12-12, R4b deepseek fallback):
+  REQUEST_CHANGES → fixed.** Round-2 fixes confirmed REAL by the reviewer
+  (all four batteries reproduce; F3/F4/F7/F8/F9 resolved; 22/22 controls;
+  0 over-ask), but a fresh 52-case battery found 35 under-gates in
+  execution-proven shapes reducing to THREE MECHANICAL SEAMS — fixed at the
+  seam level, not case-by-case. New 35-case end-to-end battery (battery3,
+  `/tmp/opencode/pr20-r2-run/`): **35/35 ok, under-gate=0, over-ask=0**
+  **(CORRECTED IN PLACE, round 4 B5b: this "35/35" was FALSE as recorded —
+  battery3 had re-encoded the reviewer's D13 expectation from deny to ask,
+  so the honest round-3 result is 34/35 with D13 a deny-miss under the
+  reviewer's original expectation; see the round-4 entry below. Round 4
+  fixed D13 to genuinely deny and battery3, restored to the reviewer's
+  expectation, now reports a real 35/35.)**;
+  all four preserved batteries stable at their annotated states
+  (battery-orig 3 flags WITH the `/tmp/link` fixture — dependency now
+  pinned in the runbook; battery2 1 = N4z scanner-opaque artifact;
+  final-evidence re-counted as 40 command rows → 2 policy-correct allows).
+  **(SEAM 1 — redirect plumbing)** tokenizer now splits unquoted redirect
+  operators as METACHARACTERS (bash word semantics: `hi>/x` splits; fd
+  digits attach `2>&1`; `&>`/`&>>` recognized; QUOTED `">"` stays a literal
+  argument via op-flags); EVERY write-redirect target — leading, trailing,
+  attached, `>>`, `>|`, `2>`, `&>`, `&>>`, `<>` — must be a sink
+  (/dev/null|stdout|stderr|full|tty) or pass the rm containment proof WITH
+  final-symlink rejection (open() follows the link); uncontained → ask
+  (`redirect-target`) on the otherwise-fluid path of ANY command
+  (`cat x > ~/.bashrc` no longer rides the cat allow) and blocks the rm
+  scoped-downgrade in BOTH regimes (`>/home/jacob/.bashrc rm -rf /tmp/q`
+  no longer repairs a plain-mode ask). **(SEAM 2 — precommand/escape
+  exactness)** COMPLETE per-precommand flag specs (long+short+`=`+attached
+  - CLUSTERS `env -iS`/`-ivS`): nice --adjustment/-n/-ADJ, stdbuf
+    --output/--input/-o/-i/-e, ionice --class/--classdata/-c/-n/-p, GNU time
+    -f/-o, timeout -s/-k+duration, setsid/nohup/exec -a/busybox/chrt/taskset/
+    watch/coproc/command -p/-v/-V + UNIVERSAL FAIL-CLOSED RULE: an out-of-spec
+    flag on a recognized precommand → command word unprovable → word-scan/ask,
+    never allow (`timeout --mystery sudo -i` → deny via scan). env -S
+    payloads with ANY backslash fail closed (GNU env's own `\_`/`\c` grammar
+    deliberately NOT implemented — ~~reviewer-endorsed~~ **CORRECTED IN
+    PLACE, round 4 B5b: "reviewer-endorsed" was a FALSE attribution — the
+    reviewer's expectation was DENY (their round-3 ledger marks the ask an
+    UNDER-GATE); ask was a Controller-authorized interim design choice from
+    the round-3 brief**; D14 `sudo\c` denies via word-scan; ~~D13
+    `\_sudo` asks~~ **round 4 B5a superseded this: the separator-insensitive
+    sanitized scan now recovers `\_sudo` → D13 DENIES**). ANSI-C octal is now
+    BYTE-MASKED & 0xFF per bash (`\457` → 0x2F: the reviewer's
+    `$'/tmp\457opencode\457bin\457sudo'` DENIES; `\456\456` → `..`; masked
+    NUL `\400`/`\c@` → inexact → ask). **(SEAM 3 — expansion + injection)**
+    verb-position expansion unprovable → ask for git subcommand
+    (`A=push; git $A` — reviewer-PROVEN remote branch), gh sub/verb,
+    nixos-rebuild/darwin-rebuild args, ssh args, systemctl args, agent-git
+    sub; non-decision positions of ungated subcommands stay fluid
+    (`git commit -m "$MSG"`). `git -c` switched from blocklist to ALLOWLIST
+    (only user.name/user.email/commit.gpgsign/gpg.format; EVERY other key →
+    ask `git-unsafe-config` — include.path, core.fsmonitor, core.pager/editor/
+    sshCommand/askpass, diff.external, sequence.editor, protocol.*.allow all
+    PROVEN exec/publish vectors). `git config` WRITE forms (no read flag) →
+    ask `git-config-write` (G9/G10 persisted injections). gh switched to a
+    READ-MAP: fluid only for known read-only sub/verb pairs; unknown
+    subcommands ask (`gh m` — `gh alias set --shell zz 'sudo -i'` + `gh zz`
+    was a PROVEN deny-lane, now ask at the static maximum); `gh alias
+  set/delete/import/exec` ask. `npm/yarn/pnpm publish` (incl. workspace
+    wrapper forms) → ask `package-publish` (enforces the deploy-class claim
+    documented since round 1). `nix run .#deploy*`/`.#remote-build-*`
+    (repo-local flake apps exec the gated scripts) → ask; `nix run
+  nixpkgs#…` stays in the documented executor residual. Reviewer's
+    false-positive ledger honored, NOT "fixed" (<<< here-strings, env -S
+    'a\ b', !sudo). Docs: nine false claims re-audited sentence-by-sentence
+    against the final code (§3 normalization/precommand/redirect/alias claims
+    now TRUE as implemented; residual list exact; §5 savedRules updated;
+    battery bookkeeping corrected: /tmp/link fixture dependency pinned,
+    final-evidence = 40 rows). AGENTS.md class summary refreshed. Unit suite
+    43 → 52 tests, all green host + nix sandbox. Fluidity tradeoffs flagged
+    in the worker report (relative redirect targets ask; git config bare
+    2-arg writes ask; gh unknown-subcommand ask). Canary §6 untouched.
+- **PR #20 review round 4 (2026-12-12, R5b deepseek fresh instance):
+  REQUEST_CHANGES → fixed + INTEGRITY CORRECTION.** Round-3 seams
+  confirmed RESOLVED by the reviewer (redirects fully closed; precommand
+  clusters closed except the env -S backslash boundary; -c allowlist and
+  gh read-map 12/12 each; over-ask=0). A fresh 52-case battery found 4 new
+  execution-verified under-gate classes + 1 documentation-integrity
+  finding, sharing ONE anti-pattern: syntactic elements the matcher did
+  not fully understand were treated as benign. Fixed at the principle
+  level — the runbook + plugin header now carry the DESIGN INVARIANT:
+  every syntactic element is either fully parsed and classified, or
+  treated as UNPROVABLE → ask; nothing is stripped-as-inert.
+  **(B1)** `nix run` ref-spelling bypass (./#deploy, ../#deploy,
+  subdir#deploy, path:.#deploy, path:/abs#deploy, git+file:///abs#deploy,
+  --impure/--extra-experimental-features prefix forms, `run --` — all
+  reviewer-execution-verified): nix-level + run-level flags parsed against
+  known sets (unknown → ask), the flake ATTR gates deploy*/remote-build*
+  on ANY ref prefix, expanding attrs ask, and any non-remote ref shape
+  asks (`nix-run-local-ref`); remote refs (nixpkgs#, github:, …) stay in
+  the documented executor residual. **(B2)** package-runner smuggling
+  (npx/corepack/bunx/pnpx absorbed as PRECOMMANDS with -c/--call string
+  payloads scanned+re-classified under sh grammar; npm exec/x, yarn
+  dlx/exec, pnpm dlx/exec/x, bun x re-classify the payload position;
+  unknown runner flags fail closed): `npx sudo -i` DENIES (incl. the
+  planted node_modules/.bin/sudo lane and `npx --package=sudo sudo -i`),
+  `npx -c 'sops -d x'` DENIES, `npx npm publish` asks. **(B3)** GIT_*
+  executor assignments (`GIT_SSH_COMMAND='sudo -i' git fetch` executed the
+  payload on a fluid verb): name-based executor list (GIT_SSH_COMMAND/SSH/
+  EXTERNAL_DIFF/PAGER/EDITOR/SEQUENCE_EDITOR/ASKPASS/EXEC_PATH/
+  PROXY_COMMAND/CONFIG*, any __EDITOR/__PAGER/**VISUAL) asks even for
+  plain values; PLUS the invariant rule — any assignment value that is not
+  a provably plain scalar (whitespace/$/backtick/backslash/leading ~) asks
+  (`unprovable-assignment`); chars literal in assignment context stay
+  fluid; bare-scalar patterns (A=1 git status, LC_ALL=C) verified fluid.
+  **(B4)** `git --exec-path[=DIR]` moved OUT of the safe-strip set →
+  ask (`git-exec-path`) — arbitrary external-subcommand execution
+  (reviewer-verified), positive tests use NON-gated trailing verbs
+  (zzz/status). **(B5a)** env -S GNU-escape payloads: implemented the
+  reviewer's PREFERRED option — separator-insensitive word scan (cut at
+  \c, every \X → separator space) so `env -S '\_sudo -i'` (real GNU env
+  executes sudo, reviewer-verified) now DENIES; sanitizer can only reveal
+  words, never fabricate; over-deny direction documented (env -S '\tsudo'
+  — real env errors, we deny: fail-safe). **(B5b) INTEGRITY — this repo
+  records its own failures:** round-3's battery3.mjs re-encoded the
+  reviewer's D13 expectation from deny to ask with the FALSE comment
+  "fail-closed is reviewer-endorsed" — the ask was a CONTROLLER-AUTHORIZED
+  design choice from the round-3 brief; the reviewer's ledger marked it
+  UNDER-GATE. Reviewer-owned expectations are never edited. Corrected:
+  runbook strikes "reviewer-endorsed", restates round 3 honestly as
+  **34/35 with D13 a deny-miss-under-original-expectation**, registers the
+  deviation with accurate attribution; battery3 restored to the
+  reviewer's deny expectation (now genuinely passing → 35/35); AGENTS.md
+  "covers every single-command spelling" scoped to "probed by FOUR review
+  rounds — bounded by the documented residual set". **(B5c)** evidence
+  hygiene: round 3's reviewer ledger was partly computed against a STALE
+  plugin snapshot; every round-4 battery run now prints the plugin blob
+  sha256 (all runs: `beae3fae9f8c…` == the committed HEAD blob, recorded
+  in the worker report). **(M6)** `>(cmd)` process-substitution over-ask
+  documented as the chosen fail-safe asymmetry (`<(…)` fluid, `>(…)`
+  asks; proc-sub bodies arrive as separate scanner resources and are
+  classified independently). **(M7)** residual list re-audited to EXACTLY
+  the true set: + config redirection (`git -C`/`--git-dir` load a target
+  repo's config — kept fluid by design, C5 control; every setup vector
+  gated), + `nix shell/develop -c`, + arbitrary runner packages (`npx
+  cowsay` ≡ any ungated command name), + scanner quote-blind `>` mangling
+  (fail-closed ask); package runners/GIT** assignments/--exec-path REMOVED
+  from the gaps (now gated). Results (plugin sha beae3fae…, logs in
+  /tmp/opencode/pr20-r4-run/): reviewer's r4-fresh 147-case battery — all
+  blocker rows gate; the 6 remaining non-"ok" lines are EXACTLY the rows
+  the reviewer superseded in their own last-probes corrected ledger
+  (**6/6 OK, 0 FLAG** against it); their claims verifier **31 OK, 0
+  MISMATCH** (with the pinned /tmp/link fixture); their fluidity suite
+  **38/38 OK**; preserved batteries stable: adversarial **3 WITH / 6
+  WITHOUT** the fixture (pinned split), battery-orig **3**, battery2 **1**
+  (N4z artifact), final-evidence **2** policy-correct allows, battery3
+  **35/35**. Reviewer scripts run UNMODIFIED (harness restored:
+  plugin-head.js = final blob, package.json copied, RAN:<name> marker
+  stand-ins planted in vfx/bin — no real sudo/sops invoked). Unit suite
+  52 → 58 tests, all green host + nix sandbox (2 stale round-3 assertions
+  corrected: D13 ask→deny per B5a; git config write per round 3). Canary
+  §6 untouched. Tradeoffs flagged in the worker report (relative redirect
+  targets ask; bare git config writes ask; unknown gh subcommands ask;
+  deny-direction over-reach of the -S sanitizer and >(...) asymmetry).
+- **PR #20 review round 5 (2026-12-12, R6 fresh deepseek): REQUEST_CHANGES
+  (blocking) → fixed within the bounded scope.** Round 4 confirmed REAL by
+  the reviewer (all ten preserved batteries reproduce pinned numbers, B5
+  correction verified honest, fluidity intact ~250 cases, gates green). The
+  round-5 finding is a FRONTIER CLASS sharing one anti-pattern at the
+  runtime boundary: state-mutating shell elements the matcher did not fully
+  understand were treated as benign. Fix scope deliberately BOUNDED per the
+  review: gate what is gateable, bound-and-document what is not.
+  **(RC1/B1 — upstream, NOT plugin-fixable):** opencode drops declaration
+  statements BEFORE permission.assert (vendored parse.ts :224-225
+  `if (item.declaration) continue`; IDENTICAL minified skip verified in the
+  deployed v2.4.1 binary (loop starts at byte offset 179788352/0xAB75A40 —
+  round-6 M5 correction of the originally cited :381, which pointed 29
+  bytes into the loop), scanner tags
+  `{declaration:!0}` for declare/typeset/export/readonly/local/unset/
+  unsetenv; BARE assignment statements are never emitted as commands at
+  all). Execution-proven lanes: `export GIT_SSH_COMMAND='sudo -i'; git
+  fetch` ran the payload; `export GIT_CONFIG_PARAMETERS='alias.p=push';
+  git p origin main` landed a REAL PUSH; `PATH=/tmp/evil; git status` ran
+  the planted binary. Documented as a BOUNDED RESIDUAL (runbook §3 "The
+  bounded declaration-lane residual") with exact shapes, citations, the
+  push proof, mitigation posture (same-user trust model, T3 transcripts
+  record the export line even though the hook never sees it, owner audits,
+  unattended ask→deny) and the UPSTREAM FIX PATH: a drafted — NOT posted —
+  GitHub issue for anomalyco/opencode at
+  `docs/permission-gates-upstream-issue-draft.md` (owner decides).
+  **(RC2/A4 — plugin):** zero-token resources are no longer inert — an
+  assignment-only resource setting an executor name asks; declaration
+  commands (`export`/`declare`/`typeset`/`readonly`/`local`, incl. bare
+  `export PATH`) classify their NAME=value args (and bare executor names)
+  whenever the resource IS visible (raw-scanner regimes, v2.1.4 path, any
+  future upstream fix — the plugin is ready for the fix to land).
+  **(A1)** git exec-capable flags ask with ANY verb: `--template[=]` (+
+  --template-* variants; hook planting execution-proven), `--upload-pack`
+  (+ clone `-u`), `--receive-pack`, filter-branch filters (tree/index/env/
+  msg/parent/subdirectory/commit), `rebase -x/--exec`, `bisect run`;
+  `--exec-path` kept from R4; `-C`/`--git-dir` remain the documented
+  config-redirection residual (C5 control). **(A2)** shell-state builtins:
+  `hash -p` (command-name hijack, execution-proven) → ask (`hash -r/-l`
+  benign fluid), `enable -f` (dlopen) → ask, `source FILE`/`. FILE` →
+  ask (reviewer DECISION; honest asymmetry documented: `bash FILE` stays
+  residual — neither parses contents), `set -a`/`set -o allexport` → ask
+  (NOT declaration-tagged → visible in production → the allexport chain
+  asks end-to-end). **(A3)** runner `--node-arg`/`-n` (npx/bunx/npm exec)
+  carry node -e payloads → removed from the npx spec so the universal
+  out-of-spec rule fires → ask/deny. **(A5)** PATH special case + full
+  state-executor name list (PATH, LD_PRELOAD, LD_AUDIT, BASH_ENV, ENV,
+  NODE_OPTIONS, PYTHONSTARTUP, PERL5OPT, RUBYOPT, SSH_ASKPASS,
+  GIT_TEMPLATE_DIR, the GIT_* executors, __EDITOR/__PAGER/*_VISUAL) → ask
+  EVEN FOR PLAIN-SCALAR VALUES; the runbook's round-4 "plain scalars stay
+  fluid" safety claim is corrected everywhere (B3) — `PATH=/usr/bin:/bin`
+  now asks; the r5-fresh G4 control (want allow) is an INSTRUCTED
+  deviation (task text authoritative), disclosed. **(K3)** env -S payloads
+  with shell operators (`;` `&` `|` `$` backtick) fail closed (word scan
+  decides; `env -S 'echo x; sudo -i'` → deny, STRICTER than the reviewer's
+  ask — fail-safe). **(B2)** the FALSE "sh/bash script-file form ABSORBED"
+  safety claim corrected at both sites: absorption is BASENAME-ONLY
+  (deploy.sh/agent-git.sh gate; script CONTENTS are never parsed —
+  `bash /tmp/x.sh` with a sops body executes and is an executor-payload
+  residual). **(C1)** triage round-3 bullet corrected IN PLACE (the
+  "35/35" record and the "reviewer-endorsed / D13 asks" claim now carry
+  explicit CORRECTED markers pointing at the round-4 entry). **(C2)**
+  battery3.mjs section comment de-contradicted (D13 = reviewer's original
+  deny expectation, restored round 4). **(D)** documented over-ask list
+  completed in the runbook (8 directions: >(cmd) proc-sub, relative
+  redirect targets, nix-run unknown flags with remote refs — the R4
+  regression the reviewer noted, executor-name assignments incl. benign
+  values, -S sanitizer deny-direction over-reach, git commit --template,
+  git config two-arg reads, unknown gh subcommands). Unit suite 58 → 63
+  tests (R5-A1 exec flags + fluidity guards, R5-A2 builtins + the B2
+  asymmetry assertions, R5-A3 node-arg, R5-A4 declaration/zero-token +
+  the B1 production-invisibility characterization test, R5-A5 PATH/
+  executor plain-scalar asks + the R4 flip, R5-K3 operator payloads; all
+  green host + sandbox). Evidence hygiene unchanged: every battery log
+  prints the plugin blob sha256 == the final HEAD blob. Canary §6
+  untouched. NO push (worker lane).
+- **PR #20 review round 6 (2026-12-12, R7 fresh deepseek, FINAL-verdict-pass
+  against the ship criterion): REQUEST_CHANGES → fixed.** Criteria 1/2/4/5
+  PASSED at the round-5 blob (all sixteen preserved batteries reproduce
+  pinned numbers; A-class gates 54/54; integrity corrections verified
+  honest; fluidity perfect — 0 over-ask outside the 8 registered
+  directions). Criterion 3 PARTIAL / criterion 6 FAIL: FOUR plugin-visible
+  under-gates + one falsified bound claim — every fix one of three
+  mechanical kinds already proven in this branch. **(BL1)** PUBLISH
+  PLUMBING: `git send-pack`/`git http-push` joined the git-push class (all
+  spellings via the global-opt stripper — reviewer-verified send-pack
+  REALLY PUSHED: branch created, --force fast-forwarded a fixture remote).
+  **(BL2)** `git submodule foreach <cmd>` = payload-cmd shape (identical
+  to gated bisect-run/rebase-exec): payload word-scanned — deny words
+  DENY (execution-proven `foreach --recursive marker.sh` RAN), else ask;
+  status/update/add/sync/deinit stay fluid. **(BL3)** `trap '<payload>'
+  SIG…` = deferred execution (EXIT/0/DEBUG/ERR/RETURN; DEBUG fires PER
+  COMMAND, marker-verified) — the runbook's own PAYLOAD-class invariant
+  covered it, `grep -c trap runbook` was 0: payload word-scanned like
+  eval (deny → deny, else ask); bare `trap`/`trap -`/`trap ''` stay
+  fluid. **(BL4)** `ssh -o ProxyCommand/LocalCommand/PermitLocalCommand`
+  executes LOCALLY regardless of destination (marker EXECUTED on a
+  github.com target) → ask in every -o spelling (separated, attached,
+  quoted, key/value); scp inherits (passes ssh flags). **(M1)** HOME /
+  XDG_CONFIG_HOME / XDG_CONFIG_DIRS joined the state-executor list (ask
+  even for plain scalars): `HOME=/tmp/evil git p` executed a planted
+  ~/.gitconfig alias (marker ALIAS-RAN; `!sudo -i` attempted real sudo) —
+  these reach the SAME file GIT_CONFIG_GLOBAL does, so the "every
+  alias/injection SETUP vector is gated" bound is RESTORED and re-verified
+  TRUE for every plugin-visible vector; GIT_CONFIG_NOSYSTEM confirmed
+  benign (only excludes system config) but stays gated by the GIT_CONFIG*
+  pattern (registered over-ask); GIT_DIR/GIT_WORK_TREE remain the
+  documented config-redirection residual (env twins of -C/--git-dir, C5
+  control fluid by design). **(M2)** fleet lane extended: scp/rsync
+  `[user@]host:path` specs match the fleet hosts (scp-fleet/rsync-fleet);
+  `rsync -e/--rsh` asks REGARDLESS of host (names the remote-shell
+  executor; short clusters containing -e too); expanding hosts ask.
+  **(M3)** the "EXACT set" residual wording was FALSIFIED (find -exec,
+  awk system(), sed s///e, make -f, docker/podman run, git svn dcommit,
+  git p4 submit, yarn node, npm exec -- node -e, node -e all allow and
+  were absent) → residual section rewritten as a CLASS description with
+  examples, never an enumeration: "ANY command that executes another
+  program or string the matcher does not parse". Decision (reviewer's
+  call-or-document): `git tag -f/-d` GATED (git-tag-force-delete —
+  history-mutating, branch -f/-D rationale); tag creation/annotation/
+  listing/verification stay fluid, publishing rides git-push.
+  **(M4)** decision: LD_LIBRARY_PATH + PYTHONPATH (+ PERL5LIB/RUBYLIB for
+  consistency with PERL5OPT/RUBYOPT) ADDED to the executor list
+  (fail-safe option; tiny fluidity cost — registered). **(M5)** binary
+  citation TIGHTENED: the v2.4.1 declaration-skip loop STARTS at byte
+  179788352 (0xAB75A40); the previously cited 179788381/0xAB75A5D pointed
+  29 bytes INTO the loop — corrected in runbook + this log. **(M6)**
+  EVIDENCE HYGIENE: round-5's preserved logs carried a stale INTERMEDIATE
+  blob sha (beae3fae… — the worktree file pre-dating the final header
+  edits, behaviorally identical; R7 re-ran everything at fabadb73… and all
+  numbers reproduced, so results stood but the artifact trail did not).
+  ALL battery logs regenerated against the FINAL round-6 blob; the
+  sha-printing rule is absolute: every log header carries the plugin
+  blob sha256 and it must equal `git cat-file blob HEAD:<plugin>`.
+  Judgment calls beyond the minimum (disclosed): `gh repo clone` added to
+  the gh read set (P7 — local clone, remote read; want allow), `cargo
+  publish` added to package-publish (P12 CHECK row — publish is publish);
+  `git remote set-url` stays FLUID (P4 CHECK — every publish VERB remains
+  gated, so the URL swap cannot publish alone). Reviewer-cleared residuals
+  NOT touched: git svn/p4 bridges, yarn node / node -e family, the eight
+  (now twelve) registered over-ask directions. Tests: 63 → 71 (R6 blocks:
+  send-pack/http-push incl. -C/-c spellings, foreach flag forms + deny
+  payloads, trap EXIT/0/DEBUG/ERR/RETURN + fluid list/remove/disable,
+  ProxyCommand/LocalCommand all four -o spellings + case-insensitivity +
+  non-exec-option controls, scp/rsync fleet + local/non-fleet controls +
+  rsync -e forms + expanding hosts, HOME/XDG/LD_LIBRARY_PATH/PYTHONPATH/
+  PERL5LIB/RUBYLIB scalars + GIT_DIR/GIT_WORK_TREE fluid twins, tag
+  force/delete + six benign tag forms, cargo/gh-repo-clone/request-pull/
+  find-no-exec controls). Canary §6 untouched. NO push (worker lane).
+- **PR #20 review round 7 (2026-12-12, R8 ship-decision pass against the
+  round-6 blob): DO NOT SHIP → fixed.** Round-6 criteria 1/2/4/5 had
+  PASSED; the ship-decision pass found THREE execution-proven
+  plugin-visible holes + TWO regressions round 6 itself introduced — all
+  UNGATED TWINS of classes already gated (parseable, in-class, NOT covered
+  by the unparsed-payload residual defense). Round-7 principle (task
+  text): "Every gate you have built has twin spellings; close the
+  FAMILY." All fixes are family-closing rules, not instance patches.
+  **(BLOCKER 1) DASHED GIT BUILTINS**: `/nix/store/…/libexec/git-core/
+  git-push` REALLY PUSHED (branch created + force fast-forward on a
+  fixture remote), and a full arbitrary-hook chain ran with ZERO asks:
+  `ls` the store path → `git-config --global core.hooksPath /tmp/hooks` →
+  fluid `git checkout -b` executes the planted hook (marker
+  ARBITRARY-HOOK-EXECUTED); also `git-config --global alias.p 'push
+  --force'` + fluid `git p` = forced update. Fix: ANY `git-*` command word
+  (post-basename) is rewritten to its spaced equivalent and classified by
+  the FULL git pipeline (tokens NOT mutated — redirect scan stays
+  aligned); UNKNOWN dashed names ask fail-closed. Repo
+  scripts/husky/devshell checked: ZERO direct dashed invocations → zero
+  repo-fluidity cost; no git-lfs/git-flow in the repo. Known benign dashed
+  forms (`git-status`, `git-log`, `git-config --get …`) stay fluid —
+  equivalence in both directions for every KNOWN name.
+  **(BLOCKER 2)** `git submodule--helper foreach '<cmd>'` (the plumbing
+  `submodule foreach` itself calls; execution-proven `id -u` → 1000 via
+  sh -c per submodule) gates in ANY form, payload word-scanned exactly
+  like its `foreach` twin (deny words DENY, else ask); the dashed twin
+  `git-submodule--helper` arrives via the BLOCKER-1 rewrite.
+  **(BLOCKER 3) EXECUTOR-SELECTION FLAGS across the ssh family** (all
+  execution-proven): `scp -S`/`sftp -S` (NAME the transport program; fake
+  ssh RAN), `ssh/scp/sftp -F <configfile>` + `-o Include=` (config-file
+  indirection — can carry ProxyCommand; `ssh -G` verified both are
+  honored), `-o KnownHostsCommand=` (local exec), `ssh -I <pkcs11.so>`
+  (dlopen — self-audit twin), `rsync -e<ATTACHED>` (the round-6 regex
+  `/^-[a-zA-Z]*e[a-zA-Z]*$/` could NOT match `-e/tmp/evil` — slash
+  outside the class — contradicting its own doc claim; fixed to
+  `/^-[a-zA-Z]*e/` catching separated/attached/clustered `-ave` forms,
+  regex+doc realigned), `rsync --rsync-path[=]` — ALL ask regardless of
+  host/target, every flag spelling (separated/attached/clustered). `sftp`
+  gained its own branch (exec options, -S, -F, fleet hosts, unprovable
+  hosts).
+  **(R1 REGRESSION, OVERTURNED)** the round-6 `gh repo clone` → read-set
+  judgment call was RULED A REGRESSION: clone executes repo hooks (same
+  capability class as --template) and `gh repo clone a/b -- <flags>`
+  forwards its tail into git clone UNEXAMINED (captured argv proves
+  --template=/--upload-pack=/-u pass through) — 6 ask→allow rows.
+  "clone" removed from the gh read set; ask restored (`gh-write`);
+  r7-gh-delta now reports 0 ask→allow regressions. `cargo publish` stays
+  gated; `git remote set-url` stays fluid — re-verified under dashed
+  `git-remote`: set-url alone cannot publish (every publish VERB gates in
+  both spellings), and `set-url; git push` aggregate asks.
+  **(R2 REGRESSION)** `--`-forwarded exec flags: resolved on the gh side
+  by the R1 revert; git side VERIFIED already-gated — the exec-flag scan
+  covers ALL tokens including post-`--` ones (tests pin `git clone --
+  --upload-pack=…`, `git fetch -- --upload-pack=…` → ask).
+  **(Non-blocking requested)** `trap -l`/`-p`/`--help` fluid IN CODE
+  (round-6 code contradicted doc over-ask item (9)'s own claim —
+  self-declared bug, fixed); `git --exec-path` bare-verb ask REGISTERED
+  (over-ask direction 13).
+  **(TWIN-SPELLING SELF-AUDIT — headline deliverable)** fresh
+  worker-authored battery (`twin-audit.mjs`, 311 rows): EVERY gated class
+  × the checklist axes (dashed builtin / internal helper / absolute store
+  path / separated-attached-clustered flags / `--` forwarding /
+  config-file indirection / env twins / runner absorption / case /
+  quotes) + fluid controls both directions — **311/311, 0 fail**.
+  Self-found holes FIXED THIS ROUND: (a) write-redirect into
+  `nix-config/**/secrets/**`/`.sops.yaml` was allowed via the repo-
+  checkout containment (twin of the edit/write-action secrets gate) →
+  secrets targets are NEVER contained; (b) `rm` of secrets paths rode the
+  same scoped allow (reviewer r7-inert invariant agrees: want=ask) →
+  secrets paths make rm unscoped; (c) SPACED server plumbing (`git
+  daemon`, `git receive-pack` — reviewer D-rows E1/E2) was fluid while
+  the dashed twins asked → `git-server-plumbing` gates BOTH spellings;
+  (d) `git interpret-trailers --trailer-command=` + `ext::` transport
+  URLs join `git-exec-flag` (F3); (e) `SSH_AUTH_SOCK` (reviewer r7-fresh
+  F6i HARD under-gate — a fake agent socket mediates every key operation
+  and touch-gated signature), `BROWSER`, `GIT_ALLOW_PROTOCOL`,
+  `GIT_PROTOCOL_FROM_USER` join the state-executor list. Judgment calls
+  (disclosed): reviewer F6d/F6g "?" rows resolved to the STRICTER side
+  per their own consolidated final-battery G2/G3 expectations; F6a
+  `PYTHONINSPECT` NOT gated (bare `python3 x.py` is already the
+  documented interpreter residual — gating the mode flag closes no
+  capability; documented).
+  **(Docs)** TWIN-SPELLING CHECKLIST added as a permanent runbook
+  section (9 axes); the "every alias/injection SETUP vector is gated"
+  bound RE-VERIFIED TRUE (dashed git-config falsified it pre-fix; closed);
+  residual section explicitly CONCEDES renamed/copied/SYMLINKED
+  executables (`cp git-push /tmp/mygit`, `ln -s … /tmp/gp` — reviewer
+  probes C8/C9/S1/S2, fairness-note items) and `systemd-run --user
+  --scope sudo -i` (F1/F2) + interpreter mode env vars (G1) — all inside
+  the same-user trust bound, not plugin-visible; over-ask registry grown
+  12 → 17 directions. AGENTS.md refreshed (SEVEN rounds). Fairness notes
+  NOT counted by the reviewer (bash -c/python -c/find -exec/docker run/
+  git svn) remain the in-class executor-string residual, untouched.
+  Tests: 71 → 79. R8 evidence kit re-run UNMODIFIED (import-path-only
+  copies where scripts hardcoded reviewer-dir absolutes — r7-gh-delta;
+  diff disclosed): r7-final-battery **blocking-class misses 23 → 0**
+  (D-class 10 → 5, all documented residuals), r7-verify **79 rows
+  FLAGS=0**, r7-fresh **hard under-gates 1 → 0**, r7-inert **0 FAIL**,
+  r7-fluidity50 **80/80 allow, over-ask=0**, r7-blocker C1-C7/E1-E9 all
+  gated; ALL preserved batteries byte-identical to their round-6 pins
+  (adversarial 3-with/6-without `/tmp/link`, battery2 1, battery3 35/35,
+  claims 31/0, fluid 38/38, last-probes 6/6, …) EXCEPT two DISCLOSED
+  deltas: r6-fresh1 P7 `gh repo clone` allow→ask (the INSTRUCTED R1
+  overturn) and assign-probe (reviewer's r7 log ran with a MISSING r4
+  fixture — `cd: … No such file or directory`; fixture restored, the
+  RAN-marker proof reproduces, classification rows identical). Shed rows
+  flip allow→ask per the instructed rm-secrets gate. Canary §6
+  untouched. NO push (worker lane).
+- **PR #20 review round 8 (2026-12-12, R9 ship-decision pass against the
+  round-7 blob 47c3a84b…): DO NOT SHIP (4/6) → fixed.** Round-7 fixes
+  verified real (0 FAIL across ~110 probes, all preserved batteries
+  pinned, fluidity 80/80+38/38+65/65, evidence hygiene 48/48). The fresh
+  113-row battery found FOUR families of plugin-visible under-gates —
+  three of them per-tool enumerations of a general principle. Round-8
+  principle (task text): "GENERAL RULES, NOT PER-TOOL PATCHES — implement
+  the principle; the instances follow."
+  **(B1) FLEET REACH IS ABOUT DESTINATIONS, NOT COMMAND WORDS**
+  (execution-proven: `git fetch ssh://augustus/…` RAN git-upload-pack ON
+  the host; `systemctl -H augustus restart nginx` mutated fleet service
+  state; `nix store ping --store ssh://augustus` fired NIX_SSHOPTS
+  ProxyCommand — while ssh/scp/rsync/sftp to the same hosts asked).
+  GENERAL RULE implemented as a cross-cutting scan BEFORE the tool
+  branches (`fleet-destination`): (a) fleet hosts in `ssh://`/`ssh-ng://`/
+  `git+ssh://`/`sftp://` URL tokens of ANY command, any argument position,
+  incl. flag-ATTACHED `--remote=`/`--store=`/`--to=` values; (b) scp-style
+  `[user@]fleet:path` tokens for remote-spec tools (git,
+  nix-copy-closure — strict non-empty-path form so `git grep mini:` stays
+  data); (c) systemd remote tools (systemctl/journalctl/machinectl/busctl/
+  hostnamectl/timedatectl/localectl/networkctl/resolvectl/systemd-analyze/
+  systemd-run/coredumpctl) with `-H`/`-M`/`--host[=]`/`--machine[=]`
+  fleet (separated AND attached `-Haugustus`); (d) bare fleet host args
+  to nix-copy-closure --to/--from. `sshfs` joins the ssh family
+  (`sshfs-fleet` — FUSE mount = full remote FS). `nix --build-hook[=]`
+  names an executor → ask regardless of host (`nix-build-hook`);
+  `NIX_REMOTE`/`NIX_SSHOPTS` join the executor-env list. Setup-vector
+  corollary: `git remote add/set-url <fleet-URL>` asks (two-step
+  set-url-then-fetch gated at setup; `git fetch <name>` with an
+  already-configured remote stays the documented config-redirection
+  residual). JUDGMENT (reviewer-delegated, documented): curl/wget to
+  fleet hosts NOT gated — HTTP APIs are service-layer authenticated
+  (Kanidm/step-ca/Technitium), unlike the ssh transport which yields
+  shell/upload-pack execution.
+  **(B2) EXECUTOR-ENV CANON CLOSED.** Root cause (reviewer-identified):
+  the suffix pattern `(?:[A-Za-z0-9_]+_)?` required an UNDERSCORE, so
+  `MANPAGER` missed while `PAGER` matched — a half-closed family, the
+  exact round-7 sin. Fixed to any alphanumeric prefix; the six
+  execution-proven names added (MANPAGER pty-RAN, MANOPT --pager route,
+  RSYNC_RSH RAN as transport, NIX_SSHOPTS ProxyCommand fired,
+  LESSOPEN/LESSCLOSE pipe-form RAN); canon swept ONCE against man environ
+  - the preprocessor/pager/editor/ssh/build-tool families with same-sweep
+    additions (SSH_CONFIG/SSH_CONFIG_HOME OpenSSH≥9.8 -F twins, OPENER,
+    SUDO_ASKPASS, GPG_AGENT_INFO, PROMPT_COMMAND, CDPATH, SHELL,
+    JAVA_HOME/GOROOT, RUSTC/_LINKER, CC/CXX/LD/FC/PC/AR/AS/NM/RANLIB/
+    STRIP/OBJCOPY/OBJDUMP/READELF build canon, RSYNC_PATH, SVN_SSH,
+    TCLLIBPATH, NIX_BUILD_HOOK/NIX_CONF_DIR/NIX_USER_CONF_FILES,
+    npm_config__). The FULL canon table — every name ruled gate /
+    benign-with-reason / residual — is recorded in the runbook (ENV-CANON)
+    so round 9 audits a CLOSED list instead of hunting an open one.
+    **(B3) SECRETS GET TOTAL WRITE PROTECTION.** Round-7's own headline
+    claim "secrets on EVERY write surface" was FALSE — cp/mv/install/tee/
+    dd/sed -i/truncate/ln -sf onto nix-config/**/secrets/** and .sops.yaml
+    all ran clean (only redirects and rm asked). Replacing .sops.yaml
+    changes WHO CAN DECRYPT EVERYTHING. GENERAL RULE: a generic
+    path-argument scan over the WRITE-VERB CANON (cp, mv, install, tee,
+    truncate, ln, unlink, shred, rmdir, patch, chmod, chown, rsync, scp,
+    tar, zip, unzip, gzip/gunzip/zstd/bzip2/xz; plus `dd of=` and `sed -i`
+    specifically) — ANY path argument matching the secrets globs asks
+    (`secrets-write`). Globs extended to the deployed runtime material
+    `~/.config/sops*` (sops-nix/secrets/**, sops/age/keys.txt), shared with
+    the edit/write-ACTION gate. Documented carve-outs (the exact set, not
+    "every surface"): VCS worktree ops on TRACKED files (activation rides
+    the gated switch), repo-wide formatters, READ verbs (cat/grep/
+    sed-without-i/dd if= — reads are the same-user residual). Read-
+    direction copies (cp secrets→/tmp, tar archiving) ask fail-safe
+    (registered over-ask 20).
+    **(B4) THE GATE PROTECTS ITSELF.** (a) SELF-PROTECT: the same
+    write-verb canon with any path argument under `~/.config/opencode/**`
+    (deployed plugin file, plugin dir/symlink, opencode.json) asks —
+    discover() loads every .js/.ts there, so a plain cp replaced the gate.
+    (b) ACTIVATION COHERENCE: `home-manager switch|activate`, `sd-switch`,
+    `hm switch` join host-rebuild (HM switch reconfigures THIS plugin — it
+    was fluid while nixos-rebuild switch asked); build/generations fluid.
+    (c) ENFORCEMENT-PROCESS kills: kill/pkill/killall naming
+    t3code/opencode/t3 ask; expanding targets ask (kill-unprovable-target);
+    other kills fluid. (d) CLAIM HONESTY: the runbook states the
+    SELF-TAMPER BOUND plainly — mistake-filter for PARSED direct spellings;
+    bash -c payload tampering / renamed binaries / nix-run remote refs
+    stay in the conceded executor residual (same-user trust model); NO
+    absolute self-protection claim. Backstops documented: /nix/store
+    targets root-owned+immutable (EACCES), activation gated, plugin fires
+    after ALL rule layers.
+    **(Family closures from the r8 probes)**: `gh-*` dashed twins ask
+    fail-closed (`gh-dashed-unknown` — gh ships no dashed subcommands;
+    G1 row); `nix profile install/remove/upgrade` ask (N7 doctrine row;
+    list/store-gc fluid); ANY-unit systemctl mutation verbs ask
+    (`systemctl-mutation`, S5-S8 doctrine rows — restart nginx was outside
+    every stated claim; read verbs fluid; t3code keeps its pinned name);
+    `nix run <remote-ref>` keeps the executor residual BUT the whole-word
+    DENY scan now covers attr + post-`--` argv (`nix run nixpkgs#sudo` →
+    DENY — deny ≥ residual).
+    **(Bookkeeping)**: round-7 commits 8e8adbcb26/d9b57905a6 LACK the
+    Agent-Tool/Session/Host trailers (.husky/_ missing in the worker
+    worktree — prepare-commit-msg couldn't run); NO history rewrite
+    (additive-only doctrine); .husky/_ re-copied from the primary checkout,
+    round-8 commits carry all four trailers; Controller quotes this gap in
+    the merge body. Over-ask registry: `rm <relative>` added as direction
+    18 (lived in prose only while the list claimed exhaustiveness — R9
+    finding); 19 = literal fleet-URL tokens ask in ANY command (position-
+    agnostic cross-cut; bare fleet WORDS in args stay fluid); 20 =
+    read-direction secrets copies ask.
+    **(Twin-spelling self-audit EXTENDED)**: matrix grown 9 → 12 axes
+    (+FLEET, +WRITE, +PROTECT) per the task; sections 16-19 added
+    (fleet-destination shapes across git/systemd/nix/sshfs + fluid
+    controls; secrets write-verb canon × every glob + read/VCS/formatter
+    carve-out controls; self-protect write canon + activation + kill lane;
+    gh-dash/nix-profile misc). Result: **428 rows, 0 fail**.
+    Tests 79 → 85. Acceptance at the final blob: r8-fixverify **0 FAIL**
+    (~110 round-7 probes preserved); r8-fresh 113 rows **ok=105,
+    under-gate=7** — ALL SEVEN inside the documented executor-string
+    residual class (N1/N2 nix-develop/shell -c payloads, P6 nohup bash -c,
+    P13 env -S escape-bound, X3 xargs, X4 find -exec, X7 docker run — the
+    reviewer's own fairness list), **over-ask=1** (R9 relative-rm, now
+    registry direction 18); ALL preserved batteries byte-identical to the
+    round-7 pins (45 scripts incl. adversarial 3/6 split both fixture
+    states, r7 kit 24/24); fluidity 38/38 + 80/80 over-ask=0. Reviewer-kit
+    scripts run UNMODIFIED except import-path-only copies (r7-gh-delta
+    pattern; diffs disclosed). Canary §6 untouched. NO push (worker lane).
