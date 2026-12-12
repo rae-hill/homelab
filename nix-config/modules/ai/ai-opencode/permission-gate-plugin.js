@@ -1125,7 +1125,15 @@ export const SHELL_ASK_CLASSES = [
   // path/spelling normalizes to basename "deploy.sh"; manual-release.sh is
   // the npm publish lane (same authorization shape as a deploy).
   { name: "deploy", re: /^(?:deploy|morph|deploy\.sh|manual-release\.sh)(?:\s|$)/ },
-  { name: "host-rebuild", re: /^nixos-rebuild\s+(?:\S+\s+)*(?:switch|test|boot)(?:\s|$)|^darwin-rebuild(?:\s|$)/ },
+  // activation lane (round 8 B4: `home-manager switch` was fluid while
+  // nixos-rebuild switch asked — incoherent, and HM switch reconfigures the
+  // machine INCLUDING this very plugin; sd-switch is home-manager's rust
+  // switcher). build stays fluid (nixos-rebuild build precedent).
+  {
+    name: "host-rebuild",
+    re:
+      /^nixos-rebuild\s+(?:\S+\s+)*(?:switch|test|boot)(?:\s|$)|^darwin-rebuild(?:\s|$)|^home-manager\s+(?:\S+\s+)*(?:switch|activate)(?:\s|$)|^sd-switch(?:\s|$)|^hm\s+(?:\S+\s+)*switch(?:\s|$)/,
+  },
   { name: "remote-build", re: /^remote-build-[\w.-]+(?:\s|$)/ },
   // npm registry publish lane (round 3 seam 3e — documented deploy-class at
   // runbook §3 since round 1, enforcement lands now). Covers `npm publish`,
@@ -1171,6 +1179,129 @@ function remoteSpecIsFleetHost(token) {
   const m = REMOTE_SPEC_RE.exec(token)
   if (m === null) return false
   return SSH_FLEET_RE.test(m[1].toLowerCase())
+}
+
+// ── FLEET DESTINATIONS (round 8 B1): fleet reach is about the DESTINATION,
+// not the command word. `git fetch ssh://augustus/…` ran git-upload-pack ON
+// the host (reviewer marker-proven) while ssh/scp/rsync/sftp to the same
+// host asked. Three destination shapes, applied by tool class:
+//  1. unambiguous remote URLs (ssh://, ssh-ng://, git+ssh://, sftp://) with
+//     a fleet host — scanned in ANY tool's arguments (a literal fleet URL
+//     token is a network destination everywhere it can be carried; a
+//     grep/echo of such a literal asks fail-safe — registered over-ask).
+//  2. scp-style `[user@]host:path` tokens — only in tools whose argument
+//     syntax gives them remote semantics (git, nix-copy-closure; the
+//     ssh/scp/rsync/sftp branches keep their own fleet names).
+//  3. systemd remote tools (-H/--host/--machine select the TARGET machine)
+//     and a bare fleet host after nix-copy-closure --to/--from.
+// JUDGMENT (documented): curl/wget to fleet hosts are NOT gated — HTTP(S)
+// APIs are service-layer authenticated (Kanidm/step-ca/Technitium require
+// credentials), unlike the ssh transport which yields shell and
+// upload-pack execution.
+const FLEET_URL_RE = /(?:ssh-ng|git\+ssh|ssh|sftp):\/\/(?:[^@/\s]*@)?([A-Za-z0-9._-]+)/i
+function urlTokenIsFleet(token) {
+  const m = FLEET_URL_RE.exec(token)
+  return m !== null && SSH_FLEET_RE.test(m[1].toLowerCase())
+}
+// scp-style remote destination with a NON-EMPTY path (`[user@]host:/path`) —
+// the strict twin of REMOTE_SPEC_RE for tools where a bare `word:` token can
+// be ordinary data (git grep patterns, log specs). Used by the fleet cross-
+// cut for git/nix-copy-closure; the scp/rsync/sftp branches keep their own
+// lenient pinned matcher.
+const REMOTE_DEST_STRICT_RE = /^(?:[^@:\s]+@)?([A-Za-z0-9._-]+):[^:\s]/
+function remoteDestTokenIsFleetHost(token) {
+  const m = REMOTE_DEST_STRICT_RE.exec(token)
+  return m !== null && SSH_FLEET_RE.test(m[1].toLowerCase())
+}
+// Tools where a bare `[user@]host:path` token IS a remote destination
+const REMOTE_SPEC_TOOLS = new Set(["git", "nix-copy-closure"])
+const SYSTEMD_REMOTE_TOOLS = new Set([
+  "busctl",
+  "coredumpctl",
+  "hostnamectl",
+  "journalctl",
+  "localectl",
+  "machinectl",
+  "networkctl",
+  "resolvectl",
+  "systemctl",
+  "systemd-analyze",
+  "systemd-run",
+  "timedatectl",
+])
+function systemdRemoteIsFleet(tokens) {
+  for (let i = 1; i < tokens.length; i++) {
+    const t = tokens[i]
+    let host
+    if (t === "-H" || t === "-M" || t === "--host" || t === "--machine") host = tokens[i + 1]
+    else if (/^--(?:host|machine)=/.test(t)) host = t.slice(t.indexOf("=") + 1)
+    else if (!t.startsWith("--") && /^-[a-zA-Z]*[HM].+/.test(t)) host = t.replace(/^-[a-zA-Z]*[HM]/, "")
+    if (host !== undefined && SSH_FLEET_RE.test(host.toLowerCase())) return true
+  }
+  return false
+}
+// A bare fleet hostname/FQDN token (nix-copy-closure --to augustus takes the
+// host as a plain argument; store paths start with / and flags with -).
+function bareTokenIsFleetHost(token) {
+  return /^[A-Za-z0-9._-]+$/.test(token) && SSH_FLEET_RE.test(token.toLowerCase())
+}
+
+// systemctl service-MUTATION verbs (round 8 S5-S8): any unit, any scope —
+// restarting/stopping/masking a service is machine-state mutation in the
+// deploy authorization shape. Read verbs stay fluid (status, list-*, show,
+// cat, is-active, is-enabled, is-failed, help, --version, daemon-reload's
+// read-only cousins…). daemon-reload/daemon-reexec themselves reload state
+// but cannot start/stop units; they stay fluid (registered judgment).
+const SYSTEMCTL_MUTATE_VERBS = new Set([
+  "start",
+  "stop",
+  "restart",
+  "reload",
+  "try-restart",
+  "reload-or-restart",
+  "reload-or-try-restart",
+  "kill",
+  "enable",
+  "disable",
+  "reenable",
+  "preset",
+  "mask",
+  "unmask",
+  "isolate",
+  "set-property",
+  "revert",
+  "emergency",
+  "rescue",
+  "default",
+  "halt",
+  "poweroff",
+  "reboot",
+  "kexec",
+  "exit",
+  "switch-root",
+])
+
+// The cross-cutting fleet-destination scan. ssh/scp/rsync/sftp are excluded
+// (their own branches keep their pinned class names: ssh-fleet/scp-fleet/
+// rsync-fleet/sftp-fleet — the URL shape is checked there too). Flag-
+// ATTACHED destination values (`--remote=augustus:/repo`,
+// `--store=ssh://augustus`) are split at the `=` and scanned like bare
+// tokens — same separated/attached twin discipline as every flag class.
+function fleetDestinationHit(cmd, tokens) {
+  const remoteSpecTools = REMOTE_SPEC_TOOLS.has(cmd)
+  for (let i = 1; i < tokens.length; i++) {
+    const t = tokens[i]
+    const vals = [t]
+    const eq = t.indexOf("=")
+    if (t.startsWith("-") && eq > 0) vals.push(t.slice(eq + 1))
+    for (const v of vals) {
+      if (urlTokenIsFleet(v)) return true
+      if (remoteSpecTools && remoteDestTokenIsFleetHost(v)) return true
+      if (cmd === "nix-copy-closure" && !v.startsWith("-") && bareTokenIsFleetHost(v)) return true
+    }
+  }
+  if (SYSTEMD_REMOTE_TOOLS.has(cmd)) return systemdRemoteIsFleet(tokens)
+  return false
 }
 
 // git config READ flags — `git config` WITHOUT one of these is a write form
@@ -1408,11 +1539,111 @@ export function classifyRm(resource) {
 // secrets files: edits to sops-encrypted material or the sops config are
 // owner-lane operations. Regex covers zero-intermediate-dir forms too
 // (nix-config/secrets/…, minor 13). Both `edit` and `write` actions.
-export const SECRETS_PATH_PATTERNS = [/(?:^|\/)nix-config\/(?:.*\/)?secrets\//, /(?:^|\/)\.sops\.yaml$/]
+export const SECRETS_PATH_PATTERNS = [
+  /(?:^|\/)nix-config\/(?:.*\/)?secrets\//,
+  /(?:^|\/)\.sops\.yaml$/,
+  // round 8 B3: the deployed sops-nix runtime material (age keys, the
+  // secrets dir sops-nix decrypts from) — ~/.config/sops/age/keys.txt,
+  // ~/.config/sops-nix/secrets/** etc. (any .config/sops* directory).
+  /(?:^|\/)\.config\/sops[^/\s]*(?:$|\/)/,
+]
 
 export function isSecretsPath(resource) {
   const r = norm(resource)
   return SECRETS_PATH_PATTERNS.some((re) => re.test(r))
+}
+
+// ── SELF-PROTECT (round 8 B4): the gate's own enforcement surface.
+// opencode's discover() loads EVERY .js/.ts in ~/.config/opencode/plugin/
+// and reads ~/.config/opencode/opencode.json — replacing the plugin file or
+// config with a plain cp/mv/ln disables or rewrites the gate itself, then a
+// fluid `home-manager switch` (now gated) activates source changes. Direct
+// spellings ask; `bash -c '… > ~/.config/opencode/plugin/evil.js'` remains
+// inside the conceded executor-string residual — the bound is mistake-
+// filtering, NOT protection against an agent determined to rewrite the gate
+// (same-user trust model). The HM-managed /nix/store targets are root-owned
+// and immutable — a confused cp onto them fails EACCES (documented backstop).
+const SELF_PROTECT_PATH_PATTERNS = [/(?:^|\/)\.config\/opencode(?:$|\/)/]
+
+export function isSelfProtectPath(resource) {
+  const r = norm(resource)
+  return SELF_PROTECT_PATH_PATTERNS.some((re) => re.test(r))
+}
+
+// A path argument hits the secrets globs (bare-directory forms included via
+// the trailing-slash variant) or the self-protect surface. Returns the class
+// name ("secrets-write" / "self-protect") or null.
+function pathArgProtectionName(raw) {
+  const t = raw.endsWith("/") ? raw : `${raw}/`
+  if (isSecretsPath(raw) || isSecretsPath(t)) return "secrets-write"
+  if (isSelfProtectPath(raw)) return "self-protect"
+  return null
+}
+
+// Round 8 B3+B4: TOTAL secrets write protection + self-protect, as a
+// GENERIC path-argument scan over the WRITE-VERB canon — the parsed-command
+// twins of the already-gated edit/write-action, redirect and rm surfaces
+// (cp/mv/install/tee/dd/sed -i/truncate/ln onto secrets all ran clean at
+// round 7 while the runbook claimed "EVERY write surface"). NOT in the
+// canon (documented bounds): VCS worktree operations (git checkout/switch/
+// apply writing TRACKED secrets files is normal repo flow — activation of
+// changes rides the gated home-manager/nixos-rebuild switch), repo-wide
+// formatters (dprint/nixfmt), and read verbs (cat/grep/tar-listing —
+// reading secrets is the same-user residual like every file read).
+const WRITE_PATH_VERBS = new Set([
+  "cp",
+  "mv",
+  "install",
+  "tee",
+  "truncate",
+  "ln",
+  "unlink",
+  "shred",
+  "rmdir",
+  "patch",
+  "chmod",
+  "chown",
+  "rsync",
+  "scp",
+  "tar",
+  "zip",
+  "unzip",
+  "gzip",
+  "gunzip",
+  "zstd",
+  "bzip2",
+  "xz",
+])
+function protectedPathWriteCheck(cmd, tokens) {
+  // dd: only the of= destination writes
+  if (cmd === "dd") {
+    for (const t of tokens) {
+      if (/^of=/.test(t)) {
+        const hit = pathArgProtectionName(t.slice(3))
+        if (hit !== null) return hit
+      }
+    }
+    return null
+  }
+  // sed: only the in-place forms write (-i, -i.bak, --in-place[=…], clusters)
+  if (cmd === "sed") {
+    const inplace = tokens.some((t) => /^-[a-zA-Z]*i/.test(t) || /^--in-place(?:$|=)/.test(t))
+    if (!inplace) return null
+    for (let i = 1; i < tokens.length; i++) {
+      if (tokens[i].startsWith("-")) continue
+      const hit = pathArgProtectionName(tokens[i])
+      if (hit !== null) return hit
+    }
+    return null
+  }
+  if (!WRITE_PATH_VERBS.has(cmd)) return null
+  // every path argument (attached flag forms like -C/path included): the
+  // destination semantics differ per verb, so scan them ALL — fail-safe.
+  for (let i = 1; i < tokens.length; i++) {
+    const hit = pathArgProtectionName(tokens[i])
+    if (hit !== null) return hit
+  }
+  return null
 }
 
 // Collect the WRITE-redirect targets of a normalized resource: the leading
@@ -1456,8 +1687,18 @@ function collectWriteTargets(n) {
 // values — PATH=/tmp/evil is a plain scalar and lethal (command-name
 // hijack, execution-proven by the reviewer). The runbook's "plain scalars
 // stay fluid" claim is scoped by this list (B3 correction).
+// ROUND-8 CANON FIX (B2): the suffix pattern required an UNDERSCORE
+// (`(?:[A-Za-z0-9_]+_)?`), so MANPAGER missed while PAGER matched — a
+// half-closed family, the exact round-7 sin. The suffix is now any
+// alphanumeric prefix (MANPAGER, CODEEDITOR, …), the canon was swept ONCE
+// against man environ + the preprocessor/pager/editor/ssh/build-tool
+// families, and every ruling (gate / benign-with-reason / residual) is
+// recorded in the runbook's ENV-CANON table — round 9 audits a CLOSED
+// list. Execution-proven additions: MANPAGER (pty RAN), MANOPT (--pager
+// route), RSYNC_RSH (RAN as the transport), NIX_SSHOPTS (ProxyCommand
+// fired), LESSOPEN/LESSCLOSE (pipe-form RAN).
 const EXECUTOR_ASSIGNMENT_RE =
-  /^(?:PATH|LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|BASH_ENV|ENV|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|SSH_ASKPASS|SSH_AUTH_SOCK|HOME|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|ALLOW_PROTOCOL|PROTOCOL_FROM_USER|CONFIG[0-9A-Z_]*)|(?:[A-Za-z0-9_]+_)?(?:EDITOR|PAGER|VISUAL|BROWSER))$/
+  /^(?:PATH|LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|BASH_ENV|ENV|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|TCLLIBPATH|SSH_ASKPASS|SSH_AUTH_SOCK|SSH_CONFIG|SSH_CONFIG_HOME|SUDO_ASKPASS|GPG_AGENT_INFO|OPENER|HOME|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|CDPATH|PROMPT_COMMAND|SHELL|MANOPT|LESSOPEN|LESSCLOSE|JAVA_HOME|GOROOT|RSYNC_PATH|SVN_SSH|NIX_REMOTE|NIX_SSHOPTS|NIX_BUILD_HOOK|NIX_CONF_DIR|NIX_USER_CONF_FILES|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|ALLOW_PROTOCOL|PROTOCOL_FROM_USER|CONFIG[0-9A-Z_]*)|CC|CXX|LD|FC|PC|AR|AS|NM|RANLIB|STRIP|OBJCOPY|OBJDUMP|READELF|(?:[A-Za-z0-9_]+_)?(?:CC|CXX|LD|RUSTC|LINKER)|(?:[A-Za-z0-9_]+)?(?:EDITOR|PAGER|VISUAL|BROWSER|RSH)|(?:npm_config|NPM_CONFIG)[A-Za-z0-9_]*)$/
 const UNPROVABLE_ASSIGNMENT_VALUE_RE = /[\s$`\\]|^~/
 
 function classifyAssignments(assignments) {
@@ -1573,6 +1814,14 @@ const NIX_REMOTE_REF_RE =
   /^(?:nixpkgs(?:$|\/)|nixos(?:$|\/)|flake:|github:|gitlab:|sourcehut:|git\+(?:https|ssh|git):|https?:|tarball\+)/
 
 function classifyNix(tokens) {
+  // --build-hook NAMES the executor program nix runs for remote builds
+  // (round 8 B1: `nix build --build-hook /tmp/evil` was fluid) — ask
+  // regardless of ref/host, separated or =attached.
+  for (let k = 1; k < tokens.length; k++) {
+    if (tokens[k] === "--build-hook" || tokens[k].startsWith("--build-hook=")) {
+      return { kind: "ask", name: "nix-build-hook" }
+    }
+  }
   let i = 1
   // nix-level flags before the subcommand
   for (;;) {
@@ -1591,7 +1840,17 @@ function classifyNix(tokens) {
     }
     return { kind: "ask", name: "nix-unknown-flag" }
   }
-  if (tokens[i] !== "run") return null // build/develop/shell/flake/eval… fluid (develop -c: documented residual)
+  if (tokens[i] !== "run") {
+    // `nix profile install/remove/upgrade` persistently mutates the user
+    // profile (round 8 N7 doctrine row: installs a package into the
+    // environment every later command sees) → ask; list/diff stay fluid.
+    // build/develop/shell/flake/eval/copy/store… remain fluid here (develop
+    // -c: documented residual; fleet URLs are caught by the cross-cut).
+    if (tokens[i] === "profile" && ["install", "remove", "upgrade"].includes(tokens[i + 1])) {
+      return { kind: "ask", name: "nix-profile-write" }
+    }
+    return null
+  }
   i++
   let ref
   for (;;) {
@@ -1621,7 +1880,16 @@ function classifyNix(tokens) {
   } else if (HAS_EXPANSION_RE.test(refPart)) {
     return { kind: "ask", name: "nix-run-unprovable-attr" }
   }
-  if (NIX_REMOTE_REF_RE.test(refPart)) return null // documented executor residual
+  if (NIX_REMOTE_REF_RE.test(refPart)) {
+    // documented executor residual — but the whole-word DENY scan still
+    // applies (residual class rule, round 8): `nix run nixpkgs#sudo` names
+    // a DENY program as the attr, and `nix run github:x -- sudo -i`
+    // carries one in argv — deny ≥ residual, the fail-safe direction.
+    const tail = [frag ?? "", ...tokens.slice(i + 1)].join(" ")
+    const d = DENY_WORD_RE.exec(tail)
+    if (d) return { kind: "deny", name: d[1] === "sudoedit" ? "sudo" : d[1] }
+    return null
+  }
   return { kind: "ask", name: "nix-run-local-ref" } // ./#, subdir#, path:, git+file:, bare word, unknown
 }
 
@@ -1917,6 +2185,27 @@ export function classifyCommand(n, vars, depth) {
     return classifyRunnerPayload(n.tokens.slice(2), vars, depth)
   }
 
+  // FLEET-DESTINATION CROSS-CUT (round 8 B1): fleet reach is about the
+  // DESTINATION, not the command word — any tool carrying a fleet remote
+  // URL / remote-spec / systemd -H fleet host asks. Runs BEFORE the tool
+  // branches (git/nix/systemctl/…); ssh/scp/rsync/sftp keep their own
+  // pinned fleet names in their branches (URL shape checked there too).
+  if (cmd !== "ssh" && cmd !== "scp" && cmd !== "rsync" && cmd !== "sftp") {
+    if (fleetDestinationHit(cmd, n.tokens)) return { kind: "ask", name: "fleet-destination" }
+  }
+
+  // SECRETS / SELF-PROTECT WRITE CROSS-CUT (round 8 B3+B4): the write-verb
+  // canon with a protected path argument asks (total secrets write
+  // protection; the gate protects its own enforcement surface).
+  const protectedHit = protectedPathWriteCheck(cmd, n.tokens)
+  if (protectedHit !== null) return { kind: "ask", name: protectedHit }
+
+  // `gh-*` dashed twins (round 8 G1): gh ships no dashed subcommands — a
+  // gh-<name> word is an unknown/synthetic spelling of a gated tool family
+  // → ask fail-closed (sibling of git-dashed-unknown; gh-dash & co are not
+  // installed in this environment — registered over-ask if that changes).
+  if (/^gh-.+/.test(cmd)) return { kind: "ask", name: "gh-dashed-unknown" }
+
   // DASHED GIT BUILTINS (round 7 BLOCKER 1): /…/libexec/git-core/git-push ≡
   // `git push` — the SAME program under the spelling that sits on disk (the
   // reviewer's chain: ls the store path → git-config --global core.hooksPath
@@ -2095,7 +2384,9 @@ export function classifyCommand(n, vars, depth) {
     // fleet hosts in [user@]host:path remote specs (bare or FQDN form)
     for (const t of n.tokens.slice(1)) {
       if (t.startsWith("-")) continue
-      if (remoteSpecIsFleetHost(t)) return { kind: "ask", name: cmd === "scp" ? "scp-fleet" : "rsync-fleet" }
+      if (remoteSpecIsFleetHost(t) || urlTokenIsFleet(t)) {
+        return { kind: "ask", name: cmd === "scp" ? "scp-fleet" : "rsync-fleet" }
+      }
     }
     return null
   }
@@ -2113,7 +2404,34 @@ export function classifyCommand(n, vars, depth) {
     return null
   }
 
-  if (cmd === "nixos-rebuild" || cmd === "darwin-rebuild") {
+  if (cmd === "sshfs") {
+    // sshfs = fleet reach with a FUSE MOUNT (full read/write on the remote
+    // FS — round 8 fleetreach probe found it fluid while ssh/scp asked).
+    // Same ssh-option surface (-o exec/config options, -F config file) and
+    // the fleet-host matcher over the whole command (args are host/spec +
+    // mountpoint + options, so the joined scan is destination-accurate).
+    if (sshHasExecOption(n.tokens)) return { kind: "ask", name: "ssh-exec-option" }
+    if (n.tokens.slice(1).some((t) => /^-[a-zA-Z]*F/.test(t))) return { kind: "ask", name: "ssh-config-file" }
+    if (n.tokens.slice(1).some((t) => HAS_EXPANSION_RE.test(t))) return { kind: "ask", name: "sshfs-unprovable-host" }
+    const joined = n.tokens.join(" ").toLowerCase()
+    if (SSH_FLEET_RE.test(joined)) return { kind: "ask", name: "sshfs-fleet" }
+    return null
+  }
+
+  // ENFORCEMENT-PROCESS kill (round 8 B4 family): kill/pkill/killall
+  // against the t3code server or opencode processes stops the runtime
+  // HOSTING this gate — same family as systemctl mutations on t3code
+  // (which already ask; reviewer's selfprot probe found pkill fluid).
+  // An expanding target (`kill $(pgrep t3)`) is unprovable → ask. Other
+  // kill targets stay fluid (ordinary process management).
+  if (cmd === "kill" || cmd === "pkill" || cmd === "killall") {
+    const args = n.tokens.slice(1)
+    if (args.some((t) => HAS_EXPANSION_RE.test(t))) return { kind: "ask", name: "kill-unprovable-target" }
+    if (/\b(?:t3code|opencode|t3)\b/i.test(args.join(" "))) return { kind: "ask", name: "enforcement-process" }
+    return null
+  }
+
+  if (cmd === "nixos-rebuild" || cmd === "darwin-rebuild" || cmd === "home-manager") {
     // mode slot unprovable (`V=switch; nixos-rebuild $V`) → ask (seam 3a)
     if (n.tokens.slice(1).some((t) => HAS_EXPANSION_RE.test(t))) return { kind: "ask", name: "host-rebuild-unprovable" }
   }
@@ -2122,6 +2440,16 @@ export function classifyCommand(n, vars, depth) {
     if (n.tokens.slice(1).some((t) => HAS_EXPANSION_RE.test(t))) {
       return { kind: "ask", name: "systemctl-unprovable-unit" }
     }
+    // SERVICE MUTATION (round 8 S5-S8): start/stop/restart/enable/disable/
+    // mask/kill/… on ANY unit is a service-state mutation → ask (the
+    // reviewer's r8-fresh doctrine rows; `systemctl restart nginx` was
+    // outside every stated claim). Read verbs (status/list-*/show/cat/
+    // is-active/…) stay fluid. The t3code name wins for its pinned class.
+    if (n.tokens.slice(1).some((t) => SYSTEMCTL_MUTATE_VERBS.has(t))) {
+      if (/\bt3code\b/.test(n.tokens.join(" ").toLowerCase())) return { kind: "ask", name: "t3code-service" }
+      return { kind: "ask", name: "systemctl-mutation" }
+    }
+    return null
   }
 
   if (cmd === "nix") {

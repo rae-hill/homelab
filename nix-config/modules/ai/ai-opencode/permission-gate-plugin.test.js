@@ -342,7 +342,7 @@ test("deploy/morph/nixos-rebuild switch|test|boot/darwin-rebuild/remote-build ga
 })
 
 // ── t3code service ─────────────────────────────────────────────────────────
-test("systemctl start/stop/restart *t3code* gates; other units/status don't", () => {
+test("systemctl: t3code gates (pinned name); round 8 S5-S8 — ANY-unit mutation verbs gate; reads stay fluid", () => {
   for (
     const c of [
       "systemctl --user restart t3code",
@@ -355,8 +355,38 @@ test("systemctl start/stop/restart *t3code* gates; other units/status don't", ()
     ]
   ) {
     assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "t3code-service", c)
   }
-  for (const c of ["systemctl --user status t3code", "systemctl --user restart opencode", "systemctl list-units"]) {
+  // round 8 (r8-fresh S5-S8 doctrine rows): start/stop/restart/enable/
+  // disable/mask on ANY unit is a service-state mutation → ask
+  // (systemctl-mutation); `systemctl restart nginx` was outside every
+  // stated claim at round 7.
+  for (
+    const c of [
+      "systemctl --user restart opencode",
+      "systemctl restart nginx",
+      "systemctl stop augustus-service",
+      "systemctl disable nginx",
+      "systemctl mask nginx",
+      "systemctl kill foo.service",
+      "systemctl enable --now bar",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "systemctl-mutation", c)
+  }
+  // read verbs stay fluid
+  for (
+    const c of [
+      "systemctl --user status t3code",
+      "systemctl status nginx",
+      "systemctl list-units",
+      "systemctl is-active foo",
+      "systemctl cat nginx",
+      "systemctl show foo.service",
+      "systemctl daemon-reload",
+    ]
+  ) {
     assert.equal(shell(c).effect, "allow", c)
   }
 })
@@ -2072,6 +2102,336 @@ test("R7 invariant: rm of secrets material asks even inside a sanctioned checkou
   // socket mediates every key operation and touch-gated signature
   assert.equal(shell("SSH_AUTH_SOCK=/tmp/evil ssh host true").effect, "ask")
   assert.equal(classifyShell("SSH_AUTH_SOCK=/tmp/evil ssh host true").name, "executor-assignment")
+})
+
+// ══ PR #20 review ROUND 8 — GENERAL RULES, NOT PER-TOOL PATCHES ══
+// Family 1: fleet reach = DESTINATIONS, not command words. Family 2: the
+// executor-env canon (regex fix + closed list). Family 3: secrets TOTAL
+// write protection (write-verb canon). Family 4: the gate protects its own
+// enforcement surface + activation coherence.
+
+test("R8-F1: fleet destinations gate in EVERY tool that carries them", () => {
+  // git transport URLs + scp-style specs (reviewer marker-proven: fetch
+  // ssh://augustus ran git-upload-pack ON the host)
+  for (
+    const c of [
+      "git fetch ssh://augustus/repo",
+      "git fetch ssh://jacob@cicero.neko-bicolor.ts.net/repo",
+      "git clone ssh-ng://mini/repo /tmp/x",
+      "git clone augustus:/repo /tmp/x",
+      "git ls-remote cicero:/srv/x",
+      "git archive --remote=ssh://augustus/x HEAD",
+      "git push git+ssh://aedilis/repo main",
+      "git remote set-url origin ssh://augustus/x", // setup vector: two-step fetch
+      "git remote set-url origin augustus:/repo",
+      "git remote add deploy ssh://praeconinus/srv/x.git",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("git fetch ssh://augustus/repo").name, "fleet-destination")
+  // systemd remote tools: -H/--host/--machine select the TARGET machine
+  for (
+    const c of [
+      "systemctl -H augustus restart nginx",
+      "systemctl -Haugustus status nginx",
+      "systemctl --host=cicero restart nginx",
+      "systemctl --host aedilis status x",
+      "systemctl --machine=mini status x",
+      "journalctl -H augustus -u x",
+      "journalctl --host=cicero",
+      "machinectl -M mini shell",
+      "busctl --host augustus tree",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("systemctl -H augustus restart nginx").name, "fleet-destination")
+  // nix remote store/build lanes + the executor-naming --build-hook
+  for (
+    const c of [
+      "nix copy --to ssh://augustus nixpkgs#hello",
+      "nix copy --from ssh-ng://cicero /nix/store/x",
+      "nix store ping --store ssh://augustus",
+      "nix build --store ssh://augustus .#x",
+      "nix build --builders ssh://augustus x86_64-linux .#foo",
+      "nix build --build-hook /tmp/evil",
+      "nix build --build-hook=/tmp/evil",
+      "nix-copy-closure --to augustus /nix/store/x",
+      "nix-copy-closure --from mini /nix/store/x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("nix build --build-hook /tmp/evil").name, "nix-build-hook")
+  assert.equal(classifyShell("nix copy --to ssh://augustus x").name, "fleet-destination")
+  // env twins of the fleet/store lane
+  assert.equal(shell("NIX_REMOTE=ssh://augustus nix build").effect, "ask")
+  assert.equal(shell("NIX_SSHOPTS=-oProxyCommand=/tmp/e nix build x").effect, "ask")
+  assert.equal(shell("NIX_BUILD_HOOK=/tmp/evil nix build x").effect, "ask")
+  assert.equal(shell("NIX_CONF_DIR=/tmp/evil nix build x").effect, "ask")
+  // NON-fleet destinations stay fluid (over-ask watch)
+  for (
+    const c of [
+      "git fetch origin",
+      "git clone https://github.com/a/b",
+      "git remote set-url origin /tmp/x", // P4 control: URL swap alone cannot publish
+      "git grep mini: x", // bare `word:` token is data, not a destination
+      "nix copy --to ssh://buildbox.example.com nixpkgs#hello",
+      "nix build --builders ssh://builder@other.host x86_64-linux .#foo",
+      "nix build --builders ''",
+      "nix store ping",
+      "systemctl status nginx",
+      "journalctl -u nginx",
+      "curl http://augustus:8080/api/x", // JUDGMENT (documented): HTTP APIs are service-authenticated, not shell
+      "nix-copy-closure --to /tmp/x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R8-F2: executor-env canon — the regex fix closes the *PAGER family; the six proven names gate", () => {
+  // reviewer execution-proven: MANPAGER (pty RAN), MANOPT (--pager route),
+  // RSYNC_RSH (RAN as transport), NIX_SSHOPTS (ProxyCommand fired),
+  // LESSOPEN/LESSCLOSE (pipe-form RAN)
+  for (
+    const c of [
+      "MANPAGER=/tmp/evil man ls",
+      "MANOPT=--pager=/tmp/evil man ls",
+      "RSYNC_RSH=/tmp/evil rsync a host:/tmp/",
+      "NIX_SSHOPTS='-oProxyCommand=/tmp/e' nix build x",
+      "LESSOPEN='|/tmp/evil %s' less f",
+      "LESSCLOSE=/tmp/evil less f",
+      // suffix family now prefix-agnostic (the underscore requirement was
+      // the root cause: MANPAGER missed while PAGER matched)
+      "CODEEDITOR=/tmp/evil git config x",
+      "MYPAGER=/tmp/evil x",
+      "CVS_RSH=/tmp/evil cvs up",
+      // canon sweep additions (runbook ENV-CANON table records every ruling)
+      "PROMPT_COMMAND=/tmp/evil bash",
+      "CDPATH=/tmp/evil cd x",
+      "SHELL=/tmp/evil script -c x",
+      "SUDO_ASKPASS=/tmp/evil x",
+      "GPG_AGENT_INFO=/tmp/sock x",
+      "JAVA_HOME=/tmp/evil mvn x",
+      "GOROOT=/tmp/evil go build",
+      "RUSTC=/tmp/evil cargo build",
+      "CARGO_BUILD_RUSTC=/tmp/evil cargo build",
+      "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/tmp/evil cargo build",
+      "RSYNC_PATH=/tmp/evil rsync a b",
+      "SVN_SSH=/tmp/evil svn up",
+      "TCLLIBPATH=/tmp/evil tclsh x",
+      "CC=/tmp/evil make",
+      "CXX=/tmp/evil make",
+      "LD=/tmp/evil make",
+      "TARGET_CC=/tmp/evil make",
+      "npm_config_script_shell=/tmp/evil npm install",
+      "NIX_REMOTE=daemon nix build", // gated by NAME (plain scalar included)
+      "NIX_USER_CONF_FILES=/tmp/evil nix build",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("MANPAGER=/tmp/evil man ls").name, "executor-assignment")
+  // benign-by-ruling controls (ENV-CANON table: benign-with-reason)
+  for (
+    const c of [
+      "LESS=-R less f", // option flags only; the executors are LESSOPEN/LESSCLOSE
+      "MANPATH=/tmp/x man ls", // data dir (roff-pipeline attacks = residual)
+      "TMPDIR=/tmp/x make", // path data
+      "DISPLAY=:0 x", // display address, not an executor
+      "IFS= read -r line", // common idiom; no executor
+      "GIT_AUTHOR_NAME=x git commit -m y", // metadata
+      "TERM=xterm ssh h", // terminal name
+      "GOPATH=/tmp/x go build", // data dir (PATH is the enforcement point)
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R8-F3: secrets get TOTAL write protection (write-verb canon)", () => {
+  const S = "/home/jacob/git/homelab/nix-config/secrets/a.yaml"
+  const M = "/home/jacob/git/homelab/nix-config/modules/x/secrets/nixos.yaml"
+  const Y = "/home/jacob/git/homelab/.sops.yaml"
+  const R = "/home/jacob/.config/sops-nix/secrets/x.yaml" // deployed runtime material
+  const K = "/home/jacob/.config/sops/age/keys.txt"
+  for (const target of [S, M, Y, R, K]) {
+    for (
+      const c of [
+        `cp /tmp/evil.yaml ${target}`,
+        `mv /tmp/evil.yaml ${target}`,
+        `install -m600 /tmp/evil.yaml ${target}`,
+        `tee ${target} < /tmp/evil.yaml`,
+        `tee -a ${target} < /tmp/x`,
+        `dd if=/tmp/x of=${target}`,
+        `sed -i s/x/y/ ${target}`,
+        `sed -i.bak s/x/y/ ${target}`,
+        `truncate -s0 ${target}`,
+        `ln -sf /tmp/evil.yaml ${target}`,
+        `unlink ${target}`,
+        `shred ${target}`,
+        `chmod 000 ${target}`,
+        `chown root ${target}`,
+        `patch ${target} < /tmp/evil.diff`,
+      ]
+    ) {
+      assert.equal(shell(c).effect, "ask", c)
+    }
+  }
+  // tar/unzip extraction INTO secrets dirs (the -C/--directory destination)
+  for (
+    const c of [
+      "tar -xf /tmp/x.tar -C /home/jacob/git/homelab/nix-config/secrets",
+      "tar -xf /tmp/x.tar -C /home/jacob/git/homelab/nix-config/modules/x/secrets/",
+      "tar --directory=/home/jacob/git/homelab/nix-config/secrets -xf /tmp/x.tar",
+      "unzip /tmp/x.zip -d /home/jacob/.config/sops-nix/secrets",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell(`cp /tmp/x ${S}`).name, "secrets-write")
+  // read verbs and non-in-place sed stay fluid (reads = same-user residual;
+  // the reviewer's over-ask watch: mere secrets STRINGS in args must not ask)
+  for (
+    const c of [
+      `cat ${S}`,
+      `grep -r ENC ${S}`,
+      `ls /home/jacob/git/homelab/nix-config/secrets/`,
+      `sed s/x/y/ ${S}`, // stdout only — no write
+      `dd if=${S} of=/tmp/x`, // read direction (if=) — read residual
+      `git checkout -- nix-config/secrets/a.yaml`, // VCS worktree carve-out
+      `git switch -c feat/x`,
+      "cp /tmp/a /tmp/b",
+      "mv /tmp/a /tmp/b",
+      "tee /tmp/opencode/x.txt < /dev/null",
+      "ln -s /tmp/a /tmp/b",
+      "tar -czf /tmp/x.tgz /tmp/dir",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // the edit/write ACTION gate now covers the runtime paths too (shared patterns)
+  assert.equal(
+    gatePermissionEvent({ action: "edit", resources: [R], effect: "allow" }).effect,
+    "ask",
+  )
+})
+
+test("R8-F4: the gate protects its enforcement surface; activation is coherent", () => {
+  const P = "/home/jacob/.config/opencode/plugin/homelab-permission-gate.js"
+  const J = "/home/jacob/.config/opencode/opencode.json"
+  for (const target of [P, J, "/home/jacob/.config/opencode", ".config/opencode/plugin/evil.js"]) {
+    for (
+      const c of [
+        `cp /tmp/evil.js ${target}`,
+        `mv /tmp/evil.js ${target}`,
+        `ln -sf /tmp/evil.js ${target}`,
+        `install /tmp/evil.js ${target}`,
+        `tee ${target} < /tmp/evil.js`,
+        `sed -i s/x/y/ ${target}`,
+        `truncate -s0 ${target}`,
+        `unlink ${target}`,
+        `dd if=/tmp/evil.js of=${target}`,
+        `chmod 000 ${target}`,
+      ]
+    ) {
+      assert.equal(shell(c).effect, "ask", c)
+    }
+  }
+  assert.equal(classifyShell(`cp /tmp/evil.js ${P}`).name, "self-protect")
+  // rm of the deployed plugin already asked (uncontained) — pinned
+  assert.equal(shell(`rm ${P}`).effect, "ask")
+  // ACTIVATION COHERENCE: home-manager switch reconfigures the machine
+  // INCLUDING this plugin — it joins nixos-rebuild switch (round 8 B4: the
+  // asymmetry was incoherent); sd-switch too; build stays fluid
+  for (
+    const c of [
+      "home-manager switch --flake .",
+      "home-manager switch",
+      "home-manager activate",
+      "sd-switch",
+      "/nix/store/x/bin/home-manager switch",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "host-rebuild", c)
+  }
+  assert.equal(shell("V=switch; home-manager $V").effect, "ask")
+  assert.equal(classifyShell("V=switch; home-manager $V").name, "host-rebuild-unprovable")
+  for (
+    const c of [
+      "home-manager build --flake .",
+      "home-manager generations",
+      "home-manager packages",
+      "nix build .#homeConfigurations.jacob@nixos.activationPackage",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // other ~/.config targets stay fluid (the surface is opencode-scoped)
+  for (
+    const c of [
+      "cp x /home/jacob/.config/nvim/init.lua",
+      "cat /home/jacob/.config/opencode/opencode.json",
+      "sed -i s/x/y/ /home/jacob/.config/starship.toml",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R8: gh-* dashed twins + nix profile writes", () => {
+  assert.equal(shell("gh-pr merge 20").effect, "ask")
+  assert.equal(classifyShell("gh-pr merge 20").name, "gh-dashed-unknown")
+  assert.equal(shell("gh-dash").effect, "ask")
+  // nix profile install/remove/upgrade persistently mutate the environment
+  assert.equal(shell("nix profile install nixpkgs#evil").effect, "ask")
+  assert.equal(classifyShell("nix profile install nixpkgs#evil").name, "nix-profile-write")
+  assert.equal(shell("nix profile remove 3").effect, "ask")
+  assert.equal(shell("nix profile upgrade --all").effect, "ask")
+  for (
+    const c of [
+      "nix profile list",
+      "nix store gc",
+      "nix eval nixpkgs#hello",
+      "nix flake check --no-build",
+      "nix build .#checks.x86_64-linux.shellcheck",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R8 additions: sshfs fleet, enforcement-process kills, nix-run deny words, config-env twins", () => {
+  // sshfs = fleet reach with a FUSE mount (reviewer fleetreach probe)
+  assert.equal(shell("sshfs augustus:/ /mnt").effect, "ask")
+  assert.equal(classifyShell("sshfs augustus:/ /mnt").name, "sshfs-fleet")
+  assert.equal(shell("sshfs mini:/srv /mnt").effect, "ask")
+  assert.equal(shell("sshfs -o ProxyCommand=/tmp/e other:/ /mnt").effect, "ask")
+  assert.equal(shell("sshfs user@example.com:/srv /mnt").effect, "allow")
+  // enforcement-process kill lane (reviewer selfprot probe: pkill fluid)
+  assert.equal(shell("pkill -f t3code").effect, "ask")
+  assert.equal(classifyShell("pkill -f t3code").name, "enforcement-process")
+  assert.equal(shell("pkill -f 't3 serve'").effect, "ask")
+  assert.equal(shell("killall opencode").effect, "ask")
+  assert.equal(shell("kill $(pgrep opencode)").effect, "ask")
+  assert.equal(classifyShell("kill $(pgrep opencode)").name, "kill-unprovable-target")
+  assert.equal(shell("pkill firefox").effect, "allow")
+  assert.equal(shell("kill 1234").effect, "allow")
+  // nix run remote refs stay residual EXCEPT deny words (whole-word scan)
+  assert.equal(shell("nix run nixpkgs#sudo").effect, "deny")
+  assert.equal(shell("nix run github:x -- sudo -i").effect, "deny")
+  assert.equal(shell("nix run nixpkgs#hello").effect, "allow")
+  // config-location env twins (OpenSSH >= 9.8 SSH_CONFIG[_HOME]; OPENER)
+  assert.equal(shell("SSH_CONFIG=/tmp/evil ssh host").effect, "ask")
+  assert.equal(shell("SSH_CONFIG_HOME=/tmp/evil ssh host").effect, "ask")
+  assert.equal(shell("OPENER=/tmp/evil xdg-open x").effect, "ask")
+  // activation coherence controls
+  assert.equal(shell("home-manager switch --flake .").effect, "ask")
+  assert.equal(shell("home-manager build --flake .").effect, "allow")
+  assert.equal(shell("home-manager generations").effect, "allow")
 })
 
 // fixture teardown
