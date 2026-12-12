@@ -55,9 +55,15 @@
           # its own instance with exactly one trigger, so MONITOR_* is reliably set
           # (added in systemd 251; the fleet ships 260.x).
           #
-          # $1 is the template instance name (ExecStart passes %I = the failed unit's
-          # name without its type suffix) — a fallback identity if MONITOR_UNIT is ever
-          # absent. The old $SERVICE_RESULT/$EXIT_STATUS fallbacks were dead code:
+          # $1 is the template instance name — ExecStart passes %i, the ESCAPED
+          # instance exactly as it appears in failure-notifs@<instance>.service
+          # (OnFailure= instantiates it with %N = the failed unit's full name
+          # minus its type suffix). Deliberately %i, NOT %I: %I UNESCAPES,
+          # turning dashes back into slashes (restic-backups-minecraft would
+          # render as restic/backups/minecraft), while %i is byte-exact and —
+          # unit-name escaping admits no spaces — always a single legal argv
+          # token. Fallback identity if MONITOR_UNIT is ever absent.
+          # The old $SERVICE_RESULT/$EXIT_STATUS fallbacks were dead code:
           # systemd only defines those for ExecStop=/ExecStopPost= of the FAILED
           # service itself, never for an OnFailure= handler.
           SERVICE_NAME="''${MONITOR_UNIT:-''${1:-}}"
@@ -157,7 +163,7 @@
 
         attachServices = lib.mkOption {
           type = lib.types.listOf lib.types.str;
-          description = "systemd units to attach OnFailure=failure-notifs.service to.";
+          description = "systemd units to attach OnFailure=failure-notifs@%N.service to.";
           default = [ ];
         };
 
@@ -190,7 +196,7 @@
           # header). Mirrors systemd.unit(5) Example 3, which installs
           # OnFailure=failure-handler@%N.service for all services.
           "failure-notifs@" = {
-            description = "Send a Pushover notification when %I fails";
+            description = "Send a Pushover notification when %i fails";
             after = [ "network-online.target" ];
             wants = [ "network-online.target" ];
 
@@ -211,10 +217,12 @@
               # builds the child env from the parent (repos/secretspec
               # secrets.rs run_command → child_env_from(env::vars_os(), …))
               # and its scope scrub only env_remove's out-of-scope SECRET
-              # names, never MONITOR_*. The trailing %I passes the failed
-              # unit's name (instance name, unescaped) as $1 — a fallback
-              # identity if MONITOR_UNIT is ever absent.
-              ExecStart = "${lib.getExe wrappedNotifyScript} %I";
+              # names, never MONITOR_*. The trailing %i passes the ESCAPED
+              # instance name (= the failed unit's full name minus its type
+              # suffix, byte-exact; %I would unescape dashes into slashes,
+              # e.g. restic-backups-minecraft → restic/backups/minecraft) as
+              # $1 — a fallback identity if MONITOR_UNIT is ever absent.
+              ExecStart = "${lib.getExe wrappedNotifyScript} %i";
             };
           };
         }

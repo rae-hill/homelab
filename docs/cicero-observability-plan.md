@@ -17,7 +17,7 @@ Run Alloy (log shipping) and Prometheus node_exporter (metrics) on Cicero, sendi
 - **Caddy on Cicero must use port 8443** for HTTPS instead of the default 443
 - **Client certificates** for mTLS will be obtained via NixOS ACME (`security.acme.certs`) from the local step-ca instance using the `http` provisioner (http-01 challenge)
 - Step-ca's default template includes both `serverAuth` and `clientAuth` EKU, so ACME-issued certs are valid for mTLS client presentation
-- **No failure-notifs on Cicero** — Grafana alerting (via Apprise) covers failure monitoring
+- **Failure-notifs on Cicero** (superseded 2026-12): cicero now runs the fleet failure-notifs module, paging Pushover directly on systemd unit failures (step-ca, alloy, caddy, tailscaled); Grafana alerting covers metric-level failures
 
 ## Architecture
 
@@ -435,7 +435,7 @@ in
 - **Port 80 for ACME challenges**: Caddy listens on port 80 (HTTP) to serve http-01 ACME challenges. Step-ca (on the same host) connects to `http://cicero-metrics.plato-splunk.media:80/.well-known/acme-challenge/...` to validate.
 - **Short-lived certs (48h default, auto-renewed)**: The `http` provisioner has `defaultTLSCertDuration = "48h"`. NixOS ACME renews automatically before expiry.
 - **Cert group = caddy**: Caddy and Alloy both need to read the cert. Alloy gets access via `SupplementaryGroups = ["caddy"]`.
-- **No failure-notifs**: Grafana alerting (via Apprise webhook) replaces the need for per-host failure-notifs on Cicero.
+- **Failure-notifs (superseded 2026-12)**: the original "no failure-notifs on Cicero" decision — Grafana alerting via the since-removed Apprise webhook — no longer holds: cicero now runs the fleet failure-notifs module (Pushover, template handler `failure-notifs@%N.service`) covering step-ca, alloy, caddy, and tailscaled.
 
 ---
 
