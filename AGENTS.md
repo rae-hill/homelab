@@ -256,29 +256,42 @@ process), `git branch -f/-D`, `git checkout -B` / `git switch -C`, `git update-r
 `symbolic-ref`, `git worktree remove`, git config injection (`-c` is ALLOWLIST-gated: only
 user.name/user.email/commit.gpgsign/gpg.format pass — alias.*, include.path, core.fsmonitor,
 core.sshCommand, diff.external et al. ask; `git config` WRITE forms ask; `--config-env`,
-`GIT_CONFIG_*` env ask), `gh` (READ-MAP gated: known read-only subcommand/verb pairs fluid,
-every other verb AND every unknown subcommand ask — `gh alias set`+`gh zz` was a proven
-deny-lane; after `-R/--repo` global-flag stripping), `rm` (UNLESS **every resource in the
-event** is a scoped rm whose path arguments AND redirect targets PROVABLY sit under the
-sanctioned dirs `/tmp`, `/var/tmp`, the agent worktree dirs, or the repo checkouts — the one
-sanctioned auto-allow; fail-closed: expansions/globs, inexact escapes, symlink components,
-checkout roots, worktree umbrellas and the bases themselves always ask; owner decision
-2026-12-11b), ANY write-redirect target outside sinks/sanctioned dirs on ANY otherwise-fluid
-command (`cat x > ~/.bashrc` → ask; redirect-target containment), `deploy`/`morph`/`deploy.sh`/
-`manual-release.sh`/`nix run .#deploy*`, `npm|yarn|pnpm publish`, `nixos-rebuild …
-switch|test|boot`, `darwin-rebuild`, `remote-build-*`, `systemctl start|stop|restart …t3code…`,
-`ssh` to fleet hosts, `webfetch`, edits to `nix-config/**/secrets/**` + `.sops.yaml`, ANY
-unprovable command word OR decision-carrying argument (`$CMD`, `${x:-…}`, `{a,b}`, `git $A`,
-`ssh $H`, `nixos-rebuild $V` — never allow; `eval` payloads are word-scanned + re-classified);
-**DENY**: `sops`, `sudo`/`sudoedit`/`pkexec`/`doas` (never downgraded — detection covers every
-single-command spelling probed by three review-battery rounds: quotes/escapes/byte-exact
-ANSI-C, the full precommand family with COMPLETE flag specs incl. clusters and `env -S`
-payload splicing — out-of-spec flags fail closed — redirects (`&>`, `2>`, leading/trailing),
-assignments, absolute paths; whole-word scan catches deny names inside unprovable command
-words). Documented residuals (§3 of the runbook): `git rebase` (owner-accepted), executor
-STRING payloads (`bash -c`, interpreters, `xargs`, `nix develop -c`, `nix run nixpkgs#…`), ssh
-by IP/config-alias, cron/at, `git <alias>` against a pre-existing alias (every setup vector
-now gated). In unattended contexts an escalated ask becomes deny
+`GIT_CONFIG_*` env ask; `--exec-path[=DIR]` asks — external-subcommand hijack), `gh` (READ-MAP
+gated: known read-only subcommand/verb pairs fluid, every other verb AND every unknown
+subcommand ask — `gh alias set`+`gh zz` was a proven deny-lane; after `-R/--repo` global-flag
+stripping), `rm` (UNLESS **every resource in the event** is a scoped rm whose path arguments
+AND redirect targets PROVABLY sit under the sanctioned dirs `/tmp`, `/var/tmp`, the agent
+worktree dirs, or the repo checkouts — the one sanctioned auto-allow; fail-closed:
+expansions/globs, inexact escapes, symlink components, checkout roots, worktree umbrellas and
+the bases themselves always ask; owner decision 2026-12-11b), ANY write-redirect target
+outside sinks/sanctioned dirs on ANY otherwise-fluid command (`cat x > ~/.bashrc` → ask;
+redirect-target containment), EXECUTOR ASSIGNMENTS (`GIT_SSH_COMMAND`, `GIT_PAGER/EDITOR/
+EXTERNAL_DIFF/ASKPASS/EXEC_PATH/PROXY_COMMAND`, `*_EDITOR/*_PAGER/*_VISUAL` — ask even for
+plain values; ANY assignment with a non-plain-scalar value — spaces, `$`, backtick, backslash,
+leading `~` — asks; bare scalars like `A=1 git status` stay fluid), PACKAGE-RUNNER payloads
+(`npx`/`corepack`/`bunx`/`pnpx` absorbed as precommands; `npm exec/x`, `yarn dlx/exec`,
+`pnpm dlx/exec/x`, `bun x` re-classify the payload — `npx sudo -i` DENIES, `npx npm publish`
+asks), `deploy`/`morph`/`deploy.sh`/`manual-release.sh`/`nix run <ANY-ref>#deploy*|
+#remote-build*` (+ unknown `nix` flags and local/unknown `nix run` ref shapes ask; remote
+non-deploy refs stay residual), `npm|yarn|pnpm publish`, `nixos-rebuild … switch|test|boot`,
+`darwin-rebuild`, `remote-build-*`, `systemctl start|stop|restart …t3code…`, `ssh` to fleet
+hosts, `webfetch`, edits to `nix-config/**/secrets/**` + `.sops.yaml`, ANY unprovable command
+word OR decision-carrying argument (`$CMD`, `${x:-…}`, `{a,b}`, `git $A`, `ssh $H`,
+`nixos-rebuild $V` — never allow; `eval` and `-c`-style string payloads are word-scanned +
+re-classified); **DENY**: `sops`, `sudo`/`sudoedit`/`pkexec`/`doas` (never downgraded —
+detection covers every single-command spelling probed by FOUR review-battery rounds —
+**bounded by the documented residual set, not unlimited**: quotes/escapes/byte-exact ANSI-C,
+the full precommand family incl. package runners with COMPLETE flag specs, clusters and
+`env -S` payload splicing — out-of-spec flags and GNU-escape payloads fail closed (the
+sanitized word-scan recovers `env -S '\_sudo …'` to DENY) — redirects (`&>`, `2>`,
+leading/trailing), assignments, absolute paths; whole-word scan catches deny names inside
+unprovable command words). Documented residuals (§3 of the runbook, EXACT list): `git rebase`
+(owner-accepted), executor STRING payloads (`bash -c`, interpreters, `xargs`, `nix
+develop/shell -c`, `nix run <remote ref>` non-deploy attrs), arbitrary runner packages
+(`npx cowsay` — like any ungated command name), ssh by IP/config-alias + remote exec, cron/at,
+config redirection (`git -C`/`--git-dir` load a target repo's config — kept fluid by design,
+every setup vector gated), `git <alias>` against a pre-existing alias, and the scanner's
+quote-blind `>` mangling (fail-closed ask). In unattended contexts an escalated ask becomes deny
 (fail-closed). Runbook, canary suite, savedRules caveat: `docs/permission-gates.md`.
 
 If an action is asked/denied, surface it to the user — do not try to route around it.
