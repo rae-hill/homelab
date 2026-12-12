@@ -282,3 +282,57 @@
   zero-intermediate-dir form + `write` action, residual wrapper class fully
   documented. Unit suite 18 → 32 tests (incl. real-symlink + checkout-root
   fixtures); all green.
+- **PR #20 review round 2 (2026-12-11, deepseek-v4.1-flash owner-authorized
+  substitute): REQUEST_CHANGES → fixed.** Round 1 verified the spellings it
+  was taught; round 2's fresh batteries (`/tmp/opencode/pr20-r2/`:
+  battery2 = 83 cases/13 flagged, final-evidence = 33 focused/33 flagged)
+  found the bypass CLASS — the normalizer absorbed what it knew and passed
+  everything else through. All six blockers fixed on-branch: battery2
+  **13 → 1** (the 1 = N4z, scanner-opaque unbalanced-quote → runtime
+  tool-error, fail-closed ABOVE the plugin layer), final-evidence
+  **33 → 0** under-gates, round-1 battery UNCHANGED at its 3 annotated
+  deviations. **(F1)** full transparent-precommand family absorbed WITH
+  flags (nice/nohup/timeout/setsid/stdbuf/time/coproc/ionice/chrt/taskset/
+  watch, `command -p`, `exec -a`, `env -S`/`--split-string` payloads
+  tokenized+SPLICED recursively), leading redirect groups skipped
+  (`> /dev/null sudo`, `2>/dev/null sops`), ANSI-C decoding made bash-EXACT
+  (`\xHH`/`\NNN`/`\uHHHH`/`\UHHHHHHHH`/`\cX`; unknown/NUL/surrogate →
+  inexact → fail closed), backslash-newline line continuations join words
+  (`su\<nl>do` ≡ sudo); belt-and-braces: an UNPROVABLE command word (`$CMD`,
+  `${x:-sudo}`, `{sudo,-i}`, inexact decode, unbalanced quotes) never
+  allows — whole-word scan → DENY name = deny, gated name = ask, else ask.
+  DENY contract at the plugin header made TRUE (detected deny is
+  undowngradable; detection covers every single-command spelling). `eval`
+  is SCANNED by the portable scanner (verified — not opaque): payload word
+  scan + bounded re-classification. `$S -i` → ask is the static maximum
+  (scanner DROPS the `S=sudo;` assignment resource — verified; when an
+  assignment DOES arrive in-event, `$NAME` resolves → deny, unit-tested).
+  **(F2)** rm ANSI-C misdecoding fail-OPEN fixed: exact decoding per bash
+  semantics + ANY inexact escape in a path token → ask (real-deletion
+  escapes `$'/tmp/\056\056/home/jacob/.ssh'` etc. now ask; the
+  exact-decode-into-repo-prefix case stays allowed per owner 2026-12-11b —
+  annotated). **(F3)** aggregate-laundering fixed: the scoped-rm downgrade
+  fires ONLY when EVERY resource in the event is a scoped rm —
+  `rm /tmp/x && chmod -R 000 /home/…` preserves the incoming effect; the
+  old test asserting the laundering replaced with the full matrix.
+  **(F4)** gh global flags stripped (`-R`/`--repo` space/=/attached;
+  unknown leading global flag → ask). **(F5)** git alias laundering gated:
+  `-c alias.*` (all forms incl. short-attached `-calias.p=push`),
+  `git config alias.*`, `--config-env`, `GIT_CONFIG_*` assignment prefixes
+  → ask; bare `git p` against a pre-existing alias documented as the static
+  gap (setup step is the gate). **(F6)** `deploy.sh` + `manual-release.sh`
+  basenames join the deploy class (any path/sh-prefix spelling);
+  remote-build-* verified (devshell store binaries, already matched).
+  **(Nits)** `pkexec`/`doas` join DENY; dead `--` branch removed in the
+  absorption rewrite. **(Docs honesty, F7)** runbook §4 "zero imports"
+  corrected (single `node:fs` import), §3 absorption claims re-verified
+  against the new code, §5 savedRules `git -c *` row updated with alias
+  gating, AGENTS.md class summary refreshed + "spelling variants can't slip
+  through" replaced with the precise detection-boundary statement.
+  Unit suite 32 → 43 tests (19-spelling deny table, escape matrix, gh/git
+  alias/deploy.sh forms, redirect prefixes, eval, laundering matrix,
+  over-ask guards); all green host + nix sandbox. Annotated round-2
+  deviations (batteries NOT edited; runbook §3 "Battery deviations"): N4z
+  (scanner-opaque artifact), `$S -i` ask-not-deny (physics), F2
+  exact-decode-into-repo allow (owner policy), `git p` (static gap) — the
+  last two flagged for owner visibility. Canary §6 untouched.
