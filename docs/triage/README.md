@@ -640,3 +640,111 @@
   PERL5LIB/RUBYLIB scalars + GIT_DIR/GIT_WORK_TREE fluid twins, tag
   force/delete + six benign tag forms, cargo/gh-repo-clone/request-pull/
   find-no-exec controls). Canary §6 untouched. NO push (worker lane).
+- **PR #20 review round 7 (2026-12-12, R8 ship-decision pass against the
+  round-6 blob): DO NOT SHIP → fixed.** Round-6 criteria 1/2/4/5 had
+  PASSED; the ship-decision pass found THREE execution-proven
+  plugin-visible holes + TWO regressions round 6 itself introduced — all
+  UNGATED TWINS of classes already gated (parseable, in-class, NOT covered
+  by the unparsed-payload residual defense). Round-7 principle (task
+  text): "Every gate you have built has twin spellings; close the
+  FAMILY." All fixes are family-closing rules, not instance patches.
+  **(BLOCKER 1) DASHED GIT BUILTINS**: `/nix/store/…/libexec/git-core/
+  git-push` REALLY PUSHED (branch created + force fast-forward on a
+  fixture remote), and a full arbitrary-hook chain ran with ZERO asks:
+  `ls` the store path → `git-config --global core.hooksPath /tmp/hooks` →
+  fluid `git checkout -b` executes the planted hook (marker
+  ARBITRARY-HOOK-EXECUTED); also `git-config --global alias.p 'push
+  --force'` + fluid `git p` = forced update. Fix: ANY `git-*` command word
+  (post-basename) is rewritten to its spaced equivalent and classified by
+  the FULL git pipeline (tokens NOT mutated — redirect scan stays
+  aligned); UNKNOWN dashed names ask fail-closed. Repo
+  scripts/husky/devshell checked: ZERO direct dashed invocations → zero
+  repo-fluidity cost; no git-lfs/git-flow in the repo. Known benign dashed
+  forms (`git-status`, `git-log`, `git-config --get …`) stay fluid —
+  equivalence in both directions for every KNOWN name.
+  **(BLOCKER 2)** `git submodule--helper foreach '<cmd>'` (the plumbing
+  `submodule foreach` itself calls; execution-proven `id -u` → 1000 via
+  sh -c per submodule) gates in ANY form, payload word-scanned exactly
+  like its `foreach` twin (deny words DENY, else ask); the dashed twin
+  `git-submodule--helper` arrives via the BLOCKER-1 rewrite.
+  **(BLOCKER 3) EXECUTOR-SELECTION FLAGS across the ssh family** (all
+  execution-proven): `scp -S`/`sftp -S` (NAME the transport program; fake
+  ssh RAN), `ssh/scp/sftp -F <configfile>` + `-o Include=` (config-file
+  indirection — can carry ProxyCommand; `ssh -G` verified both are
+  honored), `-o KnownHostsCommand=` (local exec), `ssh -I <pkcs11.so>`
+  (dlopen — self-audit twin), `rsync -e<ATTACHED>` (the round-6 regex
+  `/^-[a-zA-Z]*e[a-zA-Z]*$/` could NOT match `-e/tmp/evil` — slash
+  outside the class — contradicting its own doc claim; fixed to
+  `/^-[a-zA-Z]*e/` catching separated/attached/clustered `-ave` forms,
+  regex+doc realigned), `rsync --rsync-path[=]` — ALL ask regardless of
+  host/target, every flag spelling (separated/attached/clustered). `sftp`
+  gained its own branch (exec options, -S, -F, fleet hosts, unprovable
+  hosts).
+  **(R1 REGRESSION, OVERTURNED)** the round-6 `gh repo clone` → read-set
+  judgment call was RULED A REGRESSION: clone executes repo hooks (same
+  capability class as --template) and `gh repo clone a/b -- <flags>`
+  forwards its tail into git clone UNEXAMINED (captured argv proves
+  --template=/--upload-pack=/-u pass through) — 6 ask→allow rows.
+  "clone" removed from the gh read set; ask restored (`gh-write`);
+  r7-gh-delta now reports 0 ask→allow regressions. `cargo publish` stays
+  gated; `git remote set-url` stays fluid — re-verified under dashed
+  `git-remote`: set-url alone cannot publish (every publish VERB gates in
+  both spellings), and `set-url; git push` aggregate asks.
+  **(R2 REGRESSION)** `--`-forwarded exec flags: resolved on the gh side
+  by the R1 revert; git side VERIFIED already-gated — the exec-flag scan
+  covers ALL tokens including post-`--` ones (tests pin `git clone --
+  --upload-pack=…`, `git fetch -- --upload-pack=…` → ask).
+  **(Non-blocking requested)** `trap -l`/`-p`/`--help` fluid IN CODE
+  (round-6 code contradicted doc over-ask item (9)'s own claim —
+  self-declared bug, fixed); `git --exec-path` bare-verb ask REGISTERED
+  (over-ask direction 13).
+  **(TWIN-SPELLING SELF-AUDIT — headline deliverable)** fresh
+  worker-authored battery (`twin-audit.mjs`, 311 rows): EVERY gated class
+  × the checklist axes (dashed builtin / internal helper / absolute store
+  path / separated-attached-clustered flags / `--` forwarding /
+  config-file indirection / env twins / runner absorption / case /
+  quotes) + fluid controls both directions — **311/311, 0 fail**.
+  Self-found holes FIXED THIS ROUND: (a) write-redirect into
+  `nix-config/**/secrets/**`/`.sops.yaml` was allowed via the repo-
+  checkout containment (twin of the edit/write-action secrets gate) →
+  secrets targets are NEVER contained; (b) `rm` of secrets paths rode the
+  same scoped allow (reviewer r7-inert invariant agrees: want=ask) →
+  secrets paths make rm unscoped; (c) SPACED server plumbing (`git
+  daemon`, `git receive-pack` — reviewer D-rows E1/E2) was fluid while
+  the dashed twins asked → `git-server-plumbing` gates BOTH spellings;
+  (d) `git interpret-trailers --trailer-command=` + `ext::` transport
+  URLs join `git-exec-flag` (F3); (e) `SSH_AUTH_SOCK` (reviewer r7-fresh
+  F6i HARD under-gate — a fake agent socket mediates every key operation
+  and touch-gated signature), `BROWSER`, `GIT_ALLOW_PROTOCOL`,
+  `GIT_PROTOCOL_FROM_USER` join the state-executor list. Judgment calls
+  (disclosed): reviewer F6d/F6g "?" rows resolved to the STRICTER side
+  per their own consolidated final-battery G2/G3 expectations; F6a
+  `PYTHONINSPECT` NOT gated (bare `python3 x.py` is already the
+  documented interpreter residual — gating the mode flag closes no
+  capability; documented).
+  **(Docs)** TWIN-SPELLING CHECKLIST added as a permanent runbook
+  section (9 axes); the "every alias/injection SETUP vector is gated"
+  bound RE-VERIFIED TRUE (dashed git-config falsified it pre-fix; closed);
+  residual section explicitly CONCEDES renamed/copied/SYMLINKED
+  executables (`cp git-push /tmp/mygit`, `ln -s … /tmp/gp` — reviewer
+  probes C8/C9/S1/S2, fairness-note items) and `systemd-run --user
+  --scope sudo -i` (F1/F2) + interpreter mode env vars (G1) — all inside
+  the same-user trust bound, not plugin-visible; over-ask registry grown
+  12 → 17 directions. AGENTS.md refreshed (SEVEN rounds). Fairness notes
+  NOT counted by the reviewer (bash -c/python -c/find -exec/docker run/
+  git svn) remain the in-class executor-string residual, untouched.
+  Tests: 71 → 79. R8 evidence kit re-run UNMODIFIED (import-path-only
+  copies where scripts hardcoded reviewer-dir absolutes — r7-gh-delta;
+  diff disclosed): r7-final-battery **blocking-class misses 23 → 0**
+  (D-class 10 → 5, all documented residuals), r7-verify **79 rows
+  FLAGS=0**, r7-fresh **hard under-gates 1 → 0**, r7-inert **0 FAIL**,
+  r7-fluidity50 **80/80 allow, over-ask=0**, r7-blocker C1-C7/E1-E9 all
+  gated; ALL preserved batteries byte-identical to their round-6 pins
+  (adversarial 3-with/6-without `/tmp/link`, battery2 1, battery3 35/35,
+  claims 31/0, fluid 38/38, last-probes 6/6, …) EXCEPT two DISCLOSED
+  deltas: r6-fresh1 P7 `gh repo clone` allow→ask (the INSTRUCTED R1
+  overturn) and assign-probe (reviewer's r7 log ran with a MISSING r4
+  fixture — `cd: … No such file or directory`; fixture restored, the
+  RAN-marker proof reproduces, classification rows identical). Shed rows
+  flip allow→ask per the instructed rm-secrets gate. Canary §6
+  untouched. NO push (worker lane).
