@@ -168,7 +168,17 @@
 // --node-arg payload flags (out-of-spec → fail closed), A4 declaration
 // commands (export/declare/typeset/readonly/local) + zero-token assignment
 // resources are state, not inert, A5 PATH & state-executor names ask even
-// for plain-scalar values.
+// for plain-scalar values. Round 6 closed the R7 frontier instances: BL1
+// publish plumbing (git send-pack/http-push — send-pack REALLY PUSHED,
+// reviewer-verified), BL2 git submodule foreach (payload word-scan), BL3
+// trap '<payload>' (deferred execution, payload word-scan), BL4 ssh/scp -o
+// ProxyCommand/LocalCommand/PermitLocalCommand (local exec, host-
+// independent), M1 HOME/XDG_CONFIG_HOME/XDG_CONFIG_DIRS config redirection
+// (planted ~/.gitconfig alias executed — reviewer-verified), M2 scp/rsync
+// fleet-host specs + rsync -e/--rsh executor, M3 git tag -f/-d gated +
+// residual list rewritten CLASS-based (never "exact enumeration" again),
+// M4 LD_LIBRARY_PATH/PYTHONPATH/PERL5LIB/RUBYLIB added to the executor
+// names.
 //
 // THE BOUNDED FRONTIER (round 5 B1 — NOT plugin-fixable, documented
 // residual): the deployed runtime DROPS declaration statements BEFORE
@@ -195,7 +205,7 @@
 // detected on ANY resource of an event, the event returns deny over ANY
 // incoming effect and no downgrade path can reach it (the deny scan runs
 // first; the downgrade requires every resource to be a scoped rm).
-// Detection covers every single-command spelling probed by FIVE rounds of
+// Detection covers every single-command spelling probed by SIX rounds of
 // review batteries — bounded by the documented residuals, NOT unlimited:
 // quotes/escapes/ANSI-C (byte-exact), the precommand family (incl. package
 // runners npx/corepack/bunx/pnpx) with complete flag specs + fail-closed
@@ -1035,7 +1045,7 @@ export function stripGhGlobalOptsTokens(tokens) {
 const GH_READ_MAP = new Map([
   ["pr", new Set(["view", "list", "diff", "checks", "status"])],
   ["issue", new Set(["view", "list"])],
-  ["repo", new Set(["view", "list"])],
+  ["repo", new Set(["view", "list", "clone"])],
   ["run", new Set(["view", "list", "watch"])],
   ["workflow", new Set(["view", "list"])],
   ["release", new Set(["view", "list"])],
@@ -1084,8 +1094,11 @@ const GATED_WORD_RE = new RegExp(
 // flag variants by construction (e.g. "git push" matches --force,
 // --force-with-lease, -f, --delete alike).
 export const SHELL_ASK_CLASSES = [
-  // publish: branch pushes (all force variants explicitly included)
-  { name: "git-push", re: /^git\s+push(?:\s|$)/ },
+  // publish: branch pushes (all force variants explicitly included) +
+  // the plumbing equivalents (round 6 BL1): `git send-pack` IS the push
+  // transport (reviewer-verified: really pushed, --force fast-forwarded a
+  // fixture remote) and `git http-push` is the dumb-HTTP push.
+  { name: "git-push", re: /^git\s+(?:push|send-pack|http-push)(?:\s|$)/ },
   // git reset in ANY form (--hard/--soft/--mixed/bare) — owner decision
   // 2026-12-11b: "could mess up another agent's git process".
   { name: "git-reset", re: /^git\s+reset(?:\s|$)/ },
@@ -1113,7 +1126,7 @@ export const SHELL_ASK_CLASSES = [
   // npm registry publish lane (round 3 seam 3e — documented deploy-class at
   // runbook §3 since round 1, enforcement lands now). Covers `npm publish`,
   // `yarn publish`, `yarn workspace <ws> npm publish --staged`, `pnpm publish`.
-  { name: "package-publish", re: /^(?:npm|yarn|pnpm)(?:\s+\S+)*\s+publish(?:\s|$)/ },
+  { name: "package-publish", re: /^(?:npm|yarn|pnpm|cargo)(?:\s+\S+)*\s+publish(?:\s|$)/ },
   // the T3 service itself (a restart kills every live thread's server)
   { name: "t3code-service", re: /^systemctl\s.*\b(?:start|stop|restart)\b.*t3code/ },
 ]
@@ -1123,6 +1136,36 @@ export const SHELL_ASK_CLASSES = [
 // service-registry.nix — update here if the fleet changes). Host matching is
 // case-insensitive (DNS semantics).
 const SSH_FLEET_RE = /\b(?:augustus|cicero|praeconinus|aedilis|mini|nixos)\b/
+
+// ssh -o exec options (round 6 BL4): these option names make ssh EXECUTE a
+// program LOCALLY — ProxyCommand (every connection), LocalCommand (after
+// successful session, with PermitLocalCommand). Matched in every -o
+// spelling: separated (`-o ProxyCommand=…`), attached (`-oProxyCommand=…`),
+// quoted value token (`-o "ProxyCommand=…"` decodes to `ProxyCommand=…`),
+// and the separated key/value shape (`-o ProxyCommand '<cmd>'`).
+const SSH_EXEC_OPTION_RE = /^(?:ProxyCommand|LocalCommand|PermitLocalCommand)(?:[=\s]|$)/i
+function sshHasExecOption(tokens) {
+  for (let k = 1; k < tokens.length; k++) {
+    const t = tokens[k]
+    if (SSH_EXEC_OPTION_RE.test(t)) return true
+    if (t === "-o") {
+      const v = tokens[k + 1]
+      if (v !== undefined && SSH_EXEC_OPTION_RE.test(v)) return true
+    } else if (t.startsWith("-o") && t.length > 2 && SSH_EXEC_OPTION_RE.test(t.slice(2))) {
+      return true
+    }
+  }
+  return false
+}
+
+// Fleet host inside a remote spec token `[user@]host:…` (scp/rsync, round 6
+// M2). Host part matched bare or as FQDN prefix, case-insensitively.
+const REMOTE_SPEC_RE = /^(?:[^@:\s]+@)?([A-Za-z0-9._-]+):/
+function remoteSpecIsFleetHost(token) {
+  const m = REMOTE_SPEC_RE.exec(token)
+  if (m === null) return false
+  return SSH_FLEET_RE.test(m[1].toLowerCase())
+}
 
 // git config READ flags — `git config` WITHOUT one of these is a write form
 // (set/unset/add/--replace-all …) → ask (round 3 seam 3c: G9/G10 wrote
@@ -1385,7 +1428,7 @@ function collectWriteTargets(n) {
 // hijack, execution-proven by the reviewer). The runbook's "plain scalars
 // stay fluid" claim is scoped by this list (B3 correction).
 const EXECUTOR_ASSIGNMENT_RE =
-  /^(?:PATH|LD_PRELOAD|LD_AUDIT|BASH_ENV|ENV|NODE_OPTIONS|PYTHONSTARTUP|PERL5OPT|RUBYOPT|SSH_ASKPASS|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|CONFIG[0-9A-Z_]*)|(?:[A-Za-z0-9_]+_)?(?:EDITOR|PAGER|VISUAL))$/
+  /^(?:PATH|LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|BASH_ENV|ENV|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|SSH_ASKPASS|HOME|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|CONFIG[0-9A-Z_]*)|(?:[A-Za-z0-9_]+_)?(?:EDITOR|PAGER|VISUAL))$/
 const UNPROVABLE_ASSIGNMENT_VALUE_RE = /[\s$`\\]|^~/
 
 function classifyAssignments(assignments) {
@@ -1705,6 +1748,21 @@ export function classifyCommand(n, vars, depth) {
     return { kind: "ask", name: "source-script" }
   }
 
+  // `trap '<payload>' SIG…` (round 6 BL3): the payload is deferred shell
+  // code that WILL execute (EXIT/0 at shell exit, DEBUG PER COMMAND —
+  // reviewer marker-verified). Identical payload shape to eval → identical
+  // treatment: word-scan the payload, deny words DENY, else ask. Listing
+  // (bare `trap`) and removal (`trap - SIG…`, `trap '' SIG…` — nothing runs)
+  // stay fluid.
+  if (cmd === "trap") {
+    const args = n.tokens.slice(1)
+    if (args.length === 0) return null
+    if (args[0] === "-" || args[0] === "") return null
+    const d = DENY_WORD_RE.exec(args.join(" "))
+    if (d) return { kind: "deny", name: d[1] === "sudoedit" ? "sudo" : d[1] }
+    return { kind: "ask", name: "trap-payload" }
+  }
+
   if (cmd === "eval") {
     // The portable scanner SCANS eval (verified) — handle it here via the
     // string-payload classifier (deny/gated word scan, expansion → ask,
@@ -1761,6 +1819,25 @@ export function classifyCommand(n, vars, depth) {
       return { kind: "ask", name: "git-rebase-exec" }
     }
     if (sub === "bisect" && rest[1] === "run") return { kind: "ask", name: "git-bisect-run" }
+    if (sub === "submodule" && rest[1] === "foreach") {
+      // arbitrary shell per submodule (round 6 BL2, execution-proven with a
+      // real submodule: `foreach --recursive marker.sh` RAN; `foreach
+      // --recursive git push` would publish) — payload-cmd shape like
+      // bisect run: word-scan the payload, deny words DENY, else ask.
+      const payload = rest.slice(2).filter((t) => t !== "--recursive" && t !== "--quiet")
+      const d = DENY_WORD_RE.exec(payload.join(" "))
+      if (d) return { kind: "deny", name: d[1] === "sudoedit" ? "sudo" : d[1] }
+      return { kind: "ask", name: "git-submodule-foreach" }
+    }
+    if (
+      sub === "tag" && rest.slice(1).some((t) => /^--(?:force|delete)$/.test(t) || /^-[a-zA-Z]*[fd][a-zA-Z]*$/.test(t))
+    ) {
+      // round 6 M3 decision: tag -f (force-move a published ref) and -d
+      // (delete) are history-mutating — same rationale as branch -f/-D.
+      // Creation/annotation/listing/verification stay fluid; publishing tags
+      // rides the git-push gate.
+      return { kind: "ask", name: "git-tag-force-delete" }
+    }
     const joined = ["git", ...rest].join(" ")
     for (const c of SHELL_ASK_CLASSES) if (c.re.test(joined)) return { kind: "ask", name: c.name }
     return null
@@ -1793,12 +1870,41 @@ export function classifyCommand(n, vars, depth) {
   }
 
   if (cmd === "ssh") {
+    // -o exec options (round 6 BL4): ProxyCommand/LocalCommand name a
+    // program ssh EXECUTES locally (reviewer marker-verified);
+    // PermitLocalCommand enables the LocalCommand lane. Ask REGARDLESS of
+    // host — the execution is local, the fleet matcher never sees it.
+    if (sshHasExecOption(n.tokens)) return { kind: "ask", name: "ssh-exec-option" }
     // any unresolvable expansion → the host (or the remote command) is
     // unprovable → ask (seam 3a: `H=augustus; ssh $H`)
     if (n.tokens.slice(1).some((t) => HAS_EXPANSION_RE.test(t))) return { kind: "ask", name: "ssh-unprovable-host" }
     // DNS is case-insensitive → lowercase the whole command for host matching
     const joined = n.tokens.join(" ").toLowerCase()
     if (SSH_FLEET_RE.test(joined)) return { kind: "ask", name: "ssh-fleet" }
+    return null
+  }
+
+  if (cmd === "scp" || cmd === "rsync") {
+    // scp passes ssh's flags through (incl. -o ProxyCommand); rsync's
+    // -e/--rsh NAMES the remote-shell executor program (round 6 M2) —
+    // ask regardless of host.
+    if (sshHasExecOption(n.tokens)) return { kind: "ask", name: "ssh-exec-option" }
+    if (cmd === "rsync") {
+      for (let k = 1; k < n.tokens.length; k++) {
+        const t = n.tokens[k]
+        if (t === "-e" || t === "--rsh" || t.startsWith("--rsh=")) return { kind: "ask", name: "rsync-executor" }
+        if (/^-[a-zA-Z]*e[a-zA-Z]*$/.test(t)) return { kind: "ask", name: "rsync-executor" } // short cluster containing -e
+      }
+    }
+    // unprovable host in a remote spec ([user@]$HOST:/path)
+    if (n.tokens.slice(1).some((t) => t.includes(":") && HAS_EXPANSION_RE.test(t))) {
+      return { kind: "ask", name: cmd === "scp" ? "scp-unprovable-host" : "rsync-unprovable-host" }
+    }
+    // fleet hosts in [user@]host:path remote specs (bare or FQDN form)
+    for (const t of n.tokens.slice(1)) {
+      if (t.startsWith("-")) continue
+      if (remoteSpecIsFleetHost(t)) return { kind: "ask", name: cmd === "scp" ? "scp-fleet" : "rsync-fleet" }
+    }
     return null
   }
 

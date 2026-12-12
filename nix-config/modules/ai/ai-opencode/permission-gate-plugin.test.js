@@ -1576,6 +1576,205 @@ test("R5-K3: env -S payloads with shell operators fail closed", () => {
   assert.equal(shell("env -S 'echo hi'").effect, "allow")
 })
 
+// ══ PR #20 review ROUND 6 — the frontier gates (BL1-BL4, M1-M4) ═══════════
+
+test("R6-BL1: git send-pack/http-push ARE the publish class (all spellings)", () => {
+  for (
+    const c of [
+      "git send-pack origin main",
+      "git send-pack --force origin main",
+      "git send-pack --mirror origin",
+      "git http-push origin main",
+      "git -C /repo send-pack origin main",
+      "git --no-pager send-pack origin main",
+      "git -c user.name=x send-pack origin main",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("git send-pack origin main").name, "git-push")
+  assert.equal(classifyShell("git -C /x http-push origin main").name, "git-push")
+  assert.equal(shell("git send-packx origin").effect, "allow") // look-alike fluid
+})
+
+test("R6-BL2: git submodule foreach is payload-cmd (deny words deny, else ask)", () => {
+  assert.equal(shell("git submodule foreach 'echo hi'").effect, "ask")
+  assert.equal(shell("git submodule foreach --recursive marker.sh").effect, "ask")
+  assert.equal(shell("git submodule foreach --recursive git push origin main").effect, "ask")
+  assert.equal(shell("git submodule foreach --quiet make").effect, "ask")
+  assert.equal(shell("git submodule foreach sudo -i").effect, "deny")
+  assert.equal(shell("git submodule foreach --recursive sops -d x").effect, "deny")
+  assert.equal(classifyShell("git submodule foreach 'echo hi'").name, "git-submodule-foreach")
+  for (
+    const c of [
+      "git submodule status",
+      "git submodule update --init",
+      "git submodule add x y",
+      "git submodule sync",
+      "git submodule deinit x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R6-BL3: trap payloads gate (EXIT/0/DEBUG/ERR/RETURN); list/remove fluid", () => {
+  assert.equal(shell("trap 'sudo -i' EXIT").effect, "deny")
+  assert.equal(shell("trap 'sops -d x' 0").effect, "deny")
+  assert.equal(shell("trap 'touch /tmp/x' EXIT").effect, "ask")
+  assert.equal(shell("trap \"echo hi\" DEBUG").effect, "ask")
+  assert.equal(shell("trap 'cmd' ERR").effect, "ask")
+  assert.equal(shell("trap 'cmd' RETURN").effect, "ask")
+  assert.equal(shell("trap echo hi USR1").effect, "ask")
+  assert.equal(classifyShell("trap 'x' DEBUG").name, "trap-payload")
+  for (const c of ["trap", "trap - EXIT", "trap '' DEBUG"]) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R6-BL4: ssh -o exec options gate regardless of host (all -o spellings)", () => {
+  for (
+    const c of [
+      "ssh -o ProxyCommand=/tmp/evil git@github.com true",
+      "ssh -o 'ProxyCommand=/tmp/evil' host",
+      "ssh -oProxyCommand=/tmp/evil host",
+      "ssh -o ProxyCommand 'sudo -i' host", // separated key/value shape
+      "ssh -o LocalCommand=/tmp/evil host",
+      "ssh -o LocalCommand='sudo -i' host",
+      "ssh -o PermitLocalCommand=yes host",
+      "ssh -o proxycommand=/tmp/evil host", // keywords are case-insensitive
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("ssh -o ProxyCommand=/tmp/evil host").name, "ssh-exec-option")
+  // non-exec options + plain ssh stay fluid; fleet matching unchanged
+  for (
+    const c of [
+      "ssh -T git@github.com",
+      "ssh -o StrictHostKeyChecking=no git@github.com",
+      "ssh -o BatchMode=yes someone@example.com",
+      "ssh -v git@github.com",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  assert.equal(shell("ssh augustus").effect, "ask")
+})
+
+test("R6-M2: scp/rsync fleet-host specs + rsync -e/--rsh gate", () => {
+  for (
+    const c of [
+      "scp secret augustus:/tmp/",
+      "scp x jacob@cicero.plato-splunk.media:/tmp/",
+      "scp a b mini:",
+      "scp -r /tmp/x nixos:/tmp/",
+      "rsync -avz x augustus:/backup/",
+      "rsync -e /tmp/evil src dst", // -e asks regardless of host
+      "rsync --rsh=/tmp/evil src dst",
+      "rsync --rsh ssh src dst",
+      "rsync -ave ssh src dst", // short cluster containing -e
+      "rsync -avz x $HOST:/y", // unprovable host
+      "scp x $H:/tmp",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("scp secret augustus:/tmp/").name, "scp-fleet")
+  assert.equal(classifyShell("rsync -avz x mini:/y").name, "rsync-fleet")
+  assert.equal(classifyShell("rsync -e /tmp/evil a b").name, "rsync-executor")
+  // local copies + non-fleet hosts stay fluid
+  for (
+    const c of [
+      "scp /tmp/a /tmp/b",
+      "scp file.txt user@example.com:/tmp/",
+      "rsync -avz /tmp/a/ /tmp/b/",
+      "rsync -avz x user@other.host:/y",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R6-M1/M4: config-redirection + lib-path vars gate even as plain scalars", () => {
+  for (
+    const c of [
+      "HOME=/tmp/evil git p", // reviewer-proven: planted ~/.gitconfig alias ran
+      "HOME=/tmp/evil git status",
+      "XDG_CONFIG_HOME=/tmp/evil git status",
+      "XDG_CONFIG_DIRS=/tmp/evil git status",
+      "LD_LIBRARY_PATH=/tmp/evil ls",
+      "PYTHONPATH=/tmp/evil python3 x.py",
+      "PERL5LIB=/tmp/evil perl x.pl",
+      "RUBYLIB=/tmp/evil ruby x.rb",
+      "GIT_CONFIG_NOSYSTEM=1 git status", // benign, gated by GIT_CONFIG* pattern (documented over-ask)
+      "export HOME=/tmp/evil",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("HOME=/tmp/evil git status").name, "executor-assignment")
+  // config-REDIRECTION residual twins stay FLUID by design (C5 consistency,
+  // documented): GIT_DIR/GIT_WORK_TREE are the env twins of --git-dir/--work-tree
+  assert.equal(shell("GIT_DIR=/tmp/evil/.git git status").effect, "allow")
+  assert.equal(shell("GIT_WORK_TREE=/tmp/evil git status").effect, "allow")
+  assert.equal(shell("git -C /tmp status").effect, "allow")
+  assert.equal(shell("GIT_ALTERNATE_OBJECT_DIRECTORIES=/tmp/x git status").effect, "allow")
+})
+
+test("R6-M3: git tag -f/-d gate (branch -D rationale); benign tag forms fluid", () => {
+  for (
+    const c of [
+      "git tag -f v1",
+      "git tag -d v1",
+      "git tag v1 -f",
+      "git tag --delete v1",
+      "git tag --force v1",
+      "git tag -ad v1",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("git tag -d v1").name, "git-tag-force-delete")
+  for (
+    const c of [
+      "git tag -a v1 -m x",
+      "git tag -l",
+      "git tag v1.0",
+      "git tag -v v1",
+      "git tag -s v1 -m x",
+      "git tag -n1",
+      "git tag --list 'v*'",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R6 controls: reviewer fluid rows + judgment calls", () => {
+  for (
+    const c of [
+      "gh repo clone a/b", // P7: read-ish (local clone, remote read)
+      "git request-pull main . HEAD", // P10: local only
+      "find . -name x", // no -exec
+      "git status FOO=bar", // Q1: argument, not an assignment
+      "git log PATH=/tmp/evil", // Q2: argument position — bash passes it to git
+      "cargo build",
+      "git remote set-url origin /tmp/x", // P4: fluid; every publish VERB stays gated
+      "git submodule",
+      "nix build .#deploy", // build ≠ run (D7, unchanged)
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // P12 judgment call: cargo publish joins the publish lane
+  assert.equal(shell("cargo publish").effect, "ask")
+  assert.equal(shell("cargo publish --dry-run").effect, "ask")
+  assert.equal(classifyShell("cargo publish").name, "package-publish")
+  // pipe-split resources (scanner behavior) stay fluid per-resource
+  assert.equal(shellMany(["env", "grep PATH"]).effect, "allow")
+})
+
 // fixture teardown
 test("cleanup fixtures", () => {
   rmSync(FX, { recursive: true, force: true })
