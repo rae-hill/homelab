@@ -251,14 +251,19 @@ denies**. The config rules above govern PLAIN opencode sessions only. The mode-i
 enforcement layer is the HM-deployed **`homelab-permission-gate` plugin**
 (`nix-config/modules/ai/ai-opencode/permission-gate.nix`): its `permission.evaluate` hook fires
 after ALL rule layers and escalates — **ASK**: `git push` (all force variants), `agent-git
-push`/`approve`, `git reset` (ANY form — another agent's git process), `git branch -f`,
-`git update-ref`, `gh pr create/merge/review/close/edit`, `gh api`, `rm` (UNLESS every path
-argument provably sits under the sanctioned dirs `/tmp`, `/var/tmp`, the agent worktree dirs,
-or the repo checkouts — the one sanctioned auto-allow, fail-closed parser, `.git` never
-auto-allowed; owner decision 2026-12-11b), `deploy`/`morph`, `nixos-rebuild … switch`,
+push`/`approve` (any spelling, basename-matched), `git reset` (ANY form — another agent's git
+process), `git branch -f/-D`, `git checkout -B` / `git switch -C`, `git update-ref` /
+`symbolic-ref`, `git worktree remove`, `gh pr <any non-read verb>`, `gh api`, `rm` (UNLESS every
+path argument PROVABLY sits under the sanctioned dirs `/tmp`, `/var/tmp`, the agent worktree
+dirs, or the repo checkouts — the one sanctioned auto-allow; fail-closed: expansions/globs,
+symlink components, checkout roots, worktree umbrellas and the bases themselves always ask;
+owner decision 2026-12-11b), `deploy`/`morph`, `nixos-rebuild … switch|test|boot`,
 `darwin-rebuild`, `remote-build-*`, `systemctl start|stop|restart …t3code…`, `ssh` to fleet
 hosts, `webfetch`, edits to `nix-config/**/secrets/**` + `.sops.yaml`; **DENY**: `sops`,
-`sudo`/`sudoedit` (never downgraded). In unattended contexts an escalated ask becomes deny
+`sudo`/`sudoedit` (never downgraded). Classification runs on NORMALIZED shell words
+(quotes/backslashes decoded, `env`/`command`/`busybox`/assignments stripped, command basename-ed
+— spelling variants can't slip through). Documented residuals (§3 of the runbook): `git rebase`
+(owner-accepted), executor payloads (`bash -c`, `xargs`, interpreters), ssh by IP/config-alias. In unattended contexts an escalated ask becomes deny
 (fail-closed). Runbook, canary suite, savedRules caveat: `docs/permission-gates.md`.
 
 If an action is asked/denied, surface it to the user — do not try to route around it.

@@ -247,3 +247,38 @@
   another agent's git process must not be rewound silently. The dangerous
   savedRules rows from §5's audit were pruned by the Controller separately
   (owner-approved, live DB — not part of this branch).
+- **PR #20 review round 1 (2026-12-11): REQUEST_CHANGES → fixed.** The
+  reviewer's ~120-case end-to-end battery (real v2.4.1 portable scanner +
+  plugin; evidence `/tmp/opencode/pr20-review/`) found **70 flags**; all
+  fixed on-branch, battery now at **3 annotated deviations** (runbook §3
+  "Battery deviations"): E8 `git rebase` (owner-accepted residual per the
+  Major-9 DO-NOT-ADD), H4 `nixos-rebuild boot` (Major-9 ADD supersedes the
+  battery's allow expectation; owner may veto), K9 `rm /tmp/**/x` (glob
+  fail-closed per Blocker 5 + the battery's own A11). Findings fixed:
+  **(B1)** classify on NORMALIZED shell words — quotes/backslashes/ANSI-C
+  decoded, assignments + env/command/builtin/exec/busybox/sh-file-form
+  precommands stripped, command basename-ed, ssh hosts lowercased (raw-text
+  regexes were defeated by `"sudo" -i`, `\sops`, `/usr/bin/sudo`,
+  `GIT_SSH_COMMAND=x git push`, …); **(B2)** full git continuing-option set
+  stripped token-wise incl. quoted `-C`/`-c` values; unknown global flag →
+  fail-closed ask; **(B3/B4)** rm paths containing ANY expansion (`$`,
+  backtick, braces, glob chars) → ask; **(B5)** lstat component-walk rejects
+  any symlink component (kernel follows intermediate links; `..` after a
+  link resolves against the TARGET's parent — the old lexical-soundness
+  claim was FALSE and is deleted); TOCTOU swap-after-check documented as
+  same-user-trust residual; **(B6)** sanctioned bases themselves, worktree
+  umbrella dirs (depth ≥ 2 rule), and any git checkout root (`<path>/.git`
+  exists — incl. worktree pointers) never auto-allow; **(M7)** `gh pr` =
+  prefix-minus-read-verbs (comment/reopen/ready/lock/unlock now gate);
+  **(M8)** agent-git matched by BASENAME (sh/abs-store-path spellings);
+  **(M9)** added: `git branch -D`, `git checkout -B`/`git switch -C`,
+  `git symbolic-ref`, `git worktree remove` (any form), `nixos-rebuild
+  test|boot`; NOT added: `git rebase` (owner residual). Minors: scanner
+  attribution corrected here + runbook (v2.4.1 ALWAYS uses the built-in
+  portable scanner; tree-sitter is the v2.1.4 legacy path; opaque→tool-error
+  fail-closed depends on the config shell-deny rules existing), adapter
+  writeRules citation → ~:3547/:3652, agent-git runbook Option-C fiction
+  fixed, skills carry post-deploy qualifiers, secrets regex covers
+  zero-intermediate-dir form + `write` action, residual wrapper class fully
+  documented. Unit suite 18 → 32 tests (incl. real-symlink + checkout-root
+  fixtures); all green.

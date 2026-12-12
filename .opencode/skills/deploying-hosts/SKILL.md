@@ -78,8 +78,10 @@ needs remote root for activation. **Cross-ref (2026-12-11 audit,
 was itself overridden by the injected session wildcard — `request_secret`
 was and remains the REAL sudo gate (an agent with no password cannot
 activate regardless of permission rules), and the `homelab-permission-gate`
-plugin now enforces the `sudo`/`sudoedit` DENY at the hook layer where the
-config deny could be outvoted. The Controller path is a **one-shot secret,
+plugin enforces the `sudo`/`sudoedit` DENY at the hook layer where the
+config deny could be outvoted (POST-DEPLOY; interim posture per
+`docs/permission-gates.md` — until the plugin is deployed, `request_secret`
+alone is the gate). The Controller path is a **one-shot secret,
 never a standing grant**:
 
 1. `request_secret` with `delivery: "file"` — the owner supplies the remote

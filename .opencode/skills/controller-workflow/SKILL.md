@@ -102,10 +102,11 @@ description: Operating as a Controller agent — the top-level T3-level thread t
    a **hard stop** (unwind before pushing, tell the owner, rotate anything
    exposed).
 4. **`git push -u origin <branch>`** — the **permission-gate plugin's** ask
-   card is the human gate (`docs/permission-gates.md`; the plain opencode
-   ask-prompt alone is overridden under T3 full-access — the plugin hook is
-   what actually emits the card). The Controller may solicit it; **workers
-   may not**.
+   card is the human gate (POST-DEPLOY; interim posture until the plugin is
+   deployed: chat authorization is the gate — `docs/permission-gates.md`.
+   The plain opencode ask-prompt alone is overridden under T3 full-access —
+   the plugin hook is what actually emits the card). The Controller may
+   solicit it; **workers may not**.
 5. **`gh pr create`**, then **delegate a PR review** per the
    `reviewing-pull-requests` skill to a stronger model (e.g.
    `openrouter/qwen/qwen4-max`); address the findings (extra commits on the
@@ -122,7 +123,8 @@ description: Operating as a Controller agent — the top-level T3-level thread t
    observed live on #13 `5d4ec6ce07` and #14 `1a9a2097f1`). `gh pr merge`
    rides the API lane, fully headless — owner-absent merges are authorized
    ("y'all can merge automatically, no need to wait for me"). The
-   permission-gate plugin's ask card (`docs/permission-gates.md`) remains
+   permission-gate plugin's ask card (POST-DEPLOY; interim posture per
+   `docs/permission-gates.md`) remains
    the Controller's approval gate; the live `protec main` ruleset
    (required_signatures + 1 approval + last-push approval, merge-only) is
    the server-side gate. **Interim bypass pattern:** until the reviewer-bot
@@ -166,8 +168,9 @@ park finished work promptly.
   warm window** (`~/.ssh/config`: `controlPersist 15m`,
   `nix-config/home-configs/jacob-nixos.nix`); within the window further
   pushes need no touch. Warm it ahead of a batch with
-  `ssh -T git@github.com`. The permission-gate plugin's ask cards on
-  `git push` / `gh pr merge` (`docs/permission-gates.md`) are the owner's
+  `ssh -T git@github.com`. The permission-gate plugin's ask cards (POST-
+  DEPLOY; interim posture per `docs/permission-gates.md`) on
+  `git push` / `gh pr merge` are the owner's
   **approval** gate; the **physical** gate (touch on a cold window) applies
   to the **SSH git transport ONLY** — the `gh` API lane (PR merges) has no
   touch and never had one (2026-12-11 audit correction: the earlier
