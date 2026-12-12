@@ -2,6 +2,19 @@
 {
   # Systemd failure notifications, delivered DIRECTLY to Pushover.
   #
+  # The handler is a TEMPLATE unit (failure-notifs@.service): every monitored
+  # service attaches OnFailure=failure-notifs@%N.service, so each failing unit
+  # gets its OWN handler instance. That is REQUIRED for systemd to pass the
+  # MONITOR_* metadata (unit name / result / exit code / exit status / invocation
+  # id) to the notifier — a single shared static handler makes systemd drop them
+  # entirely, which is the "unknown failure reason" bug this module previously
+  # had (see systemd.exec(5) + the script header). Enabled on the always-on
+  # server hosts (augustus, cicero, praeconinus, aedilis); deliberately NOT on
+  # the nixos workstation (desktop churn would page noisily) or the darwin mini.
+  # The Pushover credentials are ONE fleet-shared secret (every host's sops file
+  # carries the same age recipients) reused by each host's SecretSpec profile —
+  # see secretspec.toml beside this module.
+  #
   # Previously this posted to a local Apprise container
   # (failure-notifs -> Apprise -> Pushover). That indirection was unreliable, so
   # this now calls the Pushover Messages API directly
@@ -32,29 +45,43 @@
         text = ''
           set -euo pipefail
 
-          # Populated by systemd when this unit is started via OnFailure= (single
-          # triggering unit). Fall back to the generic SERVICE_RESULT/EXIT vars.
-          SERVICE_NAME="''${MONITOR_UNIT:-}"
-          SERVICE_RESULT="''${MONITOR_SERVICE_RESULT:-''${SERVICE_RESULT:-}}"
-          EXIT_CODE="''${MONITOR_EXIT_STATUS:-''${EXIT_STATUS:-}}"
+          # systemd hands a service started by OnFailure= the MONITOR_* variables
+          # below — but ONLY when the handler instance has a SINGLE triggering unit.
+          # The old static failure-notifs.service was shared by 20+ units, so systemd
+          # dropped the metadata entirely and every alert read "unknown"
+          # (systemd.exec(5): "when multiple services specify the same unit as their
+          # OnFailure= ... handler, those variables will not be passed"). The handler
+          # is now the TEMPLATE unit failure-notifs@%N.service: each failing unit gets
+          # its own instance with exactly one trigger, so MONITOR_* is reliably set
+          # (added in systemd 251; the fleet ships 260.x).
+          #
+          # $1 is the template instance name (ExecStart passes %I = the failed unit's
+          # name without its type suffix) — a fallback identity if MONITOR_UNIT is ever
+          # absent. The old $SERVICE_RESULT/$EXIT_STATUS fallbacks were dead code:
+          # systemd only defines those for ExecStop=/ExecStopPost= of the FAILED
+          # service itself, never for an OnFailure= handler.
+          SERVICE_NAME="''${MONITOR_UNIT:-''${1:-}}"
+          SERVICE_RESULT="''${MONITOR_SERVICE_RESULT:-}"
+          EXIT_CODE="''${MONITOR_EXIT_CODE:-}"
+          EXIT_STATUS="''${MONITOR_EXIT_STATUS:-}"
+          INVOCATION_ID="''${MONITOR_INVOCATION_ID:-}"
 
-          if [ -z "$SERVICE_NAME" ]; then
-            echo "failure-notifs: MONITOR_UNIT not set (not an OnFailure trigger, or"
-            echo "failure-notifs: metadata not propagated because multiple units"
-            echo "failure-notifs: failed at once). Sending a generic alert."
-            SERVICE_NAME="unknown-unit"
-          fi
+          [ -n "$SERVICE_NAME" ] || SERVICE_NAME="unknown-unit"
           [ -n "$SERVICE_RESULT" ] || SERVICE_RESULT="unknown"
           [ -n "$EXIT_CODE" ] || EXIT_CODE="unknown"
+          [ -n "$EXIT_STATUS" ] || EXIT_STATUS="unknown"
+          [ -n "$INVOCATION_ID" ] || INVOCATION_ID="unknown"
 
           USER_KEY="$(cat "$PUSHOVER_USER_KEY_FILE")"
           API_TOKEN="$(cat "$PUSHOVER_TOKEN_FILE")"
 
           TITLE="${cfg.emoji} ${cfg.titlePrefix}: $SERVICE_NAME"
           MESSAGE="Unit: $SERVICE_NAME
+          Host: ${config.networking.hostName}
           Result: $SERVICE_RESULT
-          Exit status: $EXIT_CODE
-          Host: $(uname -n)"
+          Exit code: $EXIT_CODE
+          Exit status: $EXIT_STATUS
+          Invocation: $INVOCATION_ID"
 
           # --fail-with-body surfaces Pushover's JSON error (e.g. bad token) in logs
           # and makes the unit fail (paging-on-failure is intentional here).
@@ -68,24 +95,28 @@
             https://api.pushover.net/1/messages.json
 
           echo ""
-          echo "failure-notifs: pushover notification sent for $SERVICE_NAME"
+          echo "failure-notifs: pushover notification sent for $SERVICE_NAME (result=$SERVICE_RESULT, exit=$EXIT_CODE/$EXIT_STATUS)"
         '';
       };
 
       # SecretSpec exec wrapper (migration plan §4.3 — the Phase 3b pilot,
       # first service cut over from sops-nix delivery). Resolves
-      # pushover_user_key/pushover_token — declared as_path = true in
-      # system-configs/augustus/secretspec.toml — at service start into 0400
-      # temp files that die with the process; the glue maps them onto the
-      # script's PUSHOVER_*_FILE env contract, so the script is unchanged.
-      # Replaces the former sops.secrets.pushover_* declarations and their
-      # /run/secrets files. The sops yaml
-      # (system-configs/augustus/secrets/failure-notifs.yaml) remains the
-      # interim STORAGE read by the manifest's sops provider until Phase 4
-      # flips the chain to the service's 1Password SA. SOPS_AGE_KEY_FILE
-      # rides on sops-nix's keyFile option while sops-nix is still installed
-      # (Phase 5 replaces that bootstrap). Root-run service → the age key
-      # (root-readable) adds no privilege delta (§4.3 boundary 4).
+      # pushover_user_key/pushover_token at service start into 0400 temp files
+      # that die with the process; the glue maps them onto the script's
+      # PUSHOVER_*_FILE env contract. The two secrets are declared `as_path = true`
+      # under this host's profile — for augustus in
+      # system-configs/augustus/secretspec.toml, for the other servers in
+      # modules/homelab/homelab-failure-notifs/secretspec.toml — and EVERY host's
+      # declaration points at the ONE fleet-shared encrypted sops yaml
+      # (system-configs/augustus/secrets/failure-notifs.yaml: the Pushover user
+      # key + app token are account-wide, and every host's sops file carries the
+      # same age recipients, so a single file decrypts fleet-wide). The scope is
+      # host-qualified (failure-notifs-<host>) to match the wrapper's per-host
+      # `secretspec run`. The sops yaml remains the interim STORAGE read by the
+      # manifest's sops provider until Phase 4 flips the chain to a 1Password SA.
+      # SOPS_AGE_KEY_FILE rides on sops-nix's keyFile option while sops-nix is
+      # still installed (Phase 5 replaces that bootstrap). Root-run service → the
+      # age key (root-readable) adds no privilege delta (§4.3 boundary 4).
       wrappedNotifyScript = topLevel.config.constants.secretspec.mkWrapper pkgs {
         name = "failure-notifs-pushover-wrapped";
         profile = config.networking.hostName;
@@ -151,8 +182,15 @@
         services.failure-notifs._lintWrapper = wrappedNotifyScript;
 
         systemd.services = {
-          failure-notifs = {
-            description = "Send a Pushover notification on unit failure";
+          # TEMPLATE handler unit. Each monitored service attaches
+          # OnFailure=failure-notifs@%N.service, so a failing `foo.service`
+          # starts `failure-notifs@foo.service`. Giving every trigger its OWN
+          # instance is precisely what makes systemd populate MONITOR_* (a
+          # single shared static handler suppresses them — see the script
+          # header). Mirrors systemd.unit(5) Example 3, which installs
+          # OnFailure=failure-handler@%N.service for all services.
+          "failure-notifs@" = {
+            description = "Send a Pushover notification when %I fails";
             after = [ "network-online.target" ];
             wants = [ "network-online.target" ];
 
@@ -169,9 +207,14 @@
               # child-lifetime temp files) and its glue exports
               # PUSHOVER_USER_KEY_FILE / PUSHOVER_TOKEN_FILE before exec'ing
               # the notifier script. systemd's MONITOR_* metadata still
-              # reaches the script through env inheritance (`secretspec run`
-              # passes the parent environment through).
-              ExecStart = lib.getExe wrappedNotifyScript;
+              # reaches the script through env inheritance: `secretspec run`
+              # builds the child env from the parent (repos/secretspec
+              # secrets.rs run_command → child_env_from(env::vars_os(), …))
+              # and its scope scrub only env_remove's out-of-scope SECRET
+              # names, never MONITOR_*. The trailing %I passes the failed
+              # unit's name (instance name, unescaped) as $1 — a fallback
+              # identity if MONITOR_UNIT is ever absent.
+              ExecStart = "${lib.getExe wrappedNotifyScript} %I";
             };
           };
         }
@@ -179,7 +222,12 @@
           builtins.map (name: {
             inherit name;
             value = {
-              unitConfig.OnFailure = [ "failure-notifs.service" ];
+              # %N = the failing unit's full name minus its type suffix, so
+              # `foo.service` → `failure-notifs@foo.service` (systemd.unit(5)
+              # Example 3). A distinct instance per unit ⇒ systemd passes
+              # MONITOR_* (systemd.exec(5)). attachServices never lists the
+              # handler itself, so there is no recursive OnFailure chain.
+              unitConfig.OnFailure = [ "failure-notifs@%N.service" ];
             };
           }) cfg.attachServices
         );
