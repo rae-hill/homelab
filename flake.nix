@@ -298,15 +298,15 @@
                 }
                 {
                   name = "reference-repos";
-                  help = "Manage shared nixpkgs reference clones: [ensure] (default) | status | update <name|all> [rev] — docs/reference-repos.md";
+                  help = "Manage shared reference clones (nixpkgs + heavyweight app repos): [ensure] (default) | status | update <name> <sha> | update all — docs/reference-repos.md";
                   # Dispatcher lives in scripts/reference-repos.sh (linted via
                   # flake.lintedShellScripts above). PRJ_ROOT keeps the manifest
                   # read/write pointed at the live git checkout, not the store
                   # copy of the script. Run `reference-repos` (ensure) once per
-                  # fresh clone/worktree to symlink repos/nixpkgs-* from the
+                  # fresh clone/worktree to symlink the reference repos from the
                   # machine-wide cache; NO startup hook on purpose — a first-ever
-                  # ensure fetches ~1 GB per nixpkgs pin and must never silently
-                  # hang shell entry.
+                  # ensure on a cold cache downloads gigabytes per pin and must
+                  # never silently hang shell entry.
                   command = ''
                     exec "${self}/scripts/reference-repos.sh" "$@"
                   '';

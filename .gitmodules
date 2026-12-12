@@ -8,17 +8,9 @@
 	url = https://github.com/nix-darwin/nix-darwin.git
 	shallow = true
 	branch = nix-darwin-26.05
-[submodule "repos/astro"]
-	path = repos/astro
-	url = https://github.com/withastro/astro.git
-	shallow = true
 [submodule "repos/crypto"]
 	path = repos/crypto
 	url = https://github.com/smallstep/crypto.git
-	shallow = true
-[submodule "repos/effect"]
-	path = repos/effect
-	url = https://github.com/Effect-TS/effect.git
 	shallow = true
 [submodule "repos/kanidm-provision"]
 	path = repos/kanidm-provision
@@ -35,14 +27,6 @@
 [submodule "repos/open-resume"]
 	path = repos/open-resume
 	url = https://github.com/xitanggg/open-resume.git
-	shallow = true
-[submodule "repos/openclaw"]
-	path = repos/openclaw
-	url = https://github.com/openclaw/openclaw.git
-	shallow = true
-[submodule "repos/opencode"]
-	path = repos/opencode
-	url = https://github.com/anomalyco/opencode.git
 	shallow = true
 [submodule "repos/proton-mcp"]
 	path = repos/proton-mcp
@@ -63,10 +47,6 @@
 [submodule "repos/technitium-dnsserver"]
 	path = repos/technitium-dnsserver
 	url = https://github.com/TechnitiumSoftware/DnsServer.git
-	shallow = true
-[submodule "repos/kanidm"]
-	path = repos/kanidm
-	url = https://github.com/kanidm/kanidm.git
 	shallow = true
 [submodule "repos/monitorOS"]
 	path = repos/monitorOS
@@ -91,8 +71,4 @@
 [submodule "repos/rustical"]
 	path = repos/rustical
 	url = https://github.com/lennart-k/rustical.git
-	shallow = true
-[submodule "repos/t3code"]
-	path = repos/t3code
-	url = https://github.com/pingdotgg/t3code.git
 	shallow = true

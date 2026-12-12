@@ -10,40 +10,42 @@ description: Effect-TS service and code patterns plus the vendored reference rep
 Upstream repos are vendored at `./repos/` as read-only reference material via **shallow git
 submodules** pinned to exact upstream commits — the `flake.lock` rev for the distro repos, the tag
 nixpkgs builds for app repos. Submodule contents are excluded from Nix's flake-source ingestion,
-so `repos/` never bloats builds or deploy copies. The two **nixpkgs trees are the exception**:
-they are shared **reference clones** (machine-wide cache, pinned in `repos/reference-repos.json`,
-symlinked into `repos/nixpkgs-*` by `scripts/reference-repos.sh` — `docs/reference-repos.md`) so
-fresh worktrees don't re-clone ~1 GB each. After a fresh clone, run `git submodule update --init`
-(submodules) plus `reference-repos` (nixpkgs clones) to populate `repos/`.
+so `repos/` never bloats builds or deploy copies. The **eight heavyweight trees are the
+exception**: the two nixpkgs trees plus `openclaw`, `opencode`, `t3code`, `astro`, `effect`, and
+`kanidm` are shared **reference clones** (machine-wide cache, pinned in
+`repos/reference-repos.json`, symlinked into `repos/<name>` by `scripts/reference-repos.sh` —
+`docs/reference-repos.md`) so fresh worktrees don't re-clone gigabytes each. After a fresh clone,
+run `git submodule update --init` (submodules) plus `reference-repos` (reference clones) to
+populate `repos/`.
 
-| Directory                     | Source                                              | Purpose                                                                                                                                                       |
-| ----------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `repos/effect/`               | https://github.com/Effect-TS/effect.git             | Effect runtime & platform                                                                                                                                     |
-| `repos/kobalte/`              | https://github.com/kobaltedev/kobalte.git           | SolidJS UI component library                                                                                                                                  |
-| `repos/astro/`                | https://github.com/withastro/astro.git              | Astro framework                                                                                                                                               |
-| `repos/nanostores/`           | https://github.com/nanostores/nanostores.git        | Nanostores state management                                                                                                                                   |
-| `repos/nixpkgs-26.05/`        | https://github.com/NixOS/nixpkgs.git                | NixOS packages & modules (stable 26.05; **reference clone** pinned in `repos/reference-repos.json`, kept in sync with the `nixpkgs` rev in `flake.lock`)      |
-| `repos/nixpkgs-unstable/`     | https://github.com/NixOS/nixpkgs.git                | NixOS packages & modules (unstable; **reference clone** pinned in `repos/reference-repos.json`, kept in sync with the `nixpkgs-unstable` rev in `flake.lock`) |
-| `repos/kanidm/`               | https://github.com/kanidm/kanidm.git                | Kanidm IDM server + CLI source                                                                                                                                |
-| `repos/kanidm-provision/`     | https://github.com/oddlama/kanidm-provision.git     | Declarative Kanidm provisioning tool                                                                                                                          |
-| `repos/crypto/`               | https://github.com/smallstep/crypto.git             | go.step.sm/crypto library (tag `v0.77.1` = step-cli's go.mod pin; step-ca v0.29.0 pins `v0.74.0`)                                                             |
-| `repos/step-ca/`              | https://github.com/smallstep/certificates.git       | step-ca server source (tag `v0.29.0`, matches nixpkgs-26.05)                                                                                                  |
-| `repos/step-cli/`             | https://github.com/smallstep/cli.git                | step CLI source (tag `v0.30.2`, matches nixpkgs-26.05)                                                                                                        |
-| `repos/technitium-dnsserver/` | https://github.com/TechnitiumSoftware/DnsServer.git | Technitium DNS Server source                                                                                                                                  |
-| `repos/openclaw/`             | https://github.com/openclaw/openclaw.git            | OpenClaw AI agent gateway source (tag `v2026.10.5` = nixpkgs-unstable pin)                                                                                    |
-| `repos/opencode/`             | https://github.com/anomalyco/opencode.git           | OpenCode CLI + server source (tag `v2.1.4` = pkgs-unstable pin)                                                                                               |
-| `repos/nix-darwin/`           | https://github.com/nix-darwin/nix-darwin.git        | nix-darwin modules (macOS; pinned to the `nix-darwin` rev in `flake.lock`)                                                                                    |
-| `repos/home-manager/`         | https://github.com/nix-community/home-manager.git   | home-manager modules (pinned to the `home-manager` rev in `flake.lock`)                                                                                       |
-| `repos/sops-nix/`             | https://github.com/Mic92/sops-nix.git               | sops-nix modules — NixOS/HM/darwin sops integration (pinned to the `sops-nix` rev in `flake.lock`)                                                            |
-| `repos/secretspec/`           | https://github.com/cachix/secretspec.git            | SecretSpec CLI + providers — declarative secrets (tag `v0.21.1` = nixpkgs-unstable pin; see `docs/secretspec-migration-plan.md`)                              |
-| `repos/puppeteer/`            | https://github.com/puppeteer/puppeteer.git          | puppeteer-core source (tag `puppeteer-core-v25.16.0`, matches the npm pin)                                                                                    |
-| `repos/open-resume/`          | https://github.com/xitanggg/open-resume.git         | OpenResume PDF resume-parser reference (`src/app/lib/parse-resume-from-pdf/`; pinned at `main`)                                                               |
-| `repos/oidc-client-ts/`       | https://github.com/authts/oidc-client-ts.git        | oidc-client-ts source — OIDC PKCE/refresh flows in `packages/shared` (tag `v3.5.0`, matches the npm pin)                                                      |
-| `repos/proton-mcp/`           | https://github.com/jorgenclaw/proton-mcp.git        | Proton MCP server — audited SUSPICIOUS, vendored as a reference foil only (see `docs/openclaw-mini-plan.md`)                                                  |
-| `repos/monitorOS/`            | https://github.com/eriskhan/monitorOS.git           | monitorOS source — turns an iMac18,3 into a 5K ThunderboltIP external display (tag `v0.1.1`; fork-candidate reference for iMac15,1)                           |
-| `repos/typst.ts/`             | https://github.com/Myriad-Dreamin/typst.ts.git      | typst.ts compiler/renderer — `NodeCompiler` napi binding reference (tag `v0.7.0` = the `@myriaddreamin/typst-ts-node-compiler` npm pin)                       |
-| `repos/rustical/`             | https://github.com/lennart-k/rustical.git           | rustical CalDAV/CardDAV server source — OIDC login, app tokens, figment config (tag `v0.19.1` = nixpkgs-unstable pin)                                         |
-| `repos/t3code/`               | https://github.com/pingdotgg/t3code.git             | T3 Code agent control-plane source — t3 server CLI, provider adapters (incl. OpenCode), pairing, managed policy (tag `v0.1.8` = nixpkgs-unstable pin)         |
+| Directory                     | Source                                              | Purpose                                                                                                                                                                     |
+| ----------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repos/effect/`               | https://github.com/Effect-TS/effect.git             | **reference clone** — Effect runtime & platform                                                                                                                             |
+| `repos/kobalte/`              | https://github.com/kobaltedev/kobalte.git           | SolidJS UI component library                                                                                                                                                |
+| `repos/astro/`                | https://github.com/withastro/astro.git              | **reference clone** — Astro framework                                                                                                                                       |
+| `repos/nanostores/`           | https://github.com/nanostores/nanostores.git        | Nanostores state management                                                                                                                                                 |
+| `repos/nixpkgs-26.05/`        | https://github.com/NixOS/nixpkgs.git                | NixOS packages & modules (stable 26.05; **reference clone** pinned in `repos/reference-repos.json`, kept in sync with the `nixpkgs` rev in `flake.lock`)                    |
+| `repos/nixpkgs-unstable/`     | https://github.com/NixOS/nixpkgs.git                | NixOS packages & modules (unstable; **reference clone** pinned in `repos/reference-repos.json`, kept in sync with the `nixpkgs-unstable` rev in `flake.lock`)               |
+| `repos/kanidm/`               | https://github.com/kanidm/kanidm.git                | **reference clone** — Kanidm IDM server + CLI source                                                                                                                        |
+| `repos/kanidm-provision/`     | https://github.com/oddlama/kanidm-provision.git     | Declarative Kanidm provisioning tool                                                                                                                                        |
+| `repos/crypto/`               | https://github.com/smallstep/crypto.git             | go.step.sm/crypto library (tag `v0.77.1` = step-cli's go.mod pin; step-ca v0.29.0 pins `v0.74.0`)                                                                           |
+| `repos/step-ca/`              | https://github.com/smallstep/certificates.git       | step-ca server source (tag `v0.29.0`, matches nixpkgs-26.05)                                                                                                                |
+| `repos/step-cli/`             | https://github.com/smallstep/cli.git                | step CLI source (tag `v0.30.2`, matches nixpkgs-26.05)                                                                                                                      |
+| `repos/technitium-dnsserver/` | https://github.com/TechnitiumSoftware/DnsServer.git | Technitium DNS Server source                                                                                                                                                |
+| `repos/openclaw/`             | https://github.com/openclaw/openclaw.git            | **reference clone** — OpenClaw AI agent gateway source (tag `v2026.10.5` = nixpkgs-unstable pin)                                                                            |
+| `repos/opencode/`             | https://github.com/anomalyco/opencode.git           | **reference clone** — OpenCode CLI + server source (tag `v2.1.4` = pkgs-unstable pin)                                                                                       |
+| `repos/nix-darwin/`           | https://github.com/nix-darwin/nix-darwin.git        | nix-darwin modules (macOS; pinned to the `nix-darwin` rev in `flake.lock`)                                                                                                  |
+| `repos/home-manager/`         | https://github.com/nix-community/home-manager.git   | home-manager modules (pinned to the `home-manager` rev in `flake.lock`)                                                                                                     |
+| `repos/sops-nix/`             | https://github.com/Mic92/sops-nix.git               | sops-nix modules — NixOS/HM/darwin sops integration (pinned to the `sops-nix` rev in `flake.lock`)                                                                          |
+| `repos/secretspec/`           | https://github.com/cachix/secretspec.git            | SecretSpec CLI + providers — declarative secrets (tag `v0.21.1` = nixpkgs-unstable pin; see `docs/secretspec-migration-plan.md`)                                            |
+| `repos/puppeteer/`            | https://github.com/puppeteer/puppeteer.git          | puppeteer-core source (tag `puppeteer-core-v25.16.0`, matches the npm pin)                                                                                                  |
+| `repos/open-resume/`          | https://github.com/xitanggg/open-resume.git         | OpenResume PDF resume-parser reference (`src/app/lib/parse-resume-from-pdf/`; pinned at `main`)                                                                             |
+| `repos/oidc-client-ts/`       | https://github.com/authts/oidc-client-ts.git        | oidc-client-ts source — OIDC PKCE/refresh flows in `packages/shared` (tag `v3.5.0`, matches the npm pin)                                                                    |
+| `repos/proton-mcp/`           | https://github.com/jorgenclaw/proton-mcp.git        | Proton MCP server — audited SUSPICIOUS, vendored as a reference foil only (see `docs/openclaw-mini-plan.md`)                                                                |
+| `repos/monitorOS/`            | https://github.com/eriskhan/monitorOS.git           | monitorOS source — turns an iMac18,3 into a 5K ThunderboltIP external display (tag `v0.1.1`; fork-candidate reference for iMac15,1)                                         |
+| `repos/typst.ts/`             | https://github.com/Myriad-Dreamin/typst.ts.git      | typst.ts compiler/renderer — `NodeCompiler` napi binding reference (tag `v0.7.0` = the `@myriaddreamin/typst-ts-node-compiler` npm pin)                                     |
+| `repos/rustical/`             | https://github.com/lennart-k/rustical.git           | rustical CalDAV/CardDAV server source — OIDC login, app tokens, figment config (tag `v0.19.1` = nixpkgs-unstable pin)                                                       |
+| `repos/t3code/`               | https://github.com/pingdotgg/t3code.git             | **reference clone** — T3 Code agent control-plane source — t3 server CLI, provider adapters (incl. OpenCode), pairing, managed policy (tag `v0.1.8` = nixpkgs-unstable pin) |
 
 - Prefer examples and patterns from the vendored source over generated guesses or web search results
 - Do NOT edit files under `./repos/`
@@ -54,14 +56,17 @@ fresh worktrees don't re-clone ~1 GB each. After a fresh clone, run `git submodu
 
 ### Adding a New Vendored Submodule
 
-**Pick the mechanism by size first.** Small-to-mid upstreams (everything currently in `repos/`
-except nixpkgs) stay **shallow submodules** per the workflow below. Giant reference trees
-(nixpkgs-class, ~0.5 GB+ per pin) must instead follow the **reference-clone pattern**: add a
-`{name, url, rev}` entry to `repos/reference-repos.json`, add `repos/<name>` to `.gitignore`,
-and `scripts/reference-repos.sh ensure` maintains one shared cache clone symlinked into every
-checkout (`docs/reference-repos.md`). Submodules re-clone per worktree — exactly the cost the
-reference-clone mechanism exists to avoid (the two nixpkgs submodules were migrated off in
-2026-12 for this reason).
+**Pick the mechanism by provisioning cost — there is no fixed size bar.** Small-to-mid
+upstreams (everything currently in `repos/` except the eight reference clones) stay **shallow
+submodules** per the workflow below. Trees whose per-worktree clone cost dominates
+provisioning time (wave 2 migrated trees from 112 MB up to 7.5 GB) must instead follow the
+**reference-clone pattern**: add a `{name, url, rev}` entry to `repos/reference-repos.json`,
+add `repos/<name>` to `.gitignore`, and `scripts/reference-repos.sh ensure` maintains one
+shared cache clone symlinked into every checkout (`docs/reference-repos.md`). Submodules
+re-clone per worktree — exactly the cost the reference-clone mechanism exists to avoid (the
+two nixpkgs submodules migrated off in 2026-12
+wave 1; `openclaw`, `opencode`, `t3code`, `astro`, `effect`, `kanidm` — together ~99% of the
+remaining per-worktree clone cost — in wave 2).
 
 Vendor new upstreams as **shallow git submodules** pinned to an exact upstream
 commit — the tag nixpkgs builds (apps) or the `flake.lock` rev (distro repos).
@@ -92,7 +97,7 @@ tree and is ingested into every flake source (~2 GB per deploy copy before the
 
 ### Keeping Vendored Submodules Up To Date
 
-The vendored submodules — and the nixpkgs reference clones — are **not**
+The vendored submodules — and the reference clones — are **not**
 refreshed automatically and drift stale over time. Before relying on vendored
 source as a reference — especially for an upstream whose behavior changed
 across versions — **re-pin first**, then
@@ -106,17 +111,37 @@ confirm it matches the version this repo actually builds.
 > **not** exist in the version you deploy — leading to confidently wrong
 > guidance. Always check the version skew.
 
-Re-pin an app submodule to the **tag** nixpkgs builds, not `master`:
+Re-pin an app tree to the version this repo actually builds, not `master`. Four of the six
+app **reference clones** (`openclaw`, `opencode`, `t3code`, `kanidm`) track **the tag nixpkgs
+builds**; `effect` and `astro` are NOT built by nixpkgs here — they track the **workspace npm
+pins** (`effect` exact `4.1.2`; `astro` `^6.4.2` — vendored tree currently 7.0.8, a recorded
+skew; also see the recorded opencode deploy lag — `docs/reference-repos.md` § "Known pin
+drift"). All six re-pin via the script — resolve the version to a sha (npm releases resolve
+via their git tag), and it fetches into the shared cache, checks out, and rewrites the
+manifest (commit that):
 
 ```sh
 # 1. find the version nixpkgs 26.05 builds:
 #    repos/nixpkgs-26.05/pkgs/servers/kanidm/1_11.nix -> version = "1.11.2";
-# 2. shallow-fetch and check out that exact tag:
-git -C repos/kanidm fetch --depth 1 origin v1.11.2
-git -C repos/kanidm checkout FETCH_HEAD
-# 3. stage the new gitlink and commit:
-git add repos/kanidm
-git commit --no-verify -m "repos(kanidm): re-pin to v1.11.2"
+# 2. resolve the tag to a sha (tail -1 picks the ^{} commit line for
+#    annotated tags; the script dereferences to the commit sha either way):
+sha=$(git ls-remote https://github.com/kanidm/kanidm.git refs/tags/v1.11.2 | tail -1 | cut -f1)
+# 3. re-pin (full 40-hex shas only) and commit the manifest:
+reference-repos update kanidm "$sha"
+git add repos/reference-repos.json
+git commit --no-verify -m "repos(kanidm): re-pin reference clone to v1.11.2"
+```
+
+App repos that remain **submodules** (`step-ca`, `step-cli`, `puppeteer`, …)
+keep the gitlink flow — shallow-fetch the exact tag, checkout, stage:
+
+```sh
+# (hypothetical bump for illustration — nixpkgs 26.05 currently builds v0.29.0,
+#  which is what the vendored table records)
+git -C repos/step-ca fetch --depth 1 origin v0.30.0
+git -C repos/step-ca checkout FETCH_HEAD
+git add repos/step-ca
+git commit --no-verify -m "repos(step-ca): re-pin to v0.30.0"
 ```
 
 The **lock-backed** repos pin the exact rev recorded in `flake.lock` — not a branch tip. The
@@ -146,15 +171,15 @@ git add repos/home-manager
 Notes:
 
 - Submodules and reference clones both sit in **detached HEAD** by design — never commit inside
-  `repos/<name>`; the superproject tracks only the submodule gitlink SHA or (for the nixpkgs
-  reference clones) the pin in `repos/reference-repos.json`.
+  `repos/<name>`; the superproject tracks only the submodule gitlink SHA or (for reference
+  clones) the pin in `repos/reference-repos.json`.
 - Re-pinning a submodule is a normal gitlink commit (a reference-clone re-pin
   is a one-line `repos/reference-repos.json` commit), never a merge — unlike
   the old subtree workflow neither copies vendored file contents into
   superproject history.
 - Never reformat or edit files under `repos/` — they are read-only upstream.
 - After a nixpkgs bump that changes an app's pinned version, re-pin that app's
-  submodule to the new tag so the two stay corroborated.
+  submodule or reference clone to the new tag so the two stay corroborated.
 - Quick version check after re-pinning: compare the app's `Cargo.toml`/`go.mod`/
   `package.json` version against the `version = "..."` in the corresponding
   `repos/nixpkgs-26.05/pkgs/.../<name>.nix`.

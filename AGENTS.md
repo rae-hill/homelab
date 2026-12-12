@@ -108,8 +108,9 @@ Vendored nixpkgs trees provide browsable NixOS module source for determining ava
 They are NO LONGER submodules: shared reference clones pinned in `repos/reference-repos.json` are
 symlinked into `repos/nixpkgs-*` — after a fresh clone/worktree run `reference-repos` (devshell) or
 `bash scripts/reference-repos.sh` once, and every `./repos/nixpkgs-*/...` path below stays valid
-through the symlink (docs/reference-repos.md). The rest of `repos/` remains submodules (`git
-submodule update --init` to populate):
+through the symlink (docs/reference-repos.md). The heavyweight app repos (`openclaw`, `opencode`,
+`t3code`, `astro`, `effect`, `kanidm`) use the same mechanism; the rest of `repos/` remains
+submodules (`git submodule update --init` to populate):
 
 | User says                                       | Resolves to                                                            |
 | ----------------------------------------------- | ---------------------------------------------------------------------- |
@@ -134,18 +135,22 @@ When options differ between branches, prefer the branch matching the host's nixp
 - Packages from `pkgs-unstable` overlay → `nixpkgs-unstable`
 
 Never edit or reformat anything under `./repos/` (read-only vendored source — submodules plus the
-nixpkgs reference clones). For the submodule / reference-clone update workflows — including pinning
+reference clones). For the submodule / reference-clone update workflows — including pinning
 app submodules to the tag nixpkgs 26.05 actually builds — see the `effect-services` skill →
 "Keeping Vendored Submodules Up To Date".
 
 ### Vendored App Source — Prefer Over Web Docs
 
-`./repos/` also vendors **upstream application source**, pinned to the exact tags nixpkgs builds.
-When investigating how vendored software actually behaves (CLI flags, API semantics, validation
-logic, error paths), **read the source** instead of looking up web documentation — docs frequently
-describe a different version than the one deployed, and sometimes lie outright. Fall back to web
-docs only for upstreams not vendored here or for tutorial-style material, and corroborate against
-the pinned tag's source before trusting them.
+`./repos/` also vendors **upstream application source**, pinned to exact upstream versions (the
+tag nixpkgs builds; for `astro`/`effect`, the workspace npm pins).
+The six heavyweight app trees (`openclaw`, `opencode`, `t3code`, `astro`, `effect`, `kanidm`) are
+shared **reference clones** symlinked into `repos/<name>` (run `reference-repos` once per fresh
+clone/worktree — docs/reference-repos.md); every `./repos/...` path in the table below stays valid
+through the symlinks. When investigating how vendored software actually behaves (CLI flags, API
+semantics, validation logic, error paths), **read the source** instead of looking up web
+documentation — docs frequently describe a different version than the one deployed, and sometimes
+lie outright. Fall back to web docs only for upstreams not vendored here or for tutorial-style
+material, and corroborate against the pinned tag's source before trusting them.
 
 | Question about                                                                                                | Resolves to                                                                                                       |
 | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -165,10 +170,10 @@ the pinned tag's source before trusting them.
 | rustical behavior (CalDAV/CardDAV, OIDC login + `require_group`, app tokens, figment config/env layering)     | `./repos/rustical/` (lennart-k/rustical, tag `v0.19.1` = nixpkgs-unstable pin)                                    |
 | T3 Code behavior (t3 server CLI, provider adapters incl. OpenCode, pairing/remote access, managed policy)     | `./repos/t3code/` (pingdotgg/t3code, tag `v0.1.8` = nixpkgs-unstable pin; user docs in `docs/user/`)              |
 
-If a needed upstream is not vendored yet, add it as a submodule — or, for nixpkgs-class giants, a
-reference-clone entry in `repos/reference-repos.json` (see the `effect-services` skill →
-"Adding a New Vendored Submodule") — pinned to the tag nixpkgs builds, rather than relying on web
-lookups.
+If a needed upstream is not vendored yet, add it as a submodule — or, for giant trees
+(nixpkgs-class or heavyweight apps), a reference-clone entry in `repos/reference-repos.json`
+(see the `effect-services` skill → "Adding a New Vendored Submodule") — pinned to the tag
+nixpkgs builds, rather than relying on web lookups.
 
 ### Hosts
 

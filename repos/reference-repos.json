@@ -10,5 +10,35 @@
     "url": "https://github.com/NixOS/nixpkgs.git",
     "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
     "branch": "nixos-unstable"
+  },
+  {
+    "name": "astro",
+    "url": "https://github.com/withastro/astro.git",
+    "rev": "dec769217f62b4f7546b448c4e9f947bda4422c8"
+  },
+  {
+    "name": "effect",
+    "url": "https://github.com/Effect-TS/effect.git",
+    "rev": "506eef143bcc1750ce58920aac1e45da7265d103"
+  },
+  {
+    "name": "kanidm",
+    "url": "https://github.com/kanidm/kanidm.git",
+    "rev": "547933867e87da737e79d26942dc9261adaa5ee9"
+  },
+  {
+    "name": "openclaw",
+    "url": "https://github.com/openclaw/openclaw.git",
+    "rev": "1b58cb9a1b4f4353e1add63c8506db4d890962e8"
+  },
+  {
+    "name": "opencode",
+    "url": "https://github.com/anomalyco/opencode.git",
+    "rev": "68bc26b7da1990ce10ffecfbc1e09eb13aa5d824"
+  },
+  {
+    "name": "t3code",
+    "url": "https://github.com/pingdotgg/t3code.git",
+    "rev": "bf469bb19669671d0df2efda74ed73867a7137c0"
   }
 ]
