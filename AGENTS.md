@@ -250,7 +250,9 @@ wins), so under T3 the wildcard outvotes the entire list above, **including the 
 denies**. The config rules above govern PLAIN opencode sessions only. The mode-independent
 enforcement layer is the HM-deployed **`homelab-permission-gate` plugin**
 (`nix-config/modules/ai/ai-opencode/permission-gate.nix`): its `permission.evaluate` hook fires
-after ALL rule layers and escalates — **ASK**: `git push` (all force variants), `agent-git
+after ALL rule layers and escalates — **ASK**: `git push`/`send-pack`/`http-push` (all force
+variants — the plumbing spellings are the same publish lane, round 6 BL1: send-pack REALLY
+PUSHED), `agent-git
 push`/`approve` (any spelling, basename-matched), `git reset` (ANY form — another agent's git
 process), `git branch -f/-D`, `git checkout -B` / `git switch -C`, `git update-ref` /
 `symbolic-ref`, `git worktree remove`, git config injection (`-c` is ALLOWLIST-gated: only
@@ -265,38 +267,47 @@ worktree dirs, or the repo checkouts — the one sanctioned auto-allow; fail-clo
 expansions/globs, inexact escapes, symlink components, checkout roots, worktree umbrellas and
 the bases themselves always ask; owner decision 2026-12-11b), ANY write-redirect target
 outside sinks/sanctioned dirs on ANY otherwise-fluid command (`cat x > ~/.bashrc` → ask;
-redirect-target containment), EXECUTOR ASSIGNMENTS (round-5 A5 FULL state-executor list — ask
-even for PLAIN-SCALAR values: `PATH` (command-name hijack, execution-proven), `LD_PRELOAD`,
-`LD_AUDIT`, `BASH_ENV`, `ENV`, `NODE_OPTIONS`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`,
-`SSH_ASKPASS`, `GIT_TEMPLATE_DIR`, `GIT_SSH_COMMAND`/`GIT_SSH`/`GIT_EXTERNAL_DIFF`/
+redirect-target containment), EXECUTOR ASSIGNMENTS (round-5 A5 + round-6 M1/M4 state-executor
+list — ask even for PLAIN-SCALAR values: `PATH` (command-name hijack, execution-proven),
+`LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH`, `PYTHONPATH`, `PERL5LIB`, `RUBYLIB`, `BASH_ENV`,
+`ENV`, `NODE_OPTIONS`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `SSH_ASKPASS`, `HOME`,
+`XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS` (M1: `HOME=/tmp/evil git p` ran a planted `~/.gitconfig`
+alias — execution-proven), `GIT_TEMPLATE_DIR`, `GIT_SSH_COMMAND`/`GIT_SSH`/`GIT_EXTERNAL_DIFF`/
 `GIT_PAGER`/`GIT_EDITOR`/`GIT_SEQUENCE_EDITOR`/`GIT_ASKPASS`/`GIT_EXEC_PATH`/
 `GIT_PROXY_COMMAND`/`GIT_CONFIG*`, any `*_EDITOR`/`*_PAGER`/`*_VISUAL`; PLUS any assignment
 with a non-plain-scalar value — spaces, `$`, backtick, backslash, leading `~`; non-executor
 bare scalars like `A=1 git status` stay fluid; declaration forms `export`/`declare -x`/
 `typeset`/`readonly`/`local` classify the same WHENEVER visible, and `set -a`/`-o allexport`
 ask), SHELL-STATE BUILTINS (`hash -p` command-name hijack, `enable -f` dlopen, `source FILE`/
-`. FILE` — ask; documented asymmetry: `bash FILE` stays residual, neither parses contents),
+`. FILE` — ask; `trap '<payload>' <sig…>` word-scanned like eval — deny words DENY, else ask
+(EXIT/DEBUG/ERR deferred execution, round 6 BL3; list/remove/disable fluid); documented
+asymmetry: `bash FILE` stays residual, neither parses contents),
 git EXEC-CAPABLE FLAGS with any verb (`--template[=]`, `--upload-pack`/clone `-u`,
-`--receive-pack`, filter-branch filters, `rebase -x/--exec`, `bisect run` → ask),
+`--receive-pack`, filter-branch filters, `rebase -x/--exec`, `bisect run`, `submodule foreach
+<cmd>` (payload-scanned), `tag -f/-d` (history-mutating, round 6 M3) → ask),
 PACKAGE-RUNNER payloads
 (`npx`/`corepack`/`bunx`/`pnpx` absorbed as precommands; `npm exec/x`, `yarn dlx/exec`,
 `pnpm dlx/exec/x`, `bun x` re-classify the payload; `--node-arg` payload flags fail closed —
 `npx sudo -i` DENIES, `npx npm publish`
 asks), `deploy`/`morph`/`deploy.sh`/`manual-release.sh`/`nix run <ANY-ref>#deploy*|
 #remote-build*` (+ unknown `nix` flags and local/unknown `nix run` ref shapes ask; remote
-non-deploy refs stay residual), `npm|yarn|pnpm publish`, `nixos-rebuild … switch|test|boot`,
+non-deploy refs stay residual), `npm|yarn|pnpm|cargo publish`, `nixos-rebuild … switch|test|boot`,
 `darwin-rebuild`, `remote-build-*`, `systemctl start|stop|restart …t3code…`, `ssh` to fleet
-hosts, `webfetch`, edits to `nix-config/**/secrets/**` + `.sops.yaml`, ANY unprovable command
+hosts (+ `ssh`/`scp` `-o ProxyCommand`/`LocalCommand`/`PermitLocalCommand` ask REGARDLESS of
+host — local exec, round 6 BL4; `scp`/`rsync` fleet-host `[user@]host:path` specs ask, and
+`rsync -e/--rsh` asks regardless of host — names the executor, round 6 M2), `webfetch`, edits to `nix-config/**/secrets/**` + `.sops.yaml`, ANY unprovable command
 word OR decision-carrying argument (`$CMD`, `${x:-…}`, `{a,b}`, `git $A`, `ssh $H`,
 `nixos-rebuild $V` — never allow; `eval` and `-c`-style string payloads are word-scanned +
 re-classified); **DENY**: `sops`, `sudo`/`sudoedit`/`pkexec`/`doas` (never downgraded —
-detection covers every single-command spelling probed by FIVE review-battery rounds —
+detection covers every single-command spelling probed by SIX review-battery rounds —
 **bounded by the documented residual set, not unlimited**: quotes/escapes/byte-exact ANSI-C,
 the full precommand family incl. package runners with COMPLETE flag specs, clusters and
 `env -S` payload splicing — out-of-spec flags and GNU-escape payloads fail closed (the
 sanitized word-scan recovers `env -S '\_sudo …'` to DENY) — redirects (`&>`, `2>`,
 leading/trailing), assignments, absolute paths; whole-word scan catches deny names inside
-unprovable command words). Documented residuals (§3 of the runbook, EXACT list): **the BOUNDED
+unprovable command words). Documented residuals (§3 of the runbook — a CLASS description with
+examples, NOT an exhaustive enumeration, round 6 M3: the class is "any command that executes
+another program/string the matcher does not parse"): **the BOUNDED
 DECLARATION LANE (round 5 B1 — upstream, NOT plugin-fixable: parse.ts :224-225
 `if (item.declaration) continue`, identical skip verified in the deployed v2.4.1 binary —
 `export/declare/typeset/readonly/local/unset` statements and bare `VAR=value;` statements

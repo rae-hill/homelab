@@ -502,7 +502,9 @@
   **(RC1/B1 — upstream, NOT plugin-fixable):** opencode drops declaration
   statements BEFORE permission.assert (vendored parse.ts :224-225
   `if (item.declaration) continue`; IDENTICAL minified skip verified in the
-  deployed v2.4.1 binary at byte offset 179788381/0xAB75A5D, scanner tags
+  deployed v2.4.1 binary (loop starts at byte offset 179788352/0xAB75A40 —
+  round-6 M5 correction of the originally cited :381, which pointed 29
+  bytes into the loop), scanner tags
   `{declaration:!0}` for declare/typeset/export/readonly/local/unset/
   unsetenv; BARE assignment statements are never emitted as commands at
   all). Execution-proven lanes: `export GIT_SSH_COMMAND='sudo -i'; git
@@ -565,3 +567,76 @@
   green host + sandbox). Evidence hygiene unchanged: every battery log
   prints the plugin blob sha256 == the final HEAD blob. Canary §6
   untouched. NO push (worker lane).
+- **PR #20 review round 6 (2026-12-12, R7 fresh deepseek, FINAL-verdict-pass
+  against the ship criterion): REQUEST_CHANGES → fixed.** Criteria 1/2/4/5
+  PASSED at the round-5 blob (all sixteen preserved batteries reproduce
+  pinned numbers; A-class gates 54/54; integrity corrections verified
+  honest; fluidity perfect — 0 over-ask outside the 8 registered
+  directions). Criterion 3 PARTIAL / criterion 6 FAIL: FOUR plugin-visible
+  under-gates + one falsified bound claim — every fix one of three
+  mechanical kinds already proven in this branch. **(BL1)** PUBLISH
+  PLUMBING: `git send-pack`/`git http-push` joined the git-push class (all
+  spellings via the global-opt stripper — reviewer-verified send-pack
+  REALLY PUSHED: branch created, --force fast-forwarded a fixture remote).
+  **(BL2)** `git submodule foreach <cmd>` = payload-cmd shape (identical
+  to gated bisect-run/rebase-exec): payload word-scanned — deny words
+  DENY (execution-proven `foreach --recursive marker.sh` RAN), else ask;
+  status/update/add/sync/deinit stay fluid. **(BL3)** `trap '<payload>'
+  SIG…` = deferred execution (EXIT/0/DEBUG/ERR/RETURN; DEBUG fires PER
+  COMMAND, marker-verified) — the runbook's own PAYLOAD-class invariant
+  covered it, `grep -c trap runbook` was 0: payload word-scanned like
+  eval (deny → deny, else ask); bare `trap`/`trap -`/`trap ''` stay
+  fluid. **(BL4)** `ssh -o ProxyCommand/LocalCommand/PermitLocalCommand`
+  executes LOCALLY regardless of destination (marker EXECUTED on a
+  github.com target) → ask in every -o spelling (separated, attached,
+  quoted, key/value); scp inherits (passes ssh flags). **(M1)** HOME /
+  XDG_CONFIG_HOME / XDG_CONFIG_DIRS joined the state-executor list (ask
+  even for plain scalars): `HOME=/tmp/evil git p` executed a planted
+  ~/.gitconfig alias (marker ALIAS-RAN; `!sudo -i` attempted real sudo) —
+  these reach the SAME file GIT_CONFIG_GLOBAL does, so the "every
+  alias/injection SETUP vector is gated" bound is RESTORED and re-verified
+  TRUE for every plugin-visible vector; GIT_CONFIG_NOSYSTEM confirmed
+  benign (only excludes system config) but stays gated by the GIT_CONFIG*
+  pattern (registered over-ask); GIT_DIR/GIT_WORK_TREE remain the
+  documented config-redirection residual (env twins of -C/--git-dir, C5
+  control fluid by design). **(M2)** fleet lane extended: scp/rsync
+  `[user@]host:path` specs match the fleet hosts (scp-fleet/rsync-fleet);
+  `rsync -e/--rsh` asks REGARDLESS of host (names the remote-shell
+  executor; short clusters containing -e too); expanding hosts ask.
+  **(M3)** the "EXACT set" residual wording was FALSIFIED (find -exec,
+  awk system(), sed s///e, make -f, docker/podman run, git svn dcommit,
+  git p4 submit, yarn node, npm exec -- node -e, node -e all allow and
+  were absent) → residual section rewritten as a CLASS description with
+  examples, never an enumeration: "ANY command that executes another
+  program or string the matcher does not parse". Decision (reviewer's
+  call-or-document): `git tag -f/-d` GATED (git-tag-force-delete —
+  history-mutating, branch -f/-D rationale); tag creation/annotation/
+  listing/verification stay fluid, publishing rides git-push.
+  **(M4)** decision: LD_LIBRARY_PATH + PYTHONPATH (+ PERL5LIB/RUBYLIB for
+  consistency with PERL5OPT/RUBYOPT) ADDED to the executor list
+  (fail-safe option; tiny fluidity cost — registered). **(M5)** binary
+  citation TIGHTENED: the v2.4.1 declaration-skip loop STARTS at byte
+  179788352 (0xAB75A40); the previously cited 179788381/0xAB75A5D pointed
+  29 bytes INTO the loop — corrected in runbook + this log. **(M6)**
+  EVIDENCE HYGIENE: round-5's preserved logs carried a stale INTERMEDIATE
+  blob sha (beae3fae… — the worktree file pre-dating the final header
+  edits, behaviorally identical; R7 re-ran everything at fabadb73… and all
+  numbers reproduced, so results stood but the artifact trail did not).
+  ALL battery logs regenerated against the FINAL round-6 blob; the
+  sha-printing rule is absolute: every log header carries the plugin
+  blob sha256 and it must equal `git cat-file blob HEAD:<plugin>`.
+  Judgment calls beyond the minimum (disclosed): `gh repo clone` added to
+  the gh read set (P7 — local clone, remote read; want allow), `cargo
+  publish` added to package-publish (P12 CHECK row — publish is publish);
+  `git remote set-url` stays FLUID (P4 CHECK — every publish VERB remains
+  gated, so the URL swap cannot publish alone). Reviewer-cleared residuals
+  NOT touched: git svn/p4 bridges, yarn node / node -e family, the eight
+  (now twelve) registered over-ask directions. Tests: 63 → 71 (R6 blocks:
+  send-pack/http-push incl. -C/-c spellings, foreach flag forms + deny
+  payloads, trap EXIT/0/DEBUG/ERR/RETURN + fluid list/remove/disable,
+  ProxyCommand/LocalCommand all four -o spellings + case-insensitivity +
+  non-exec-option controls, scp/rsync fleet + local/non-fleet controls +
+  rsync -e forms + expanding hosts, HOME/XDG/LD_LIBRARY_PATH/PYTHONPATH/
+  PERL5LIB/RUBYLIB scalars + GIT_DIR/GIT_WORK_TREE fluid twins, tag
+  force/delete + six benign tag forms, cargo/gh-repo-clone/request-pull/
+  find-no-exec controls). Canary §6 untouched. NO push (worker lane).
