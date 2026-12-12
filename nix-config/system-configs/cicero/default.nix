@@ -43,6 +43,7 @@ in
       nixos.step-ca
       nixos.homelab-service-apphost
       nixos.cicero-observability
+      nixos.failure-notifs
 
       nixos.host-cicero-hardware
       nixos.host-cicero-security

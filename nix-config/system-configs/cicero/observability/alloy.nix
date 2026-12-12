@@ -98,5 +98,11 @@ in
       # Ensure Alloy starts after cert is available
       systemd.services.alloy.after = [ "acme-${ciceroMetrics.domain}.service" ];
       systemd.services.alloy.wants = [ "acme-${ciceroMetrics.domain}.service" ];
+
+      # cicero's Alloy ships this host's journal to augustus' Loki; if it dies,
+      # cicero goes dark in log terms. Attach here — this is cicero's own
+      # host-config module, NOT the shared observability-alloy.nix that augustus
+      # imports — mirroring augustus's attachServices = [ "alloy" ].
+      services.failure-notifs.attachServices = [ "alloy" ];
     };
 }

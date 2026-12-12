@@ -36,6 +36,20 @@
         variant = "";
       };
 
+      # Systemd failure notifications, direct to Pushover (failure-notifs
+      # module). cicero-exclusive services attach in their own modules per the
+      # nix-services skill's placement rules (step-ca in identity-step-ca, alloy
+      # in ./observability/alloy.nix); the shared/host-level services this host
+      # runs attach here: caddy (reverse proxy for the CA + observability
+      # vhosts) and tailscaled (the management path to this CA host).
+      services.failure-notifs = {
+        enable = true;
+        attachServices = [
+          "caddy"
+          "tailscaled"
+        ];
+      };
+
       system.stateVersion = "25.11";
     };
 }

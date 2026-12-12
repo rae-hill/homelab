@@ -440,5 +440,14 @@ in
         startLimitIntervalSec = 600;
         startLimitBurst = 40;
       };
+
+      # cicero is the ONLY importer of this module and runs failure-notifs, so
+      # the OnFailure attach lives here (nix-services skill placement: a
+      # single-host-exclusive service attaches in its own service module).
+      # step-ca is why cicero exists — a sustained CA outage is always
+      # page-worthy. The Restart=/start-limit retry above means OnFailure only
+      # fires once ~10 min of self-heal is exhausted, so this pages on a real
+      # outage, not a transient restart.
+      services.failure-notifs.attachServices = [ "step-ca" ];
     };
 }

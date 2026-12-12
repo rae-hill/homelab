@@ -22,6 +22,22 @@
       # extraSetFlags). Owner practice confirmed 2026-12-08.
       services.tailscale.extraSetFlags = [ "--ssh" ];
 
+      # Systemd failure notifications, direct to Pushover (failure-notifs
+      # module). Attach the shared/host-level services this host runs: caddy
+      # (reverse proxy for the public API/UI), homelab-api + its secret
+      # provisioner, and tailscaled — praeconinus is network-isolated from
+      # step-ca, so Tailscale SSH IS the management path and losing it is
+      # page-worthy.
+      services.failure-notifs = {
+        enable = true;
+        attachServices = [
+          "caddy"
+          "homelab-api"
+          "homelab-secret-provisioner"
+          "tailscaled"
+        ];
+      };
+
       system.stateVersion = "25.05";
     };
 }
