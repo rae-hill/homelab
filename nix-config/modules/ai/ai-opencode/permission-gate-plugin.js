@@ -1045,7 +1045,11 @@ export function stripGhGlobalOptsTokens(tokens) {
 const GH_READ_MAP = new Map([
   ["pr", new Set(["view", "list", "diff", "checks", "status"])],
   ["issue", new Set(["view", "list"])],
-  ["repo", new Set(["view", "list", "clone"])],
+  // round 7 R1: `clone` REMOVED from the repo read set — R8 overturned the
+  // round-6 judgment call: clone executes repo hooks (same capability class
+  // as --template) and `gh repo clone a/b -- --upload-pack=…` forwards the
+  // tail into git clone unexamined (6 ask→allow regressions). Ask restored.
+  ["repo", new Set(["view", "list"])],
   ["run", new Set(["view", "list", "watch"])],
   ["workflow", new Set(["view", "list"])],
   ["release", new Set(["view", "list"])],
@@ -1137,13 +1141,15 @@ export const SHELL_ASK_CLASSES = [
 // case-insensitive (DNS semantics).
 const SSH_FLEET_RE = /\b(?:augustus|cicero|praeconinus|aedilis|mini|nixos)\b/
 
-// ssh -o exec options (round 6 BL4): these option names make ssh EXECUTE a
-// program LOCALLY — ProxyCommand (every connection), LocalCommand (after
-// successful session, with PermitLocalCommand). Matched in every -o
-// spelling: separated (`-o ProxyCommand=…`), attached (`-oProxyCommand=…`),
-// quoted value token (`-o "ProxyCommand=…"` decodes to `ProxyCommand=…`),
-// and the separated key/value shape (`-o ProxyCommand '<cmd>'`).
-const SSH_EXEC_OPTION_RE = /^(?:ProxyCommand|LocalCommand|PermitLocalCommand)(?:[=\s]|$)/i
+// ssh -o exec/config-indirection options (round 6 BL4 + round 7 BLOCKER 3):
+// ProxyCommand/LocalCommand/KnownHostsCommand name a program ssh EXECUTES
+// LOCALLY (reviewer marker-verified; KnownHostsCommand honored per ssh -G);
+// PermitLocalCommand enables the LocalCommand lane; Include pulls in a
+// config file whose contents are unprovable (can carry ProxyCommand).
+// Matched in every -o spelling: separated (`-o ProxyCommand=…`), attached
+// (`-oProxyCommand=…`), quoted value token, and separated key/value
+// (`-o ProxyCommand '<cmd>'`).
+const SSH_EXEC_OPTION_RE = /^(?:ProxyCommand|LocalCommand|PermitLocalCommand|KnownHostsCommand|Include)(?:[=\s]|$)/i
 function sshHasExecOption(tokens) {
   for (let k = 1; k < tokens.length; k++) {
     const t = tokens[k]
@@ -1306,6 +1312,13 @@ function rmPathProvablyContained(raw, exact, recursiveState) {
 // the final symlink — `> /tmp/link` truncates the TARGET, round 3 seam 1).
 export function redirectTargetContained(raw, exact) {
   if (REDIRECT_SINKS.has(raw)) return true
+  // Round-7 twin-spelling self-audit (twin row M5): the SHELL-REDIRECT twin
+  // of the edit/write-action secrets gate — a write redirect targeting sops
+  // secrets material is NEVER "contained", even inside a repo checkout
+  // (truncating/overwriting an encrypted secrets file is the same
+  // authorization shape as editing it; asks via the existing
+  // redirect-target / rm-unscoped lanes at every call site).
+  if (exact !== false && isSecretsPath(raw)) return false
   return rmPathProvablyContained(raw, exact, { value: true })
 }
 
@@ -1361,6 +1374,15 @@ export function classifyRmTokens(tokens, exacts, leadingTargets, ops) {
   const recursiveState = { value: recursive }
   for (const p of paths) {
     if (p.raw.length > 1 && p.raw.endsWith("/")) recursiveState.value = true
+    // Round 7 (reviewer r7-inert invariant "rm secrets path → ask"):
+    // DELETING sops secrets material is the owner lane — the rm twin of the
+    // edit/write-action secrets gate and the write-redirect secrets gate
+    // (twin-audit M5/M7). Any path argument matching the secrets patterns
+    // (bare directory form included, via the trailing-slash variant) makes
+    // the rm unscoped → ask, even inside a sanctioned repo checkout.
+    // Fail-safe lexical match: `secrets/../x` asks although `..` resolves
+    // out of the directory (same fail-closed direction as rm expansions).
+    if (isSecretsPath(p.raw) || isSecretsPath(p.raw.endsWith("/") ? p.raw : `${p.raw}/`)) return "unscoped"
     if (!rmPathProvablyContained(p.raw, p.exact, recursiveState)) return "unscoped"
   }
   return "scoped"
@@ -1417,6 +1439,13 @@ function collectWriteTargets(n) {
 // GIT_EXTERNAL_DIFF/PAGER/EDITOR/SEQUENCE_EDITOR/ASKPASS/EXEC_PATH/
 // PROXY_COMMAND. Two rules:
 //  1. NAME-based: known executor env names ask even for plain-scalar values.
+//     Round 7 additions: BROWSER (git help/web--browse launches $BROWSER —
+//     twin-audit G3), GIT_ALLOW_PROTOCOL / GIT_PROTOCOL_FROM_USER (re-enable
+//     the `ext::` transport, which runs an arbitrary program — twin-audit
+//     G2; the ext:: URL token itself is gated in the git branch), and
+//     SSH_AUTH_SOCK (points ssh at an attacker-mediated agent socket —
+//     every key operation and touch-gated signature flows through it;
+//     reviewer r7-fresh F6i hard under-gate).
 //  2. VALUE-based (the invariant): a value that is not a provably plain
 //     scalar — whitespace (multi-word ⇒ a command line), $/`/\ (expansion or
 //     escapes), or a leading ~ — makes the event unprovable → ask. Other
@@ -1428,7 +1457,7 @@ function collectWriteTargets(n) {
 // hijack, execution-proven by the reviewer). The runbook's "plain scalars
 // stay fluid" claim is scoped by this list (B3 correction).
 const EXECUTOR_ASSIGNMENT_RE =
-  /^(?:PATH|LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|BASH_ENV|ENV|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|SSH_ASKPASS|HOME|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|CONFIG[0-9A-Z_]*)|(?:[A-Za-z0-9_]+_)?(?:EDITOR|PAGER|VISUAL))$/
+  /^(?:PATH|LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|BASH_ENV|ENV|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|SSH_ASKPASS|SSH_AUTH_SOCK|HOME|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|ALLOW_PROTOCOL|PROTOCOL_FROM_USER|CONFIG[0-9A-Z_]*)|(?:[A-Za-z0-9_]+_)?(?:EDITOR|PAGER|VISUAL|BROWSER))$/
 const UNPROVABLE_ASSIGNMENT_VALUE_RE = /[\s$`\\]|^~/
 
 function classifyAssignments(assignments) {
@@ -1641,6 +1670,116 @@ function classifyRunnerPayload(tokens, vars, depth) {
   return classifyShell(payload.join(" "), vars, depth + 1)
 }
 
+// Known git SUBCOMMANDS whose dashed-builtin spelling (git-<name>) classifies
+// exactly like the spaced form (round 7 BLOCKER 1). Dangerous forms of the
+// gated verbs are caught by their classes FIRST (the rewrite feeds the normal
+// git pipeline); this list only decides which dashed names may stay FLUID in
+// their benign forms. Anything NOT here — transport/server plumbing
+// (git-receive-pack, git-upload-pack, git-http-backend, git-daemon,
+// git-shell), internal helpers (git-submodule--helper, git-remote-https),
+// deep plumbing (git-fast-import, git-update-index, git-commit-tree), and
+// third-party git-* tools (git-lfs, git-flow — not used in this repo) —
+// asks fail-closed per the design invariant (`git-dashed-unknown`).
+const KNOWN_GIT_SUBCOMMANDS = new Set([
+  "add",
+  "am",
+  "apply",
+  "archive",
+  "bisect",
+  "blame",
+  "branch",
+  "bugreport",
+  "bundle",
+  "cat-file",
+  "cherry-pick",
+  "citool",
+  "clean",
+  "clone",
+  "column",
+  "commit",
+  "config",
+  "count-objects",
+  "describe",
+  "diff",
+  "difftool",
+  "fetch",
+  "filter-branch",
+  "fmt-merge-msg",
+  "for-each-ref",
+  "format-patch",
+  "fsck",
+  "gc",
+  "grep",
+  "gui",
+  "hash-object",
+  "help",
+  "init",
+  "instaweb",
+  "log",
+  "ls-files",
+  "ls-remote",
+  "ls-tree",
+  "maintenance",
+  "merge",
+  "merge-base",
+  "mergetool",
+  "mv",
+  "notes",
+  "pull",
+  "push",
+  "range-diff",
+  "rebase",
+  "reflog",
+  "remote",
+  "repack",
+  "request-pull",
+  "reset",
+  "restore",
+  "revert",
+  "rm",
+  "send-email",
+  "shortlog",
+  "show",
+  "show-branch",
+  "sparse-checkout",
+  "stash",
+  "status",
+  "submodule",
+  "switch",
+  "symbolic-ref",
+  "tag",
+  "update-ref",
+  "verify-commit",
+  "verify-tag",
+  "whatchanged",
+  "worktree",
+])
+
+// Server/transport plumbing — ask under BOTH spellings (spaced: explicit
+// gate; dashed: falls through to git-dashed-unknown). These serve the
+// network transport or run as daemons; no agent workflow invokes them
+// directly, and they are the twins of the gated publish lane (round 7
+// twin-audit E1/E2). `git svn`/`git p4` stay in the reviewer-cleared
+// executor residual (deliberately NOT here).
+const GIT_SERVER_PLUMBING = new Set([
+  "daemon",
+  "http-backend",
+  "receive-pack",
+  "shell",
+  "upload-archive",
+  "upload-pack",
+])
+
+// git branch classifier inputs: dashed builtins are rewritten to their spaced
+// equivalent WITHOUT mutating n.tokens (the ops/exacts arrays must stay
+// aligned for the redirect scan that runs after classifyCommand).
+function gitDashedFallback(dashedGitSub) {
+  if (dashedGitSub !== undefined && !KNOWN_GIT_SUBCOMMANDS.has(dashedGitSub)) {
+    return { kind: "ask", name: "git-dashed-unknown" }
+  }
+  return null
+}
+
 // Classify the COMMAND itself (no redirect-target generalization).
 // `vars` (optional): assignment map harvested across the event's resources,
 // used to resolve a bare `$NAME`/`${NAME}` command word.
@@ -1757,7 +1896,9 @@ export function classifyCommand(n, vars, depth) {
   if (cmd === "trap") {
     const args = n.tokens.slice(1)
     if (args.length === 0) return null
-    if (args[0] === "-" || args[0] === "") return null
+    // list/remove/disable forms run NOTHING (round 7 over-ask fix: -l lists
+    // signal names, -p prints handlers, `trap -` removes, `trap ''` disables)
+    if (args[0] === "-" || args[0] === "" || args[0] === "-l" || args[0] === "-p" || args[0] === "--help") return null
     const d = DENY_WORD_RE.exec(args.join(" "))
     if (d) return { kind: "deny", name: d[1] === "sudoedit" ? "sudo" : d[1] }
     return { kind: "ask", name: "trap-payload" }
@@ -1776,8 +1917,21 @@ export function classifyCommand(n, vars, depth) {
     return classifyRunnerPayload(n.tokens.slice(2), vars, depth)
   }
 
-  if (cmd === "git") {
-    const { rest, unknownFlag, unsafeConfig, execPath } = stripGitGlobalOptsTokens(n.tokens)
+  // DASHED GIT BUILTINS (round 7 BLOCKER 1): /…/libexec/git-core/git-push ≡
+  // `git push` — the SAME program under the spelling that sits on disk (the
+  // reviewer's chain: ls the store path → git-config --global core.hooksPath
+  // → fluid git checkout runs the hook, ALL allowed pre-fix; and a REAL PUSH
+  // via absolute git-push). Rewrite to the spaced form and run the full git
+  // pipeline; a dashed name that is NOT a known subcommand asks fail-closed.
+  // n.tokens is NOT mutated — ops/exacts stay aligned for the redirect scan.
+  let dashedGitSub
+  let gitTokens = n.tokens
+  if (/^git-.+/.test(cmd)) {
+    dashedGitSub = cmd.slice(4)
+    gitTokens = ["git", dashedGitSub, ...n.tokens.slice(1)]
+  }
+  if (cmd === "git" || dashedGitSub !== undefined) {
+    const { rest, unknownFlag, unsafeConfig, execPath } = stripGitGlobalOptsTokens(gitTokens)
     // --exec-path[=DIR] repoints git's external-subcommand search path →
     // arbitrary execution with ANY trailing verb (round 4 B4)
     if (execPath) return { kind: "ask", name: "git-exec-path" }
@@ -1794,7 +1948,7 @@ export function classifyCommand(n, vars, depth) {
       // ANY write form (no read flag) — round 3 seam 3c: G9/G10 wrote
       // include.path / core.fsmonitor straight through `git config --global`
       if (!rest.slice(1).some((t) => GIT_CONFIG_READ_FLAGS.has(t))) return { kind: "ask", name: "git-config-write" }
-      return null
+      return gitDashedFallback(dashedGitSub)
     }
     // Exec-capable flags ANYWHERE in the git command (round 5 A1, any verb):
     // --template plants executable hooks (git init/clone — reviewer-proven
@@ -1804,12 +1958,37 @@ export function classifyCommand(n, vars, depth) {
     // Long forms in separated, =attached and prefix variants (--template
     // also covers --template-dir-style unknowns, which fail closed anyway).
     for (const t of rest) {
-      if (/^--(?:template|upload-pack|receive-pack)(?:$|=)/.test(t)) return { kind: "ask", name: "git-exec-flag" }
+      if (/^--(?:template|upload-pack|receive-pack|trailer-command)(?:$|=)/.test(t)) {
+        return { kind: "ask", name: "git-exec-flag" }
+      }
       if (/^--(?:tree|index|env|msg|parent|subdirectory|commit)-filter(?:$|=)/.test(t)) {
         return { kind: "ask", name: "git-exec-flag" }
       }
+      // ext:: transport runs an arbitrary program (`git fetch 'ext::sh -c …'`)
+      // — the URL itself names the executor (round 7 twin-spelling self-audit).
+      if (/^ext::/i.test(t)) return { kind: "ask", name: "git-exec-flag" }
     }
     const sub = rest[0]
+    // Server/transport plumbing: the network-facing twins of the gated
+    // publish lane and the dashed-unknown set. The DASHED spellings
+    // (git-receive-pack, git-daemon, …) already ask via git-dashed-unknown;
+    // gate the SPACED spellings identically so the family closes in both
+    // directions (round 7 twin-audit rows E1/E2 — `git daemon`,
+    // `git receive-pack`). No daily-driver agent workflow invokes these.
+    if (sub !== undefined && GIT_SERVER_PLUMBING.has(sub)) {
+      return { kind: "ask", name: "git-server-plumbing" }
+    }
+    // internal plumbing that sh -c's a payload per submodule (round 7
+    // BLOCKER 2, execution-proven: `submodule--helper foreach 'id -u'`
+    // printed 1000) — ANY form gates; payload word-scanned like the gated
+    // `submodule foreach` twin (deny words DENY, else ask); the dashed twin
+    // (git-submodule--helper) arrives here via the BLOCKER-1 rewrite.
+    if (sub !== undefined && sub.startsWith("submodule--helper")) {
+      const payload = rest.slice(1).filter((t) => t !== "foreach" && t !== "--recursive" && t !== "--quiet")
+      const d = DENY_WORD_RE.exec(payload.join(" "))
+      if (d) return { kind: "deny", name: d[1] === "sudoedit" ? "sudo" : d[1] }
+      return { kind: "ask", name: "git-submodule-helper" }
+    }
     if (sub === "clone" && rest.slice(1).some((t) => t === "-u" || /^-u.+/.test(t))) {
       return { kind: "ask", name: "git-exec-flag" } // clone -u = --upload-pack
     }
@@ -1840,7 +2019,7 @@ export function classifyCommand(n, vars, depth) {
     }
     const joined = ["git", ...rest].join(" ")
     for (const c of SHELL_ASK_CLASSES) if (c.re.test(joined)) return { kind: "ask", name: c.name }
-    return null
+    return gitDashedFallback(dashedGitSub)
   }
 
   if (cmd === "agent-git" || cmd === "agent-git.sh") {
@@ -1870,11 +2049,14 @@ export function classifyCommand(n, vars, depth) {
   }
 
   if (cmd === "ssh") {
-    // -o exec options (round 6 BL4): ProxyCommand/LocalCommand name a
-    // program ssh EXECUTES locally (reviewer marker-verified);
-    // PermitLocalCommand enables the LocalCommand lane. Ask REGARDLESS of
+    // -o exec/config-indirection options (rounds 6-7): ask REGARDLESS of
     // host — the execution is local, the fleet matcher never sees it.
     if (sshHasExecOption(n.tokens)) return { kind: "ask", name: "ssh-exec-option" }
+    // -F <configfile>: the file can carry ProxyCommand & co — contents
+    // unprovable → config indirection, ask (round 7 BLOCKER 3; separated,
+    // attached -Ffile, and cluster forms). -I <pkcs11.so>: dlopen'd library.
+    if (n.tokens.slice(1).some((t) => /^-[a-zA-Z]*F/.test(t))) return { kind: "ask", name: "ssh-config-file" }
+    if (n.tokens.slice(1).some((t) => /^-[a-zA-Z]*I/.test(t))) return { kind: "ask", name: "ssh-pkcs11-lib" }
     // any unresolvable expansion → the host (or the remote command) is
     // unprovable → ask (seam 3a: `H=augustus; ssh $H`)
     if (n.tokens.slice(1).some((t) => HAS_EXPANSION_RE.test(t))) return { kind: "ask", name: "ssh-unprovable-host" }
@@ -1885,15 +2067,25 @@ export function classifyCommand(n, vars, depth) {
   }
 
   if (cmd === "scp" || cmd === "rsync") {
-    // scp passes ssh's flags through (incl. -o ProxyCommand); rsync's
-    // -e/--rsh NAMES the remote-shell executor program (round 6 M2) —
-    // ask regardless of host.
+    // scp passes ssh's flags through (incl. -o ProxyCommand and -F config);
+    // scp/sftp -S NAMES the transport program (round 7 BLOCKER 3,
+    // execution-proven: fake ssh RAN); rsync's -e/--rsh/--rsync-path name
+    // executor programs (round 6 M2 + round 7 attached/cluster fix: the old
+    // /^-[a-zA-Z]*e[a-zA-Z]*$/ could NOT match '-e/tmp/evil' — slash outside
+    // the class — contradicting the doc claim; the regex now matches
+    // separated, ATTACHED (-e/path) and clustered (-ave, -ave/path) forms).
     if (sshHasExecOption(n.tokens)) return { kind: "ask", name: "ssh-exec-option" }
+    if (cmd === "scp") {
+      if (n.tokens.slice(1).some((t) => /^-[a-zA-Z]*S/.test(t))) return { kind: "ask", name: "scp-executor" }
+      if (n.tokens.slice(1).some((t) => /^-[a-zA-Z]*F/.test(t))) return { kind: "ask", name: "ssh-config-file" }
+    }
     if (cmd === "rsync") {
       for (let k = 1; k < n.tokens.length; k++) {
         const t = n.tokens[k]
-        if (t === "-e" || t === "--rsh" || t.startsWith("--rsh=")) return { kind: "ask", name: "rsync-executor" }
-        if (/^-[a-zA-Z]*e[a-zA-Z]*$/.test(t)) return { kind: "ask", name: "rsync-executor" } // short cluster containing -e
+        if (t === "-e" || t === "--rsh" || t.startsWith("--rsh=") || /^--rsync-path(?:$|=)/.test(t)) {
+          return { kind: "ask", name: "rsync-executor" }
+        }
+        if (/^-[a-zA-Z]*e/.test(t)) return { kind: "ask", name: "rsync-executor" } // -e, -ePATH attached, clusters (-ave…)
       }
     }
     // unprovable host in a remote spec ([user@]$HOST:/path)
@@ -1905,6 +2097,19 @@ export function classifyCommand(n, vars, depth) {
       if (t.startsWith("-")) continue
       if (remoteSpecIsFleetHost(t)) return { kind: "ask", name: cmd === "scp" ? "scp-fleet" : "rsync-fleet" }
     }
+    return null
+  }
+
+  if (cmd === "sftp") {
+    // sftp: same ssh-option surface (-o exec/config options, -F config
+    // file), -S names the transport program, and it connects to a fleet
+    // host like ssh does ([user@]host[:path] connection specs).
+    if (sshHasExecOption(n.tokens)) return { kind: "ask", name: "ssh-exec-option" }
+    if (n.tokens.slice(1).some((t) => /^-[a-zA-Z]*S/.test(t))) return { kind: "ask", name: "sftp-executor" }
+    if (n.tokens.slice(1).some((t) => /^-[a-zA-Z]*F/.test(t))) return { kind: "ask", name: "ssh-config-file" }
+    if (n.tokens.slice(1).some((t) => HAS_EXPANSION_RE.test(t))) return { kind: "ask", name: "sftp-unprovable-host" }
+    const joined = n.tokens.join(" ").toLowerCase()
+    if (SSH_FLEET_RE.test(joined)) return { kind: "ask", name: "sftp-fleet" }
     return null
   }
 

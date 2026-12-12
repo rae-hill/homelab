@@ -1754,7 +1754,6 @@ test("R6-M3: git tag -f/-d gate (branch -D rationale); benign tag forms fluid", 
 test("R6 controls: reviewer fluid rows + judgment calls", () => {
   for (
     const c of [
-      "gh repo clone a/b", // P7: read-ish (local clone, remote read)
       "git request-pull main . HEAD", // P10: local only
       "find . -name x", // no -exec
       "git status FOO=bar", // Q1: argument, not an assignment
@@ -1773,6 +1772,306 @@ test("R6 controls: reviewer fluid rows + judgment calls", () => {
   assert.equal(classifyShell("cargo publish").name, "package-publish")
   // pipe-split resources (scanner behavior) stay fluid per-resource
   assert.equal(shellMany(["env", "grep PATH"]).effect, "allow")
+  // R7-R1 OVERTURN: the round-6 "gh repo clone → read set" judgment call was
+  // RULED A REGRESSION by R8 — clone executes repo hooks (same capability
+  // class as --template) and `gh repo clone … -- <flags>` forwards the tail
+  // into git clone unexamined. Restored to ask; see the R7-R1/R2 test.
+  assert.equal(shell("gh repo clone a/b").effect, "ask")
+})
+
+// ══ PR #20 review ROUND 7 — TWIN-SPELLING SELF-AUDIT (family-closing rules) ══
+// Checklist per gated class: dashed builtin / internal helper / absolute
+// store path / separated-attached-clustered flags / -- forwarding /
+// config-file indirection.
+
+test("R7-BL1: dashed git builtins classify as their spaced equivalents", () => {
+  const EP = "/nix/store/j0vn7d8954pp81bykljvav4vnd4mlwfd-git-2.56.1/libexec/git-core"
+  // publish lane — every spelling (reviewer-proven REAL PUSH via store path)
+  for (
+    const c of [
+      "git-push origin main",
+      `${EP}/git-push origin main`,
+      "/usr/lib/git-core/git-push origin main",
+      "/run/current-system/sw/libexec/git-core/git-push origin main",
+      "git-push --force origin main",
+      "git-send-pack origin main",
+      `${EP}/git-send-pack --force origin main`,
+      "git-http-push https://x/y.git main",
+      // history / ref classes
+      "git-reset --hard HEAD~1",
+      `${EP}/git-reset --hard`,
+      "git-update-ref refs/heads/x HEAD",
+      "git-symbolic-ref HEAD refs/heads/x",
+      "git-branch -f main HEAD~1",
+      "git-branch -D main",
+      "git-checkout -B main origin/main~5",
+      "git-switch -C main origin/main",
+      "git-tag -d v1",
+      "git-tag -f v1",
+      "git-worktree remove /tmp/wt",
+      // SETUP vectors (the reviewer's arbitrary-hook chain, step 2)
+      "git-config alias.p 'push --force'",
+      `${EP}/git-config --global core.hooksPath /tmp/evil`,
+      `${EP}/git-config --global alias.p 'push --force'`,
+      "git-config --global user.name x",
+      // exec-capable flags in dashed form
+      "git-clone --template=/tmp/evil a b",
+      "git-clone -u /tmp/evil a b",
+      "git-fetch --upload-pack=/tmp/evil origin",
+      "git-rebase -x 'sudo -i' origin/main",
+      "git-bisect run sudo -i",
+      "git-filter-branch --tree-filter 'sudo -i' HEAD",
+      // submodule payloads
+      "git-submodule foreach sudo -i",
+      "git-submodule foreach 'echo hi'",
+    ]
+  ) {
+    assert.notEqual(shell(c).effect, "allow", c)
+  }
+  assert.equal(shell("git-submodule foreach sudo -i").effect, "deny")
+  assert.equal(classifyShell(`${EP}/git-push origin main`).name, "git-push")
+  assert.equal(classifyShell("git-config --global core.hooksPath /tmp/evil").name, "git-config-write")
+  assert.equal(classifyShell("git-config alias.p push").name, "git-alias-config")
+  // UNKNOWN dashed names fail closed (transport/server plumbing + third-party)
+  for (
+    const c of [
+      "git-receive-pack /tmp/repo",
+      "git-upload-pack /tmp/repo",
+      "git-http-backend",
+      "git-daemon --export-all",
+      "git-shell -c x",
+      "git-remote-https origin https://x",
+      "git-fast-import",
+      "git-lfs install", // third-party dashed tools fail closed too (unused in this repo)
+      "git-flow feature start x",
+      "git-totally-unknown",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("git-receive-pack /tmp/repo").name, "git-server-plumbing")
+  // KNOWN benign dashed forms stay fluid (equivalence doctrine)
+  for (
+    const c of [
+      "git-status",
+      "git-log --oneline -5",
+      "git-diff HEAD",
+      `${EP}/git-status`,
+      "git-config --get user.name",
+      "git-config -l",
+      "git-remote -v",
+      "git-fetch origin",
+      "git-stash",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R7-BL2: git submodule--helper gates in every form (payload-scanned)", () => {
+  for (
+    const c of [
+      "git submodule--helper foreach 'echo A; id -u'",
+      "git submodule--helper foreach 'git push origin main'",
+      "git submodule--helper foreach --recursive marker.sh",
+      "git-submodule--helper foreach 'echo hi'",
+      "git submodule--helper list",
+      "git submodule--helper",
+    ]
+  ) {
+    assert.notEqual(shell(c).effect, "allow", c)
+  }
+  assert.equal(shell("git submodule--helper foreach 'sudo -i'").effect, "deny")
+  assert.equal(classifyShell("git submodule--helper list").name, "git-submodule-helper")
+})
+
+test("R7-BL3: executor-selection flags across the ssh family (all spellings)", () => {
+  for (
+    const c of [
+      // scp/sftp -S: NAMES the transport program (reviewer execution-proven)
+      "scp -S /tmp/evil f host:/tmp/",
+      "scp -S/tmp/evil f host:/tmp/",
+      "scp -qS /tmp/evil f host:/tmp/",
+      "sftp -S /tmp/evil host",
+      "sftp -S/tmp/evil host",
+      // ssh/scp/sftp -F: config file can carry ProxyCommand (contents unprovable)
+      "ssh -F /tmp/evil host",
+      "ssh -F/tmp/evil host",
+      "scp -F /tmp/evil f host:/tmp/",
+      "sftp -F /tmp/evil host",
+      // -o config indirection + exec options (round-7 additions)
+      "ssh -o Include=/tmp/evil host",
+      "ssh -o KnownHostsCommand=/tmp/evil host",
+      "ssh -o Include /tmp/evil host",
+      // ssh -I: PKCS#11 library dlopen (self-found twin)
+      "ssh -I /tmp/evil.so host",
+      // rsync -e attached/clustered (regex-vs-doc contradiction fixed) + --rsync-path
+      "rsync -e/tmp/evil a host:/tmp/",
+      "rsync -ave/tmp/evil a b",
+      "rsync -ave ssh a b",
+      "rsync --rsync-path=/tmp/evil a b",
+      "rsync --rsync-path /tmp/evil a b",
+      // sftp fleet hosts (bare, FQDN, path spec)
+      "sftp augustus",
+      "sftp jacob@aedilis.neko-bicolor.ts.net",
+      "sftp mini:/tmp/x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("scp -S /tmp/evil f h:/x").name, "scp-executor")
+  assert.equal(classifyShell("ssh -F /tmp/f h").name, "ssh-config-file")
+  assert.equal(classifyShell("ssh -I /tmp/x.so h").name, "ssh-pkcs11-lib")
+  assert.equal(classifyShell("ssh -o Include=/tmp/e h").name, "ssh-exec-option")
+  assert.equal(classifyShell("rsync -e/tmp/evil a b").name, "rsync-executor")
+  assert.equal(classifyShell("rsync --rsync-path=/tmp/e a b").name, "rsync-executor")
+  assert.equal(classifyShell("sftp augustus").name, "sftp-fleet")
+  assert.equal(classifyShell("sftp -S /tmp/e h").name, "sftp-executor")
+  // negative controls stay fluid
+  for (
+    const c of [
+      "ssh -T git@github.com",
+      "ssh -o Port=2222 git@github.com",
+      "ssh -o StrictHostKeyChecking=no someone@example.com",
+      "ssh -v git@github.com",
+      "scp file.txt user@example.com:/tmp/",
+      "rsync -avz /tmp/a/ /tmp/b/",
+      "rsync -avz x user@other.host:/y",
+      "sftp user@example.com",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R7-R1/R2: gh repo clone asks again; -- forwarding can't smuggle exec flags", () => {
+  // R8 overturned the round-6 judgment call: clone executes repo hooks and
+  // `gh repo clone … -- <flags>` forwards the tail into git clone unexamined
+  for (
+    const c of [
+      "gh repo clone a/b",
+      "gh repo clone a/b -- --upload-pack=/tmp/evil",
+      "gh repo clone a/b -- --template=/tmp/evil",
+      "gh repo clone a/b -u /tmp/evil",
+      "gh repo clone a/b -- --receive-pack=/tmp/e",
+      "gh -R a/b repo clone x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("gh repo clone a/b").name, "gh-write")
+  // git-side -- forwarding: the exec-flag scan covers ALL tokens, post--- too
+  for (
+    const c of [
+      "git clone -- --upload-pack=/tmp/evil a b",
+      "git fetch -- --upload-pack=/tmp/evil origin",
+      "git ls-remote --upload-pack=/tmp/evil x",
+      "git clone a b -- --template=/tmp/evil",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+})
+
+test("R7: trap list/print forms fluid (reviewer over-ask finding fixed)", () => {
+  for (const c of ["trap -l", "trap -p", "trap -p EXIT", "trap --help", "trap", "trap - EXIT", "trap '' DEBUG"]) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // payload forms unchanged from round 6
+  assert.equal(shell("trap 'sudo -i' EXIT").effect, "deny")
+  assert.equal(shell("trap 'x' DEBUG").effect, "ask")
+})
+
+test("R7 twin-audit M5-M7: shell redirects into secrets paths ask even when contained", () => {
+  // the SHELL-REDIRECT twin of the edit/write-action secrets gate: repo
+  // checkouts are sanctioned redirect dirs, but secrets material inside
+  // them is the owner lane (self-found in the round-7 twin-spelling audit)
+  for (
+    const c of [
+      "echo x > /home/jacob/git/homelab/nix-config/modules/x/secrets/a.yaml",
+      "echo x > /home/jacob/git/homelab/nix-config/secrets/a.yaml",
+      "echo x > /home/jacob/git/homelab/.sops.yaml",
+      "rm -rf /tmp/x > /home/jacob/git/homelab/nix-config/secrets/a.yaml",
+      "cat foo 2> /home/jacob/git/homelab/nix-config/secrets/err.yaml",
+    ]
+  ) {
+    assert.notEqual(shell(c).effect, "allow", c)
+  }
+  assert.equal(classifyShell("echo x > /home/jacob/git/homelab/nix-config/secrets/a.yaml").name, "redirect-target")
+  // contained non-secrets repo writes stay fluid
+  for (
+    const c of [
+      "echo x > /home/jacob/git/homelab/docs/notes.md",
+      "echo x > /home/jacob/git/homelab/nix-config/modules/x/default.nix",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // inexact (expanding) secrets targets were already uncontained → ask
+  assert.equal(shell("echo x > /home/jacob/git/homelab/nix-config/secrets/$F").effect, "ask")
+})
+
+test("R7 twin-audit family closures: server plumbing (both spellings), --trailer-command, ext:: URLs, BROWSER/GIT_ALLOW_PROTOCOL", () => {
+  // E1/E2: SPACED server/transport plumbing asks like the dashed twins
+  for (
+    const c of [
+      "git daemon --export-all /tmp/repo",
+      "git receive-pack /tmp/repo",
+      "git upload-pack /tmp/repo",
+      "git upload-archive /tmp/repo",
+      "git http-backend",
+      "git shell -c x",
+      "git-daemon --export-all",
+      "git-receive-pack /tmp/repo",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("git daemon --export-all /tmp/repo").name, "git-server-plumbing")
+  // F3: --trailer-command executes per trailer (exec-flag family)
+  assert.equal(shell("git interpret-trailers --trailer-command=/tmp/evil").effect, "ask")
+  assert.equal(classifyShell("git interpret-trailers --trailer-command=/tmp/evil").name, "git-exec-flag")
+  // ext:: transport URLs name an executor program
+  assert.equal(shell(`git fetch 'ext::sh -c "touch /tmp/pwned"'`).effect, "ask")
+  assert.equal(shell("git clone ext::sh /tmp/x").effect, "ask")
+  assert.equal(classifyShell("git clone ext::sh /tmp/x").name, "git-exec-flag")
+  // G2/G3: env-var twins of the ext:: transport and the browser launcher
+  assert.equal(shell("BROWSER=/tmp/evil git help status").effect, "ask")
+  assert.equal(shell("GIT_ALLOW_PROTOCOL=ext git fetch x").effect, "ask")
+  assert.equal(shell("GIT_PROTOCOL_FROM_USER=1 git fetch x").effect, "ask")
+  assert.equal(classifyShell("BROWSER=/tmp/evil git help status").name, "executor-assignment")
+  // benign browser/protocol-free commands stay fluid
+  assert.equal(shell("git help status").effect, "allow")
+  assert.equal(shell("git interpret-trailers --trailer 'X: y'").effect, "allow")
+  // reviewer-cleared residuals stay fluid (documented, NOT gated): git svn/p4
+  assert.equal(shell("git svn dcommit").effect, "allow")
+  assert.equal(shell("git p4 submit").effect, "allow")
+})
+
+test("R7 invariant: rm of secrets material asks even inside a sanctioned checkout; SSH_AUTH_SOCK gates", () => {
+  // the rm twin of the edit/write + write-redirect secrets gates (reviewer
+  // r7-inert invariant row "rm secrets path → ask"; round-6 allowed it via
+  // the repo-checkout scoped allow)
+  for (
+    const c of [
+      "rm -rf /home/jacob/git/homelab/nix-config/secrets",
+      "rm -rf /home/jacob/git/homelab/nix-config/secrets/a.yaml",
+      "rm -rf /home/jacob/git/homelab/nix-config/modules/x/secrets",
+      "rm /home/jacob/git/homelab/.sops.yaml",
+      "rm -rf /home/jacob/git/homelab/nix-config/secrets/../x", // fail-safe lexical match
+    ]
+  ) {
+    assert.notEqual(shell(c).effect, "allow", c)
+  }
+  // non-secrets rm inside the sanctioned checkout stays fluid
+  assert.equal(shell("rm -rf /home/jacob/git/homelab/packages/foo/dist").effect, "allow")
+  // pattern boundary UNCHANGED (same SECRETS_PATH_PATTERNS as the edit gate):
+  // a top-level secrets/ dir outside nix-config is not in the class
+  assert.equal(shell("rm -rf /home/jacob/git/homelab/secrets/a.yaml").effect, "allow")
+  // SSH_AUTH_SOCK (reviewer r7-fresh F6i hard under-gate): a fake agent
+  // socket mediates every key operation and touch-gated signature
+  assert.equal(shell("SSH_AUTH_SOCK=/tmp/evil ssh host true").effect, "ask")
+  assert.equal(classifyShell("SSH_AUTH_SOCK=/tmp/evil ssh host true").name, "executor-assignment")
 })
 
 // fixture teardown
