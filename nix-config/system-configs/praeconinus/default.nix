@@ -38,6 +38,7 @@ in
       nixos.caddy
       nixos.homelab-api-service
       nixos.homelab-secret-provisioner
+      nixos.failure-notifs
 
       nixos.host-praeconinus-hardware
       nixos.host-praeconinus-security

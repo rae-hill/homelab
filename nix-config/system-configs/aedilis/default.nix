@@ -38,6 +38,7 @@ in
       nixos.users-human
       nixos.homelab-service-dns-host
       nixos.technitium-aedilis
+      nixos.failure-notifs
 
       nixos.host-aedilis-hardware
       nixos.host-aedilis-security

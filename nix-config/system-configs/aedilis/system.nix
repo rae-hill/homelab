@@ -63,6 +63,22 @@
       # The shared openssh module defaults AllowUsers to [ "jacob" ]; aedilis only has admin.
       services.openssh.settings.AllowUsers = [ "admin" ];
 
+      # Systemd failure notifications, direct to Pushover (failure-notifs
+      # module). Attach the shared/host-level services this host runs:
+      # technitium-dns-server (aedilis IS the public resolver — networking-
+      # technitium is SHARED with augustus's technitium-kanidm, so the attach
+      # goes here, not in that module, to avoid creating an empty unit on
+      # augustus), caddy (DoH/DoT/console vhosts), and tailscaled (management
+      # + metrics path).
+      services.failure-notifs = {
+        enable = true;
+        attachServices = [
+          "technitium-dns-server"
+          "caddy"
+          "tailscaled"
+        ];
+      };
+
       # Match the installed base image to avoid state migration surprises.
       system.stateVersion = "23.11";
     };
