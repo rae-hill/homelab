@@ -141,16 +141,16 @@ app submodules to the tag nixpkgs 26.05 actually builds — see the `effect-serv
 
 ### Vendored App Source — Prefer Over Web Docs
 
-`./repos/` also vendors **upstream application source**, pinned to the exact tags nixpkgs builds.
+`./repos/` also vendors **upstream application source**, pinned to exact upstream versions (the
+tag nixpkgs builds; for `astro`/`effect`, the workspace npm pins).
 The six heavyweight app trees (`openclaw`, `opencode`, `t3code`, `astro`, `effect`, `kanidm`) are
 shared **reference clones** symlinked into `repos/<name>` (run `reference-repos` once per fresh
 clone/worktree — docs/reference-repos.md); every `./repos/...` path in the table below stays valid
 through the symlinks. When investigating how vendored software actually behaves (CLI flags, API
 semantics, validation logic, error paths), **read the source** instead of looking up web
 documentation — docs frequently describe a different version than the one deployed, and sometimes
-lie outright. Fall back to web
-docs only for upstreams not vendored here or for tutorial-style material, and corroborate against
-the pinned tag's source before trusting them.
+lie outright. Fall back to web docs only for upstreams not vendored here or for tutorial-style
+material, and corroborate against the pinned tag's source before trusting them.
 
 | Question about                                                                                                | Resolves to                                                                                                       |
 | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |

@@ -56,13 +56,15 @@ populate `repos/`.
 
 ### Adding a New Vendored Submodule
 
-**Pick the mechanism by size first.** Small-to-mid upstreams (everything currently in `repos/`
-except nixpkgs) stay **shallow submodules** per the workflow below. Giant reference trees
-(nixpkgs-class, ~0.5 GB+ per pin) must instead follow the **reference-clone pattern**: add a
-`{name, url, rev}` entry to `repos/reference-repos.json`, add `repos/<name>` to `.gitignore`,
-and `scripts/reference-repos.sh ensure` maintains one shared cache clone symlinked into every
-checkout (`docs/reference-repos.md`). Submodules re-clone per worktree — exactly the cost the
-reference-clone mechanism exists to avoid (the two nixpkgs submodules migrated off in 2026-12
+**Pick the mechanism by provisioning cost — there is no fixed size bar.** Small-to-mid
+upstreams (everything currently in `repos/` except the eight reference clones) stay **shallow
+submodules** per the workflow below. Trees whose per-worktree clone cost dominates
+provisioning time (wave 2 migrated trees from 112 MB up to 7.5 GB) must instead follow the
+**reference-clone pattern**: add a `{name, url, rev}` entry to `repos/reference-repos.json`,
+add `repos/<name>` to `.gitignore`, and `scripts/reference-repos.sh ensure` maintains one
+shared cache clone symlinked into every checkout (`docs/reference-repos.md`). Submodules
+re-clone per worktree — exactly the cost the reference-clone mechanism exists to avoid (the
+two nixpkgs submodules migrated off in 2026-12
 wave 1; `openclaw`, `opencode`, `t3code`, `astro`, `effect`, `kanidm` — together ~99% of the
 remaining per-worktree clone cost — in wave 2).
 
@@ -95,7 +97,7 @@ tree and is ingested into every flake source (~2 GB per deploy copy before the
 
 ### Keeping Vendored Submodules Up To Date
 
-The vendored submodules — and the nixpkgs reference clones — are **not**
+The vendored submodules — and the reference clones — are **not**
 refreshed automatically and drift stale over time. Before relying on vendored
 source as a reference — especially for an upstream whose behavior changed
 across versions — **re-pin first**, then
@@ -109,10 +111,14 @@ confirm it matches the version this repo actually builds.
 > **not** exist in the version you deploy — leading to confidently wrong
 > guidance. Always check the version skew.
 
-Re-pin an app tree to the **tag** nixpkgs builds, not `master`. The six app
-**reference clones** (`openclaw`, `opencode`, `t3code`, `astro`, `effect`,
-`kanidm`) re-pin via the script — resolve the tag to a sha, and it fetches
-into the shared cache, checks out, and rewrites the manifest (commit that):
+Re-pin an app tree to the version this repo actually builds, not `master`. Four of the six
+app **reference clones** (`openclaw`, `opencode`, `t3code`, `kanidm`) track **the tag nixpkgs
+builds**; `effect` and `astro` are NOT built by nixpkgs here — they track the **workspace npm
+pins** (`effect` exact `4.1.2`; `astro` `^6.4.2` — vendored tree currently 7.0.8, a recorded
+skew; also see the recorded opencode deploy lag — `docs/reference-repos.md` § "Known pin
+drift"). All six re-pin via the script — resolve the version to a sha (npm releases resolve
+via their git tag), and it fetches into the shared cache, checks out, and rewrites the
+manifest (commit that):
 
 ```sh
 # 1. find the version nixpkgs 26.05 builds:
@@ -130,6 +136,8 @@ App repos that remain **submodules** (`step-ca`, `step-cli`, `puppeteer`, …)
 keep the gitlink flow — shallow-fetch the exact tag, checkout, stage:
 
 ```sh
+# (hypothetical bump for illustration — nixpkgs 26.05 currently builds v0.29.0,
+#  which is what the vendored table records)
 git -C repos/step-ca fetch --depth 1 origin v0.30.0
 git -C repos/step-ca checkout FETCH_HEAD
 git add repos/step-ca
