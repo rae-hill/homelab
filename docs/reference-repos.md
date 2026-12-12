@@ -59,6 +59,8 @@ reference-repos update <name> <sha>   # re-point a pin: fetch sha into the cache
                                #   cannot be fetched by-SHA into a warm shallow cache, and
                                #   branches/tags/prefixes must be resolved first, e.g. via
                                #   flake.lock or `git ls-remote <url> | grep <prefix>`.
+reference-repos update <name>           # re-sync ONE entry to its manifest pin (no sha given;
+                               #   fetches only if the cache lacks it)
 reference-repos update all     # re-sync every entry to its manifest pin
 ```
 
@@ -97,11 +99,23 @@ For the root `nixpkgs` input (stable), resolve the deduped node name first:
 `home-manager` and `nix-darwin` remain **submodules** — re-pin those the old way
 (`effect-services` skill → "Keeping Vendored Submodules Up To Date").
 
-The six app reference clones (`openclaw`, `opencode`, `t3code`, `astro`, `effect`, `kanidm`)
-are **tag-pinned** (the tag nixpkgs builds), not lock-backed: when a nixpkgs bump moves the
-built tag, re-pin with `reference-repos update <name> <full-40-hex-sha>` (resolve the tag via
-`git ls-remote <url> refs/tags/<tag> | tail -1 | cut -f1`) and commit the manifest — same
-workflow in the `effect-services` skill.
+Of the six app reference clones, four (`openclaw`, `opencode`, `t3code`, `kanidm`) are
+**tag-pinned to the tag nixpkgs builds**: when a nixpkgs bump moves the built tag, re-pin with
+`reference-repos update <name> <full-40-hex-sha>` (resolve the tag via
+`git ls-remote <url> refs/tags/<tag> | tail -1 | cut -f1`) and commit the manifest. The other
+two are **not built by nixpkgs here** (only name-alikes like astro-language-server exist in
+either lock-pinned nixpkgs tree) — they track the workspace npm pins: re-pin `effect` when the
+workspace `effect` dependency moves (currently exact `4.1.2`; vendored tree matches), and
+`astro` when the workspace `astro` dependency moves (workspace pins `^6.4.2`). Same workflows
+in the `effect-services` skill.
+
+**Known pin drift** (owner re-pin decisions, tracked for a separate task — deliberately NOT
+re-pinned during the migration branches):
+
+- `opencode`: vendored at v2.1.4 (the pkgs-unstable pin at vendoring time) while the deployed
+  binary is v2.4.1 (PR #20 context) — vendored tree lags the deployment.
+- `astro`: vendored tree is `packages/astro` 7.0.8 while the workspace pins `astro@^6.4.2` —
+  vendored tree is ahead of what the frontend builds.
 
 ## Post-merge cleanup for EXISTING checkouts (one time per clone)
 

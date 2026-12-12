@@ -295,7 +295,7 @@ cmd_status() {
 
 cmd_update() {
   local target="${1:-}" new_rev="${2:-}" name full
-  [[ -n "${target}" ]] || { usage; die "update needs <name|all> [rev]"; }
+  [[ -n "${target}" ]] || { usage; die "update needs <name> <sha>, <name> (re-sync to manifest pin), or all"; }
   if [[ "${target}" == "all" ]]; then
     [[ -z "${new_rev}" ]] || die "'update all' takes no rev — update entries one by one"
     info "update all: re-syncing every entry to its manifest pin"
