@@ -473,7 +473,7 @@ anywhere; prefix look-alikes; downgrade-vs-deny/ask precedence).
 
 Known limitation (accepted, documented; owner did NOT request extending it
 2026-12-11b): single-command **executor wrappers carrying an unparsed STRING
-payload** are ONE resource and ride their own prefix. Rounds 1-4
+payload** are ONE resource and ride their own prefix. Rounds 1-5
 normalization ABSORBS — i.e. classifies by the PAYLOAD command, including
 their flags — the full transparent-precommand family with COMPLETE flag
 specs (long/short/`=`/attached/clustered; `env` incl. recursive
