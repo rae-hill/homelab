@@ -7,15 +7,16 @@ description: NixOS systemd service patterns in nix-config: failure-notifs Pushov
 
 ## Failure Notifications
 
-Systemd service failures on **augustus** are reported **directly to Pushover**. Only augustus has failure notifications at present.
+Systemd service failures on the always-on NixOS servers (**augustus, cicero, praeconinus, aedilis**) are reported **directly to Pushover**. The `nixos` workstation and darwin `mini` are deliberately excluded: a desktop that sleeps/reboots would page noisily on transient churn (and `identity-yubikey-client-cert` already documents nixos as having no failure-notifs stack), and mini is out of scope (darwin).
 
 ### How It Works
 
-1. The `failure-notifs` module (`nix-config/modules/homelab/homelab-failure-notifs.nix`) defines a oneshot systemd service triggered by `OnFailure=`
-2. When a monitored service fails, systemd invokes `failure-notifs.service` with `MONITOR_UNIT`, `MONITOR_SERVICE_RESULT`, and `MONITOR_EXIT_STATUS` environment variables (metadata is only propagated when a single unit triggers the handler)
+1. The `failure-notifs` module (`nix-config/modules/homelab/homelab-failure-notifs/`) defines a oneshot **TEMPLATE** systemd service `failure-notifs@.service`.
+2. Each monitored service attaches `OnFailure=failure-notifs@%N.service`, so a failing `foo.service` starts its OWN instance `failure-notifs@foo.service` (`%N` = the failing unit's name minus its type suffix — systemd.unit(5) Example 3). systemd then passes `MONITOR_UNIT`, `MONITOR_SERVICE_RESULT`, `MONITOR_EXIT_CODE`, `MONITOR_EXIT_STATUS`, `MONITOR_INVOCATION_ID` to that instance's ExecStart (also passed through to the notifier as `$1` = `%I`, a fallback identity).
+   - **CRITICAL:** those `MONITOR_*` vars are passed ONLY when a SINGLE unit triggers the handler. A shared static `failure-notifs.service` (the OLD design, attached to 20+ units) makes systemd drop them entirely — which is why every alert used to render the reason as `unknown` (systemd.exec(5): "when multiple services specify the same unit as their OnFailure= ... handler, those variables will not be passed"). The per-unit template instance is exactly what guarantees the metadata. Do NOT revert to a single static handler.
 3. The service `POST`s directly to the Pushover Messages API (`https://api.pushover.net/1/messages.json`) with `token` + `user` + `message` (mirroring how Grafana talks to Pushover). There is no intermediary — the former Apprise container was removed because it was unreliable.
 
-The Pushover credentials are encrypted in `nix-config/system-configs/augustus/secrets/failure-notifs.yaml`, but DELIVERY is SecretSpec (the Phase 3b pilot of `docs/secretspec-migration-plan.md`): the unit's ExecStart is an exec wrapper (`constants.secretspec.mkWrapper` from `nix-config/lib/secretspec.nix`) running `secretspec run --profile augustus --scope failure-notifs-augustus`; both secrets are declared `as_path = true` in `system-configs/augustus/secretspec.toml`, so the wrapper's glue exports `PUSHOVER_USER_KEY_FILE`/`PUSHOVER_TOKEN_FILE` pointing at 0400 temp files that die with the process. There are no `sops.secrets.pushover_*` declarations and no `/run/secrets` files for this service. The `pushover_token` VALUE is still shared with Grafana's Pushover app token (separate secret declarations).
+The Pushover user key + app token are ACCOUNT-WIDE (the same two values on every host; the app token is also shared with Grafana alerting), and every host's sops yaml carries the SAME age recipients — so the fleet shares ONE encrypted file, `nix-config/system-configs/augustus/secrets/failure-notifs.yaml`. DELIVERY is SecretSpec (the Phase 3b pilot of `docs/secretspec-migration-plan.md`): the unit's ExecStart is an exec wrapper (`constants.secretspec.mkWrapper` from `nix-config/lib/secretspec.nix`) running `secretspec run --profile <host> --scope failure-notifs-<host>`; both secrets are declared `as_path = true`, so the wrapper's glue exports `PUSHOVER_USER_KEY_FILE`/`PUSHOVER_TOKEN_FILE` pointing at 0400 temp files that die with the process. There are no `sops.secrets.pushover_*` declarations and no `/run/secrets` files for this service. augustus declares its profile/scope in `system-configs/augustus/secretspec.toml`; the other servers declare theirs in the module-level `modules/homelab/homelab-failure-notifs/secretspec.toml` (per-host `[profiles.<host>]` + `[scopes.failure-notifs-<host>]`, all reading that one shared file via the `sops_failure_notifs` provider). Enabling the module on a new server therefore needs NO new sops file — just a profile+scope stanza reusing the shared credential.
 
 ### Attaching Services to Failure Notifications
 
@@ -31,8 +32,8 @@ NixOS merges list options by concatenation, so multiple modules can each contrib
 
 ### Where to Place `attachServices`
 
-- **Augustus-only modules** (kanidm, postgres, habitsync, planka, home-assistant, minecraft, openwebui, radius, it-tools): Place directly in the service module file.
-- **Shared modules** (caddy, homelab-api, homelab-secret-provisioner) or host-level services (tailscaled): Place in the host's system config (`nix-config/system-configs/augustus/system.nix`), since other hosts loading the same module don't have the `failure-notifs` option available.
+- **Host-exclusive service modules** — imported by exactly one host that enables failure-notifs (augustus: kanidm, postgres, habitsync, planka, home-assistant, minecraft, openwebui, radius, it-tools; cicero: step-ca in `identity-step-ca.nix`): Place directly in the service module file.
+- **Shared modules** — imported by more than one host (caddy, homelab-api, homelab-secret-provisioner, technitium) — or host-level services (tailscaled), or a service whose module is shared but only one host runs it (aedilis's `technitium-dns-server`: `networking-technitium` is also imported by augustus's technitium-kanidm): Place in the host's system config (`nix-config/system-configs/<host>/system.nix`). Two reasons: a host importing the shared module WITHOUT failure-notifs would fail to eval (`services.failure-notifs` option absent), and attaching in the shared module could create an empty/broken unit on a host that imports the module but doesn't run that service.
 
 ### Current Attached Services
 
@@ -48,12 +49,18 @@ Augustus-only modules contribute:
 - `podman-radiusd`
 - `podman-it-tools`
 
-Private augustus config contributes:
+Private augustus config (`augustus/system.nix`) contributes:
 
 - `caddy`
 - `homelab-api`
 - `homelab-secret-provisioner`
 - `tailscaled`
+
+Cicero: `step-ca` (identity-step-ca.nix), `alloy` (cicero/observability/alloy.nix), `caddy` + `tailscaled` (cicero/system.nix).
+
+Praeconinus (praeconinus/system.nix): `caddy`, `homelab-api`, `homelab-secret-provisioner`, `tailscaled`.
+
+Aedilis (aedilis/system.nix): `technitium-dns-server`, `caddy`, `tailscaled`.
 
 ### Message Priority
 
