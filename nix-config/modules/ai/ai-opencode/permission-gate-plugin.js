@@ -37,48 +37,73 @@
 // decoded by the scanner — resources arrive as typed (e.g. `"sudo" -i`), so
 // this plugin normalizes every resource itself before classifying. Scanner
 // quirks VERIFIED against the vendored v2.4.1-era portable scanner: comments
-// are stripped, escaped newlines stay INSIDE one resource, and a pure
-// assignment command (`S=sudo;` before `$S -i`) is DROPPED from resources —
-// so cross-command variable values are not always observable (an unprovable
-// command word like `$S` therefore fails closed to ASK, never allow).
+// are stripped, escaped newlines stay INSIDE one resource, redirects stay
+// inside the command resource, and a pure assignment command (`S=sudo;`
+// before `$S -i`) is DROPPED from resources — so cross-command variable
+// values are not always observable (an unprovable command word like `$S`
+// therefore fails closed to ASK, never allow).
 // Note: config-level DENY short-circuits BEFORE the hook (denied() at :153,
 // evaluateInput :162) — but under the T3 wildcard that path never fires
 // (findLast picks the wildcard allow), which is exactly why the hook must
 // re-enforce the absolute bans.
 //
-// NORMALIZATION (PR #20 reviews round 1 Blocker 1 + round 2 finding 1):
-// classification runs on NORMALIZED shell words, never on raw text:
+// NORMALIZATION (PR #20 review rounds 1-3): classification runs on
+// NORMALIZED shell words, never on raw text:
 // - quote decoding: single (literal), double (bash backslash set), and
-//   ANSI-C $'…' with EXACT bash semantics — \a\b\e\E\f\n\r\t\v\\, octal
-//   \NNN (≤3 digits), \xHH (≤2 hex), \uHHHH, \UHHHHHHHH, \cX control chars,
+//   ANSI-C $'…' with bash-exact escape semantics — \a\b\e\E\f\n\r\t\v\\,
+//   octal \NNN (≤3 digits, BYTE-MASKED & 0xFF: bash `\457` → 0x2F), \xHH
+//   (≤2 hex), \uHHHH / \UHHHHHHHH (codepoint-exact), \cX control chars,
 //   backslash-newline continuation. An escape we cannot decode PROVABLY
-//   exactly (unknown escape, NUL, invalid codepoint) marks the token
+//   exactly (unknown escape, NUL result, invalid codepoint) marks the token
 //   INEXACT — inexact tokens can never feed the rm downgrade and make a
 //   command word "unprovable" (below).
+// - unquoted redirect operators are split as TOKENIZER METACHARACTERS (bash
+//   word-splitting semantics): `echo hi>/x` → [echo, hi, >, /x], while
+//   QUOTED ">" stays a literal argument. fd digits immediately before an
+//   operator attach to it (2>&1, 2>). Every WRITE-redirect target
+//   (> >> >| &> &>> <> >&word, any fd) is containment-checked (see REDIRECT
+//   TARGET CONTAINMENT below); read redirects (<), here-docs/here-strings
+//   (<< <<- <<<) and dup forms (>&N <&N >&-) carry no file target.
 // - unquoted backslash escapes (s\udo ≡ sudo; backslash-newline joins words:
 //   su\<newline>do ≡ sudo) and quote splices (su"do" ≡ sudo).
 // - leading VAR=value assignments skipped (and harvested for $VAR command-
-//   word resolution + GIT_CONFIG_* alias-injection detection).
-// - the FULL transparent-precommand family absorbed INCLUDING ITS FLAGS:
-//   env (with -S/--split-string payload SPLICED and recursively normalized),
-//   command (-p/-v), builtin, exec (-a NAME), busybox, nice (-n/±ADJ),
-//   nohup, time, setsid, stdbuf (-i/-o/-e), timeout (-s/-k + duration arg),
-//   ionice (-c/-n/-p), chrt/taskset (+ one bare arg), watch (-n), coproc —
-//   and sh/bash/dash/zsh in script-FILE form (their `-c` string payload is
-//   NOT parsed — documented residual).
-// - leading redirect groups skipped (`> /dev/null sudo -i`, `2>/dev/null
-//   sops` — detached targets consume the next token, attached/dup forms one).
+//   word resolution + GIT_CONFIG_* injection detection).
+// - the transparent-precommand family absorbed with COMPLETE per-command
+//   flag specs (long+short value forms, =attached forms, short-flag
+//   CLUSTERS like env -iS): env (with -S/--split-string payload SPLICED and
+//   recursively normalized), command, builtin, exec (-a NAME), busybox,
+//   nice (-n/--adjustment/-ADJ), nohup, time (-f/-o GNU forms), setsid,
+//   stdbuf (-i/-o/-e + long forms), timeout (-s/-k + DURATION bare arg),
+//   ionice (-c/-n/-p + long forms), chrt/taskset (+ one bare arg), watch
+//   (-n/--interval), coproc — and sh/bash/dash/zsh in script-FILE form
+//   (their `-c` string payload is NOT parsed — documented residual).
+//   UNIVERSAL FAIL-CLOSED RULE: a recognized precommand presenting a flag
+//   OUTSIDE its spec (ambiguous value consumption) marks the command word
+//   UNPROVABLE → the whole-word scan below decides — never allow.
+// - env -S/--split-string payloads containing ANY backslash use GNU env's
+//   OWN escape grammar (\_ space, \c truncation, …), distinct from shell
+//   quoting — we do NOT implement it; such payloads fail closed (unprovable
+//   → word scan → deny/ask). Legitimate agent use of env -S escapes is
+//   vanishingly rare, so the fluidity cost is nil.
 // - the command word is basename-ed (/usr/bin/sudo ≡ sudo ≡ /tmp/evil/sudo).
 // - ssh host matching is case-insensitive (DNS semantics); git/gh global
 //   options are stripped token-wise (quote-aware) across their full
 //   continuing-option sets; unknown leading global flags fail closed to ask.
 //
-// UNPROVABLE COMMAND WORDS (round 2 finding 1, strategy b — belt AND
-// braces): if the command word is not fully understood (contains $, backtick
-// or brace expansion, is inexact, came from an unbalanced-quote fallback, or
-// a payload splice failed), the decoded token text is whole-word-scanned:
-// a DENY-class binary name anywhere → DENY; a gated-class name → ASK;
-// nothing recognized → ASK (never allow — we cannot prove what executes).
+// UNPROVABLE COMMAND WORDS (round 2 finding 1 strategy b, round 3 seam 2):
+// if the command word is not fully understood (contains $, backtick or brace
+// expansion, decoded inexactly, came from the unbalanced-quote fallback, or
+// precommand absorption broke on an ambiguous flag / unsplicable env -S
+// payload), the decoded token text is whole-word-scanned: a DENY-class
+// binary name anywhere → DENY; a gated-class name → ASK; nothing
+// recognized → ASK. An unprovable command word NEVER resolves to allow.
+//
+// ARGUMENT-POSITION EXPANSION (round 3 seam 3): for the decision-carrying
+// token of each gated class — git's subcommand, gh's subcommand+verb,
+// nixos-rebuild/darwin-rebuild's mode+args, ssh's args, systemctl's args,
+// agent-git's subcommand — an unresolvable expansion ($VAR, ${VAR},
+// backtick) makes the decision unprovable → ASK (`A=push; git $A` cannot be
+// seen through; the scanner drops the assignment).
 //
 // EVAL: the portable scanner SCANS `eval '…'` (verified — not opaque), so
 // the plugin handles it: whole-word DENY/gated scan over the payload, ASK on
@@ -88,6 +113,19 @@
 // NOT word-scanned to avoid unoverridable false-positive denies on literal
 // mentions.
 //
+// REDIRECT TARGET CONTAINMENT (round 3 seam 1): EVERY write-redirect target
+// in a shell resource — leading, trailing, attached-fd, `>>`, `>|`, `&>`,
+// `&>>` — must be a harmless sink (/dev/null, /dev/stdout, /dev/stderr,
+// /dev/full, /dev/tty) or pass the SAME containment proof as rm paths
+// (exact decode, literal absolute, expansion-free, symlink-walked WITH
+// final-symlink rejection — open() FOLLOWS the final symlink, so
+// `> /tmp/link` truncates the TARGET — prefix-contained strict descendant).
+// Unprovable targets → ASK (`redirect-target`) on the otherwise-allow path
+// (gated classes already ask; deny already denies), and they block the rm
+// scoped-downgrade (`cat x > ~/.bashrc` no longer rides the cat allow;
+// `rm /tmp/q >/dev/shm/victim` no longer rides the rm downgrade — in PLAIN
+// opencode too, where rm already asks).
+//
 // EFFECT AUTHORITY (owner decisions 2026-12-11b, hardened round 2 finding 3):
 // the plugin ESCALATES (allow→ask, allow/ask→deny for absolute bans) and
 // exercises exactly ONE sanctioned DOWNGRADE: a shell event resolves ask→
@@ -95,43 +133,46 @@
 // A scoped rm mixed with ANY other resource (gated or merely ungated, e.g.
 // `rm /tmp/x && chmod …`) preserves the incoming effect — the downgrade can
 // never launder ungated commands riding in the same aggregate event.
-// `rm` is scoped when every path argument is PROVABLY contained in the
-// sanctioned prefixes. Provable means: EXACTLY decoded (any inexact escape →
-// fail closed), literal absolute path (no $, backtick, brace, or glob
-// characters — unexpanded expansions are unprovable and fail closed),
-// lexically normalized (./..// collapsed), strict descendant of the prefix
-// (NEVER the prefix base itself; worktree umbrella prefixes additionally
-// require depth ≥ 2 so the umbrella dir can't be wiped), no `.git` path
-// segment, NOT a git checkout root (<path>/.git must not exist), redirect
-// targets provably contained too (or /dev/null|stdout|stderr), and an lstat
-// component-walk over the RAW path finds NO symlink component (intermediate
-// symlinks are followed by the kernel — `rm prefix/link/f` deletes victim/f —
-// and `..` after a symlink resolves against the TARGET's parent, so lexical
-// normalization alone is unsound; for recursive forms or trailing-slash
-// paths a symlinked final component is rejected too). ENOENT during the walk
-// is tolerated (path doesn't exist yet — nothing to follow); any OTHER lstat
-// error fails closed. Residual (documented honestly, runbook §3): a
-// same-user process can swap in a symlink AFTER the check (TOCTOU) — that is
-// outside the confused-agent threat model this gate defends.
+// `rm` is scoped when every path argument AND every redirect target is
+// PROVABLY contained in the sanctioned prefixes. Provable means: EXACTLY
+// decoded (any inexact escape → fail closed), literal absolute path (no $,
+// backtick, brace, or glob characters — unexpanded expansions are
+// unprovable and fail closed), lexically normalized (./..// collapsed),
+// strict descendant of the prefix (NEVER the prefix base itself; worktree
+// umbrella prefixes additionally require depth ≥ 2 so the umbrella dir
+// can't be wiped), no `.git` path segment, NOT a git checkout root
+// (<path>/.git must not exist), and an lstat component-walk over the RAW
+// path finds NO symlink component (intermediate symlinks are followed by
+// the kernel — `rm prefix/link/f` deletes victim/f — and `..` after a
+// symlink resolves against the TARGET's parent, so lexical normalization
+// alone is unsound; for recursive forms or trailing-slash paths a symlinked
+// final component is rejected too). ENOENT during the walk is tolerated
+// (path doesn't exist yet — nothing to follow); any OTHER lstat error fails
+// closed. Residual (documented honestly, runbook §3): a same-user process
+// can swap in a symlink AFTER the check (TOCTOU) — that is outside the
+// confused-agent threat model this gate defends.
 //
-// DENY CONTRACT (round 2: made TRUE, not rewritten): once a DENY class is
+// DENY CONTRACT (round 2, re-verified round 3): once a DENY class is
 // detected on ANY resource of an event, the event returns deny over ANY
 // incoming effect and no downgrade path can reach it (the deny scan runs
-// first; the downgrade requires every resource to be a scoped rm). Detection
-// covers every single-command spelling — quotes/escapes/ANSI-C, the full
-// precommand family with flags, env -S splices, redirects, assignments,
-// absolute paths, brace/default-expansion command words (whole-word scan) —
-// proven by the review batteries. The one detection boundary is the
-// owner-accepted executor string-payload residual (`bash -c`, interpreters,
-// `xargs` — runbook §3), which applies to ALL classes equally; for DENY
-// classes it is belt-covered where the payload is re-parsed shell text
-// (`eval`).
+// first; the downgrade requires every resource to be a scoped rm).
+// Detection covers every single-command spelling probed by THREE rounds of
+// review batteries: quotes/escapes/ANSI-C (byte-exact), the precommand
+// family with complete flag specs + fail-closed unknown-flag rule, env -S
+// splices (backslash payloads fail closed), redirects, assignments,
+// absolute paths, brace/default-expansion command words (whole-word scan).
+// The one detection boundary is the owner-accepted executor string-payload
+// residual (`bash -c`, interpreters, `xargs`, `nix develop -c`, `nix run
+// <non-repo-flake-ref>` — runbook §3), which applies to ALL classes
+// equally; for DENY classes it is belt-covered where the payload is
+// re-parsed shell text (`eval`).
 //
 // NO CWD IN THE EVENT (verified): the shell tool asserts with
 // { action, resources, save, sessionID, agent, source } — no metadata/cwd
 // (v2.1.4 tool/plugin/shell.ts :138-145; v2.4.1 passes metadata:P.metadata
-// which shell never sets). Relative-path rm ("rm foo", "rm -rf .") therefore
-// CANNOT be proven contained and always stays ASK.
+// which shell never sets). Relative-path rm ("rm foo", "rm -rf .") and
+// relative redirect targets therefore CANNOT be proven contained and stay
+// ASK.
 //
 // DEPLOYMENT: home.file → ~/.config/opencode/plugin/homelab-permission-gate.js
 // (nix-config/modules/ai/ai-opencode/permission-gate.nix). opencode
@@ -161,15 +202,21 @@ function basenameOf(word) {
   return i >= 0 ? word.slice(i + 1) : word
 }
 
-// ── shell-word tokenizer (quote + backslash aware, EXACTNESS-tracked) ──────
+// Expansion characters that make a decision-carrying token UNPROVABLE
+// (parameter/command substitution — resolved later, invisible to us).
+const HAS_EXPANSION_RE = /[$`]/
+
+// ── shell-word tokenizer (quote + backslash aware, EXACTNESS-tracked,
+//    redirect-metacharacter splitting) ─────────────────────────────────────
 // Rich tokens: { v: decoded value, exact: decoding provably matches bash }.
 // exact=false marks: unknown ANSI-C escapes, decoded NUL, invalid \u/\U
 // codepoints, a trailing lone backslash, or the crude unbalanced-quote
 // fallback. Returns null on unbalanced quotes (callers fall back to crude).
 
 // bash ANSI-C ($'…') escape decoding, exact semantics (bash manual
-// "Quoting" → $'string': \a \b \e \E \f \n \r \t \v \\ \' \" \nnn octal
-// (≤3 digits) \xHH (≤2 hex) \uHHHH \UHHHHHHHH \cX). Anything else is NOT
+// "Quoting" → $'string'): \a \b \e \E \f \n \r \t \v \\ \' \" \nnn octal
+// (≤3 digits, BYTE-masked: bash `\457` → 0x2F) \xHH (≤2 hex) \uHHHH
+// \UHHHHHHHH \cX (X & 0x1f; \c@ → NUL → inexact). Anything else is NOT
 // provably exact → exact:false.
 function decodeAnsiCEscape(s, j) {
   const c = s[j + 1]
@@ -197,9 +244,10 @@ function decodeAnsiCEscape(s, j) {
       oct += s[k]
       k++
     }
-    const code = parseInt(oct, 8)
-    if (code === 0) return { chars: "", next: k, exact: false } // NUL unrepresentable
-    return { chars: String.fromCharCode(code), next: k, exact: true }
+    // bash octal escapes produce ONE BYTE: value wraps & 0xFF (\457 → 0x2F)
+    const byte = parseInt(oct, 8) & 0xff
+    if (byte === 0) return { chars: "", next: k, exact: false } // NUL unrepresentable
+    return { chars: String.fromCharCode(byte), next: k, exact: true }
   }
   if (c === "x" || c === "u" || c === "U") {
     const max = c === "x" ? 2 : c === "u" ? 4 : 8
@@ -213,7 +261,7 @@ function decodeAnsiCEscape(s, j) {
     const code = parseInt(hex, 16)
     if (c === "x") {
       if (code === 0) return { chars: "", next: k, exact: false }
-      return { chars: String.fromCharCode(code), next: k, exact: true }
+      return { chars: String.fromCharCode(code & 0xff), next: k, exact: true }
     }
     if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
       return { chars: "", next: k, exact: false }
@@ -228,9 +276,14 @@ function decodeAnsiCEscape(s, j) {
     return { chars: String.fromCharCode(code), next: j + 3, exact: true }
   }
   // Unknown escape — bash keeps it literal, but we cannot PROVE that across
-  // versions → inexact (fail closed wherever exactness matters).
+  // bash versions → inexact (fail closed wherever exactness matters).
   return { chars: "\\" + c, next: j + 2, exact: false }
 }
+
+// Unquoted redirect operator recognition (tokenizer-level metacharacter
+// split, bash word-splitting semantics). fd digits immediately preceding
+// the operator attach to it (IO_NUMBER). `&>` / `&>>` start with &.
+const REDIRECT_OP_START_RE = /^(?:&>>|&>|<<-|<<<|<<|>>|>\||<>|>&|<&|<|>)/
 
 function tokenizeRich(input) {
   const s = String(input ?? "")
@@ -325,6 +378,28 @@ function tokenizeRich(input) {
       i += 2
       continue
     }
+    if (ch === ">" || ch === "<" || (ch === "&" && s[i + 1] === ">")) {
+      const m = REDIRECT_OP_START_RE.exec(s.slice(i))
+      if (m) {
+        let op = m[0]
+        let j = i + op.length
+        if ((op === ">&" || op === "<&") && j < s.length && /[0-9-]/.test(s[j])) {
+          op += s[j] // dup suffix: >&2, <&-, >&1
+          j++
+        }
+        let fd = ""
+        if (has && cur !== "" && exact && /^[0-9]+$/.test(cur)) {
+          fd = cur // IO_NUMBER: unquoted digits glued to the operator
+          cur = ""
+          has = false
+        } else {
+          flush()
+        }
+        tokens.push({ v: fd + op, exact: true, op: true })
+        i = j
+        continue
+      }
+    }
     if (/\s/.test(ch)) {
       flush()
       i++
@@ -356,71 +431,185 @@ export function tokenizeShellWords(input) {
   return rich.map((t) => t.v)
 }
 
-// ── precommand family (round 2 finding 1: absorbed WITH their flags) ───────
-// valueFlags: options whose NEXT token is a value (also honored in =attached
-// and short-attached forms). splitFlags: env -S/--split-string — the value
-// is a command string, tokenized and SPLICED into the stream. bareArgs: how
-// many leading non-flag arguments the precommand itself consumes (timeout's
-// DURATION, chrt's priority, taskset's mask).
+// ── redirect operators (post-tokenization: operators are WHOLE tokens,
+//    targets are the FOLLOWING token — bash splits them apart) ──────────────
+const REDIRECT_OP_RE = /^([0-9]*)(&>>|&>|<<-|<<<|<<|>>|>\||<>|>&|<&|<|>)([0-9-]*)$/
+
+// Parse a whole-token redirect operator. Returns null for non-operators.
+// { write: has a FILE target that gets opened for writing (truncating or
+//   creating) → containment-checked; consume: tokens the redirect eats
+//   (operator + target, or just the operator for dup forms) }.
+export function parseRedirectOp(t) {
+  if (typeof t !== "string" || t === "" || /\s/.test(t)) return null
+  const m = REDIRECT_OP_RE.exec(t)
+  if (!m) return null
+  const [, , op, suffix] = m
+  if (suffix !== "" && !(op === ">&" || op === "<&")) return null // malformed
+  if ((op === ">&" || op === "<&") && suffix !== "") return { write: false, consume: 1, dup: true } // >&2, <&-
+  const here = op === "<<" || op === "<<-" || op === "<<<" // delimiter, not a file
+  const read = op === "<"
+  return { write: !here && !read, consume: 2, here }
+}
+
+// Redirect write-targets that are harmless sinks (truncating/writing them
+// destroys nothing).
+export const REDIRECT_SINKS = new Set(["/dev/null", "/dev/stdout", "/dev/stderr", "/dev/full", "/dev/tty"])
+
+// ── precommand family (round 2 finding 1 + round 3 seam 2: COMPLETE flag
+//    specs — a flag outside the spec makes the command word UNPROVABLE,
+//    because its value-consumption is ambiguous) ───────────────────────────
+// value: options taking a value (separated, =attached, or short-attached/
+// cluster-final). bool: valueless options. numeric: nice's -ADJ form.
+// split: env -S/--split-string — value is a command string, tokenized and
+// SPLICED (any backslash in the payload → GNU env's own escape grammar,
+// which we do NOT implement → fail closed). bareArgs: leading non-flag
+// arguments the precommand itself consumes (timeout DURATION, chrt
+// priority, taskset mask).
 const PRECOMMAND_SPECS = new Map([
-  ["env", {
-    valueFlags: new Set(["-u", "-C", "-S", "--unset", "--chdir", "--split-string"]),
-    splitFlags: new Set(["-S", "--split-string"]),
-    assignments: true,
+  [
+    "env",
+    {
+      value: new Set(["-u", "-C", "-S", "--unset", "--chdir", "--split-string"]),
+      split: new Set(["-S", "--split-string"]),
+      bool: new Set(["-i", "-0", "-v", "--ignore-environment", "--null", "--debug", "--help", "--version"]),
+      assignments: true,
+    },
+  ],
+  ["command", { bool: new Set(["-p", "-v", "-V"]) }],
+  ["builtin", { bool: new Set([]) }],
+  ["exec", { value: new Set(["-a"]), bool: new Set(["-l"]) }],
+  ["busybox", { bool: new Set(["--install", "--list", "--help"]) }],
+  ["nice", { value: new Set(["-n", "--adjustment"]), bool: new Set(["--help", "--version"]), numeric: true }],
+  ["nohup", { bool: new Set(["--help", "--version"]) }],
+  ["time", {
+    value: new Set(["-f", "-o", "--format", "--output"]),
+    bool: new Set(["-p", "--append", "--verbose", "--preserve-status", "--help", "--version"]),
   }],
-  ["command", {}],
-  ["builtin", {}],
-  ["exec", { valueFlags: new Set(["-a"]) }],
-  ["busybox", {}],
-  ["nice", { valueFlags: new Set(["-n"]) }],
-  ["nohup", {}],
-  ["time", {}],
-  ["setsid", {}],
-  ["stdbuf", { valueFlags: new Set(["-i", "-o", "-e"]) }],
-  ["timeout", { valueFlags: new Set(["-s", "-k", "--signal", "--kill-after"]), bareArgs: 1 }],
-  ["ionice", { valueFlags: new Set(["-c", "-n", "-p"]) }],
-  ["chrt", { bareArgs: 1 }],
-  ["taskset", { bareArgs: 1 }],
-  ["watch", { valueFlags: new Set(["-n", "--interval"]) }],
-  ["coproc", {}],
+  ["setsid", { bool: new Set(["-f", "-w", "--fork", "--wait", "--ctl-group", "--help", "--version"]) }],
+  ["stdbuf", {
+    value: new Set(["-i", "-o", "-e", "--input", "--output", "--error"]),
+    bool: new Set(["--help", "--version"]),
+  }],
+  [
+    "timeout",
+    {
+      value: new Set(["-k", "-s", "--signal", "--kill-after"]),
+      bool: new Set(["--foreground", "--preserve-status", "--help", "--version"]),
+      bareArgs: 1,
+    },
+  ],
+  ["ionice", {
+    value: new Set(["-c", "-n", "-p", "--class", "--classdata", "--pid"]),
+    bool: new Set(["-t", "--help", "--version"]),
+  }],
+  [
+    "chrt",
+    {
+      value: new Set(["-p", "--pid"]),
+      bool: new Set([
+        "-a",
+        "-b",
+        "-d",
+        "-f",
+        "-i",
+        "-o",
+        "-r",
+        "-m",
+        "-P",
+        "-v",
+        "--all-tasks",
+        "--sched-batch",
+        "--sched-deadline",
+        "--sched-fifo",
+        "--sched-idle",
+        "--sched-other",
+        "--sched-rr",
+        "--max",
+        "--min",
+        "--reset-on-fork",
+        "--verbose",
+        "--help",
+        "--version",
+      ]),
+      bareArgs: 1,
+    },
+  ],
+  ["taskset", {
+    value: new Set(["-p", "--pid"]),
+    bool: new Set(["-c", "-a", "--cpu-list", "--all-tasks", "--help", "--version"]),
+    bareArgs: 1,
+  }],
+  [
+    "watch",
+    {
+      value: new Set(["-n", "--interval"]),
+      bool: new Set([
+        "-t",
+        "-c",
+        "-d",
+        "-e",
+        "-x",
+        "-b",
+        "-g",
+        "-G",
+        "-h",
+        "-N",
+        "-p",
+        "-q",
+        "-w",
+        "-W",
+        "--no-title",
+        "--color",
+        "--differences",
+        "--errexit",
+        "--exec",
+        "--beep",
+        "--chgexit",
+        "--no-color",
+        "--human",
+        "--raw",
+        "--precise",
+        "--quiet",
+        "--no-wrap",
+        "--help",
+        "--version",
+      ]),
+    },
+  ],
+  ["coproc", { bool: new Set([]) }],
 ])
 const SHELL_PRECOMMANDS = new Set(["sh", "bash", "dash", "zsh", "ksh"])
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
 
-// Leading redirect groups (skipped while looking for the command word):
-// returns how many tokens the redirect consumes — 0 if not a redirect, 1 for
-// attached-target/dup forms (2>/dev/null, >&2, 2>&1), 2 for a detached
-// operator whose target is the NEXT token (> /dev/null sudo -i).
-function redirectSkipCount(t) {
-  const m = /^\d*(<<-|<<<|<<|>>|<>|>&|<&|<|>)/.exec(t)
-  if (!m) return 0
-  const rest = t.slice(m[0].length)
-  if (rest === "") return 2 // detached operator: target is the NEXT token
-  return 1 // dup form (>&2, 2>&1, >&-) or attached target (>/dev/null)
-}
-
 const MAX_PAYLOAD_SPLICES = 4
 
-// Normalize one command resource to { tokens, exacts, understood, rawTokens,
-// rawCmd, assignments, tainted }. tokens[0] is the basename-ed command word;
-// exacts[i] parallels tokens[i]; understood=false means the command word is
-// NOT fully provable (expansion chars, inexact decode, crude fallback,
-// failed splice) → callers must fail closed. assignments lists the skipped
-// leading VAR=value tokens (raw, decoded).
+// Normalize one command resource to { tokens, exacts, understood, broken,
+// rawTokens, rawCmd, assignments, redirectTargets }. tokens[0] is the
+// basename-ed command word; exacts[i] parallels tokens[i];
+// redirectTargets = the FILE targets of leading write-redirects skipped
+// during command-word search ({v, exact}); understood=false means the
+// command word is NOT fully provable; broken=true means normalization
+// itself failed closed (ambiguous precommand flag / unsplicable env -S
+// payload) — callers must NEVER allow.
 export function normalizeRich(resource) {
   let rt = tokenizeRich(resource)
   const tainted = rt === null
   if (tainted) rt = crudeTokensRich(resource)
   const assignments = []
+  const redirectTargets = []
   let i = 0
   let splices = 0
-  let spliceFailed = false
+  let broken = false
   outer: for (;;) {
     const t = rt[i]
     if (t === undefined) break
-    const rs = redirectSkipCount(t.v)
-    if (rs > 0) {
-      i += rs
+    const op = t.op === true ? parseRedirectOp(t.v) : null
+    if (op !== null) {
+      if (op.consume === 2) {
+        const target = rt[i + 1]
+        if (op.write && target !== undefined) redirectTargets.push({ v: target.v, exact: target.exact })
+        i += 2
+      } else i += 1
       continue
     }
     if (ASSIGNMENT_RE.test(t.v)) {
@@ -441,51 +630,24 @@ export function normalizeRich(resource) {
           break
         }
         if (f.v.startsWith("-") && f.v !== "-") {
-          const eq = f.v.indexOf("=")
-          const name = eq >= 0 ? f.v.slice(0, eq) : f.v
-          const isValueFlag = spec.valueFlags?.has(name)
-          // short attached value form: -S'payload' / -n5 / -o0
-          let shortAttached = null
-          if (!isValueFlag && eq < 0 && spec.valueFlags) {
-            for (const vf of spec.valueFlags) {
-              if (vf.length === 2 && vf.startsWith("-") && f.v.startsWith(vf) && f.v.length > 2) {
-                shortAttached = vf
-                break
-              }
-            }
+          const consumed = absorbPrecommandFlag(spec, f.v, rt, i)
+          if (consumed === null) {
+            // flag outside the spec → value-consumption ambiguous → the
+            // command word is UNPROVABLE (universal fail-closed rule)
+            broken = true
+            break
           }
-          if (spec.splitFlags && (spec.splitFlags.has(name) || shortAttached !== null)) {
-            let payload
-            let consumed
-            if (eq >= 0) {
-              payload = f.v.slice(eq + 1)
-              consumed = 1
-            } else if (shortAttached !== null) {
-              payload = f.v.slice(shortAttached.length)
-              consumed = 1
-            } else {
-              payload = rt[i + 1]?.v
-              consumed = 2
-            }
-            if (payload === undefined) {
-              i += consumed
-              break
-            }
-            const pt = tokenizeRich(payload)
-            if (pt === null || splices >= MAX_PAYLOAD_SPLICES) {
-              spliceFailed = true
-              i += consumed
+          if (consumed.splitPayload !== undefined) {
+            if (consumed.splitPayload === null || splices >= MAX_PAYLOAD_SPLICES) {
+              broken = true // env -S payload with backslashes (GNU grammar) / unbalanced
+              i += consumed.n
               break
             }
             splices++
-            rt.splice(i, consumed, ...pt)
+            rt.splice(i, consumed.n, ...consumed.splitPayload)
             continue // re-examine position i (payload may start with flags)
           }
-          if (isValueFlag && eq < 0 && shortAttached === null) {
-            i += 2 // separated value form
-            continue
-          }
-          i++ // bool flag, =attached value, or short-attached value
+          i += consumed.n
           continue
         }
         if (spec.assignments && ASSIGNMENT_RE.test(f.v)) {
@@ -516,11 +678,22 @@ export function normalizeRich(resource) {
   const rest = rt.slice(i)
   const rawTokens = rt.map((t) => t.v)
   if (rest.length === 0) {
-    return { tokens: [], exacts: [], understood: false, rawTokens, rawCmd: "", assignments, tainted }
+    return {
+      tokens: [],
+      exacts: [],
+      ops: [],
+      understood: false,
+      broken,
+      tainted,
+      rawTokens,
+      rawCmd: "",
+      assignments,
+      redirectTargets,
+    }
   }
   const cmdTok = rest[0]
   const understood = !tainted &&
-    !spliceFailed &&
+    !broken &&
     cmdTok.exact &&
     cmdTok.v.length > 0 &&
     !cmdTok.v.startsWith("-") &&
@@ -528,12 +701,79 @@ export function normalizeRich(resource) {
   return {
     tokens: [basenameOf(cmdTok.v), ...rest.slice(1).map((t) => t.v)],
     exacts: rest.map((t) => t.exact),
+    ops: rest.map((t) => t.op === true),
     understood,
+    broken,
+    tainted,
     rawTokens,
     rawCmd: cmdTok.v,
     assignments,
-    tainted,
+    redirectTargets,
   }
+}
+
+// Consume ONE flag token of a recognized precommand. Returns
+// { n: tokens-to-consume, splitPayload?: rich[]|null } or null when the
+// flag is outside the spec (caller fails closed). Handles: long =value
+// forms, separated short/long value flags, short-attached values (-n5,
+// -oL), and short-flag CLUSTERS (-iS, -ivS — last cluster char may carry
+// the attached value). splitPayload is set for env -S/--split-string: the
+// tokenized payload to splice in, or null when the payload is unsplicable
+// (contains a backslash → GNU env's OWN escape grammar (\_ space, \c
+// truncation), which we deliberately do NOT implement → fail closed; or
+// unbalanced quotes).
+function splitPayloadTokens(payload) {
+  if (payload.includes("\\")) return null
+  const pt = tokenizeRich(payload)
+  if (pt === null) return null
+  return pt
+}
+
+function absorbPrecommandFlag(spec, flag, rt, i) {
+  const eq = flag.indexOf("=")
+  if (eq > 0) {
+    const name = flag.slice(0, eq)
+    if (spec.value?.has(name)) {
+      const value = flag.slice(eq + 1)
+      if (spec.split?.has(name)) return { n: 1, splitPayload: splitPayloadTokens(value) }
+      return { n: 1 }
+    }
+    if (spec.bool?.has(name)) return { n: 1 } // --flag=value for a bool: tolerate
+    return null
+  }
+  if (spec.value?.has(flag)) {
+    const value = rt[i + 1]
+    if (value === undefined) return { n: 1 }
+    if (spec.split?.has(flag)) return { n: 2, splitPayload: splitPayloadTokens(value.v) }
+    return { n: 2 }
+  }
+  if (spec.bool?.has(flag)) return { n: 1 }
+  if (spec.numeric && /^-[0-9]+$/.test(flag)) return { n: 1 } // nice -5
+  // short-attached value or cluster: -S'payload' / -o0 / -iS / -ivS'payload'
+  if (/^-[a-zA-Z]/.test(flag) && flag.length > 2) {
+    let j = 1
+    while (j < flag.length) {
+      const short = "-" + flag[j]
+      if (spec.value?.has(short)) {
+        const attached = flag.slice(j + 1)
+        if (attached !== "") {
+          if (spec.split?.has(short)) return { n: 1, splitPayload: splitPayloadTokens(attached) }
+          return { n: 1 }
+        }
+        const value = rt[i + 1]
+        if (value === undefined) return { n: 1 }
+        if (spec.split?.has(short)) return { n: 2, splitPayload: splitPayloadTokens(value.v) }
+        return { n: 2 }
+      }
+      if (spec.bool?.has(short)) {
+        j++
+        continue
+      }
+      return null // unknown char in cluster → ambiguous → fail closed
+    }
+    return { n: 1 } // all-bool cluster
+  }
+  return null // flag outside the spec
 }
 
 // Stable export used by tests + the reviewer's evidence scripts.
@@ -541,7 +781,8 @@ export function normalizeCommandTokens(resource) {
   return normalizeRich(resource).tokens
 }
 
-// ── git global-option stripping (Blocker 2 + round 2 finding 5: alias.*) ───
+// ── git global-option stripping (Blocker 2 + round 2 finding 5 + round 3
+//    seam 3: -c allowlist) ─────────────────────────────────────────────────
 const GIT_VALUE_OPTS = new Set([
   "-C",
   "-c",
@@ -581,31 +822,45 @@ const GIT_BOOL_OPTS = new Set([
   "--exec-path",
 ])
 
-// tokens[0] must be "git". Returns { rest, unknownFlag, aliasConfig }.
-// aliasConfig: a -c key starting with "alias." (git alias laundering —
-// `git -c alias.p=push p` executes a push), or --config-env (config
-// injection from an unprovable env var).
+// git -c keys that CANNOT execute code or launder a gated subcommand —
+// everything else (alias.*, include.path, core.fsmonitor, core.pager,
+// core.editor, core.sshCommand, core.askpass, diff.external,
+// sequence.editor, protocol.*.allow, …) is exec-/redirect-capable →
+// allowlist-and-ask-rest (round 3 seam 3b: do not enumerate-and-block).
+const GIT_SAFE_CONFIG_KEYS = new Set(["user.name", "user.email", "commit.gpgsign", "gpg.format"])
+
+function gitConfigKeySafe(keyVal) {
+  const key = keyVal.split("=")[0]
+  const parts = key.split(".")
+  let normKey
+  if (parts.length === 2) normKey = parts[0].toLowerCase() + "." + parts[1].toLowerCase()
+  else if (parts.length === 3) normKey = parts[0].toLowerCase() + "." + parts[1] + "." + parts[2].toLowerCase()
+  else return false
+  return GIT_SAFE_CONFIG_KEYS.has(normKey)
+}
+
+// tokens[0] must be "git". Returns { rest, unknownFlag, unsafeConfig }.
+// unsafeConfig: a -c key outside the safe allowlist (alias laundering,
+// include.path, core.fsmonitor exec, …), or --config-env (config injected
+// from an unprovable env var).
 export function stripGitGlobalOptsTokens(tokens) {
   let i = 1
-  let aliasConfig = false
+  let unsafeConfig = false
   while (i < tokens.length) {
     const t = tokens[i]
     if (t === "-" || !t.startsWith("-")) break
     const eq = t.indexOf("=")
     const name = eq >= 0 ? t.slice(0, eq) : t
     if (name === "-c" || name === "--config-env") {
-      if (name === "--config-env") aliasConfig = true // unprovable env-injected config
+      if (name === "--config-env") unsafeConfig = true // unprovable env-injected config
       const value = eq >= 0 ? t.slice(eq + 1) : tokens[i + 1]
-      if (value !== undefined && /^alias\./i.test(value.split("=")[0])) aliasConfig = true
+      if (name === "-c" && value !== undefined && !gitConfigKeySafe(value)) unsafeConfig = true
       i += eq >= 0 ? 1 : 2
       continue
     }
     if ((t.startsWith("-c") || t.startsWith("-C")) && t.length > 2) {
-      // short attached form: -calias.p=push / -cfoo=bar / -C/tmp (round 2 N2e)
-      if (t.startsWith("-c")) {
-        const key = t.slice(2).split("=")[0]
-        if (/^alias\./i.test(key)) aliasConfig = true
-      }
+      // short attached form: -calias.p=push / -cfoo=bar / -C/tmp
+      if (t.startsWith("-c") && !gitConfigKeySafe(t.slice(2))) unsafeConfig = true
       i++
       continue
     }
@@ -621,9 +876,9 @@ export function stripGitGlobalOptsTokens(tokens) {
       i += 1
       continue
     }
-    return { rest: tokens.slice(i), unknownFlag: true, aliasConfig }
+    return { rest: tokens.slice(i), unknownFlag: true, unsafeConfig }
   }
-  return { rest: tokens.slice(i), unknownFlag: false, aliasConfig }
+  return { rest: tokens.slice(i), unknownFlag: false, unsafeConfig }
 }
 
 // String-form helper (used by tests + non-token callers): quote-aware.
@@ -659,6 +914,39 @@ export function stripGhGlobalOptsTokens(tokens) {
   }
   return { rest: tokens.slice(i), unknownFlag: false }
 }
+
+// gh read-only subcommand map (round 3 seam 3d: fail-closed on ANYTHING
+// outside this set — `gh m` (alias exec, proven to run sudo via
+// `gh alias set --shell zz 'sudo -i'`), `gh alias set/delete/import`,
+// `gh issue create`, `gh release create`, … all ask). null = every verb
+// fluid; a Set = ONLY those verbs fluid (bare subcommand asks for
+// Set-based entries — `gh pr` with no verb POSTs nothing but hides
+// intent; kept ask per round-1 Major 7).
+const GH_READ_MAP = new Map([
+  ["pr", new Set(["view", "list", "diff", "checks", "status"])],
+  ["issue", new Set(["view", "list"])],
+  ["repo", new Set(["view", "list"])],
+  ["run", new Set(["view", "list", "watch"])],
+  ["workflow", new Set(["view", "list"])],
+  ["release", new Set(["view", "list"])],
+  ["gist", new Set(["view", "list"])],
+  ["label", new Set(["list"])],
+  ["secret", new Set(["list"])],
+  ["variable", new Set(["list"])],
+  ["cache", new Set(["list"])],
+  ["ruleset", new Set(["view", "list", "check"])],
+  ["codespace", new Set(["list", "view"])],
+  ["alias", new Set(["list"])],
+  ["auth", new Set(["status"])],
+  ["config", new Set(["get", "list", "get-editor"])],
+  ["extension", new Set(["list", "browse", "search"])],
+  ["search", null],
+  ["status", null],
+  ["browse", null],
+  ["completion", null],
+  ["version", null],
+  ["help", null],
+])
 
 // ── DENY classes (absolute bans — enforced over ANY incoming effect, never
 //    downgraded; round 2 finding 9: + pkexec, doas) ─────────────────────────
@@ -712,13 +1000,13 @@ export const SHELL_ASK_CLASSES = [
   { name: "deploy", re: /^(?:deploy|morph|deploy\.sh|manual-release\.sh)(?:\s|$)/ },
   { name: "host-rebuild", re: /^nixos-rebuild\s+(?:\S+\s+)*(?:switch|test|boot)(?:\s|$)|^darwin-rebuild(?:\s|$)/ },
   { name: "remote-build", re: /^remote-build-[\w.-]+(?:\s|$)/ },
+  // npm registry publish lane (round 3 seam 3e — documented deploy-class at
+  // runbook §3 since round 1, enforcement lands now). Covers `npm publish`,
+  // `yarn publish`, `yarn workspace <ws> npm publish --staged`, `pnpm publish`.
+  { name: "package-publish", re: /^(?:npm|yarn|pnpm)(?:\s+\S+)*\s+publish(?:\s|$)/ },
   // the T3 service itself (a restart kills every live thread's server)
   { name: "t3code-service", re: /^systemctl\s.*\b(?:start|stop|restart)\b.*t3code/ },
 ]
-
-// gh pr: prefix-gated MINUS read verbs (Major 7 — comment/reopen/ready/
-// lock/unlock/… all POST to GitHub).
-const GH_PR_READ_VERBS = new Set(["view", "list", "diff", "checks", "status"])
 
 // ssh fleet hosts (bare names + plato-splunk.media/neko-bicolor.ts.net FQDNs
 // both contain the host token; names mirror nix-config/constants.nix +
@@ -726,8 +1014,23 @@ const GH_PR_READ_VERBS = new Set(["view", "list", "diff", "checks", "status"])
 // case-insensitive (DNS semantics).
 const SSH_FLEET_RE = /\b(?:augustus|cicero|praeconinus|aedilis|mini|nixos)\b/
 
+// git config READ flags — `git config` WITHOUT one of these is a write form
+// (set/unset/add/--replace-all …) → ask (round 3 seam 3c: G9/G10 wrote
+// include.path / core.fsmonitor through the "setup is gated" bound).
+const GIT_CONFIG_READ_FLAGS = new Set([
+  "--get",
+  "--get-all",
+  "--get-regexp",
+  "--get-urlmatch",
+  "--list",
+  "-l",
+  "--show-origin",
+  "--show-scope",
+  "--show-defaults",
+])
+
 // ── rm: directory-scoped allowance (owner decision 2026-12-11b, hardened per
-//    PR #20 review rounds 1+2) ───────────────────────────────────────────────
+//    PR #20 review rounds 1-3) ──────────────────────────────────────────────
 // Sanctioned prefixes ("workspace directories, or tmp"). /tmp/opencode is
 // subsumed by /tmp. /var/tmp included as the other standard tmp location.
 // The repo + agent worktrees are safe per the owner's rationale: tracked
@@ -744,9 +1047,6 @@ export const RM_ALLOWED_PREFIXES = [
 // require depth ≥ 2 — the umbrella itself (and the project grouping dir) can
 // never be auto-removed.
 const RM_UMBRELLA_PREFIXES = new Set(["/home/jacob/.t3/worktrees", "/home/jacob/.local/share/opencode/worktree"])
-
-// Redirect targets that are harmless sinks (truncating them deletes nothing).
-const RM_SINK_PATHS = new Set(["/dev/null", "/dev/stdout", "/dev/stderr"])
 
 // Characters that make a path token UNPROVABLE: unexpanded parameter/command
 // substitution ($, backtick), brace expansion, and glob metacharacters (a
@@ -816,9 +1116,9 @@ export function pathTouchesSymlink(rawPath, recursive) {
   return false
 }
 
-// One rm path argument (or redirect target): provably contained? exact=false
-// (any inexact escape / crude fallback) → unprovable → false (round 2
-// finding 2: ANSI-C misdecoding must never feed the downgrade).
+// One rm path argument: provably contained? exact=false (any inexact escape
+// / crude fallback) → unprovable → false (round 2 finding 2: ANSI-C
+// misdecoding must never feed the downgrade).
 function rmPathProvablyContained(raw, exact, recursiveState) {
   if (!exact) return false
   if (EXPANSION_CHARS_RE.test(raw)) return false
@@ -848,37 +1148,51 @@ function rmPathProvablyContained(raw, exact, recursiveState) {
   return true
 }
 
+// One redirect WRITE target: sinks are harmless; everything else must pass
+// the full containment proof WITH final-symlink rejection (open() FOLLOWS
+// the final symlink — `> /tmp/link` truncates the TARGET, round 3 seam 1).
+export function redirectTargetContained(raw, exact) {
+  if (REDIRECT_SINKS.has(raw)) return true
+  return rmPathProvablyContained(raw, exact, { value: true })
+}
+
 // Classify an rm invocation (already-normalized tokens, tokens[0] === "rm"):
 // "scoped" (provably contained → sanctioned allow), "unscoped" (anything else,
 // including every unprovable form → ASK), or null (not an rm command).
-// exacts parallels tokens (missing → treated as inexact = fail closed).
-// Redirects anywhere in the command are shell plumbing, not rm arguments —
-// but their TARGETS must also be provably contained (a redirect truncates
-// its target file) or a harmless sink, else the downgrade does not fire.
-export function classifyRmTokens(tokens, exacts) {
+// exacts parallels tokens (missing → treated as exact, for legacy direct
+// callers; classifyRm ALWAYS passes the rich array). leadingTargets: the
+// write-redirect targets skipped BEFORE the command word during
+// normalization — they truncate files exactly like trailing ones.
+export function classifyRmTokens(tokens, exacts, leadingTargets, ops) {
+  if (leadingTargets !== undefined) {
+    for (const tg of leadingTargets) {
+      if (!redirectTargetContained(tg.v, tg.exact)) return "unscoped"
+    }
+  }
   let recursive = false
   let seenDoubleDash = false
   const paths = []
   for (let idx = 1; idx < tokens.length; idx++) {
     const t = tokens[idx]
-    // exacts omitted → legacy callers pass pre-decoded strings (exact);
-    // classifyRm ALWAYS passes the rich exactness array.
     const exact = exacts === undefined ? true : exacts[idx] !== false
-    if (!seenDoubleDash) {
-      const rs = redirectSkipCount(t)
-      if (rs > 0) {
-        if (rs === 2) {
-          // detached target: next token — sink or provably contained
-          const target = tokens[idx + 1]
-          const targetExact = exacts === undefined ? true : exacts[idx + 1] !== false
-          if (target === undefined) return "unscoped"
-          if (!RM_SINK_PATHS.has(target) && !rmPathProvablyContained(target, targetExact, { value: false })) {
-            return "unscoped"
-          }
-          idx++
+    // redirects parse at SHELL level — even after `--` (that only ends rm's
+    // OWN option parsing): `rm -- /tmp/x > /dev/null` still redirects. The
+    // ops array (from the rich tokenizer) marks UNQUOTED operator tokens —
+    // a quoted ">" literal argument is NOT a redirect; without the array
+    // (legacy direct callers) fall back to text parsing.
+    const op = ops !== undefined ? (ops[idx] === true ? parseRedirectOp(t) : null) : parseRedirectOp(t)
+    if (op !== null) {
+      if (op.consume === 2) {
+        const target = tokens[idx + 1]
+        const targetExact = exacts === undefined ? true : exacts[idx + 1] !== false
+        if (op.write) {
+          if (target === undefined || !redirectTargetContained(target, targetExact)) return "unscoped"
         }
-        continue
+        idx++
       }
+      continue
+    }
+    if (!seenDoubleDash) {
       if (t === "--") {
         seenDoubleDash = true
         continue
@@ -902,14 +1216,15 @@ export function classifyRmTokens(tokens, exacts) {
 // Resource-string entry point (keeps the pre-review signature for tests).
 export function classifyRm(resource) {
   const n = normalizeRich(resource)
-  if (n.tokens.length === 0 || n.tokens[0] !== "rm") {
-    // unparseable (unbalanced quotes / crude fallback): fail closed if it
-    // looks like rm anywhere in the decoded text
-    if (!n.understood && n.tokens.length === 0 && /(?:^|\s)rm(?:\s|$)/.test(n.rawTokens.join(" "))) return "unscoped"
-    return null
+  const looksLikeRm = /(?:^|\s)rm(?:\s|$)/.test(n.rawTokens.join(" "))
+  if (n.broken || n.tokens.length === 0) {
+    // normalization failed closed (or nothing runs): if it looks like rm,
+    // fail closed as unscoped; else not our business
+    return looksLikeRm ? "unscoped" : null
   }
+  if (n.tokens[0] !== "rm") return null
   if (!n.understood) return "unscoped" // rm-looking but unprovable command word
-  return classifyRmTokens(n.tokens, n.exacts)
+  return classifyRmTokens(n.tokens, n.exacts, n.redirectTargets, n.ops)
 }
 
 // ── non-shell gates ────────────────────────────────────────────────────────
@@ -925,14 +1240,28 @@ export function isSecretsPath(resource) {
   return SECRETS_PATH_PATTERNS.some((re) => re.test(r))
 }
 
-// Classify ONE shell resource → { kind: "deny"|"ask", name } | null.
-// rm is NOT classified here (classifyRm owns it — it can resolve to the
-// sanctioned allow). `vars` (optional): assignment map harvested across the
-// event's resources, used to resolve a bare `$NAME`/`${NAME}` command word.
-export function classifyShell(resource, vars, depth = 0) {
-  const n = normalizeRich(resource)
-  if (n.tokens.length === 0) return null // assignments/wrappers only — nothing runs
+// Collect the WRITE-redirect targets of a normalized resource: the leading
+// ones captured during normalization + any operator tokens among the
+// arguments (with their following target token).
+function collectWriteTargets(n) {
+  const out = [...n.redirectTargets]
+  for (let idx = 1; idx < n.tokens.length; idx++) {
+    if (n.ops[idx] !== true) continue
+    const op = parseRedirectOp(n.tokens[idx])
+    if (op === null) continue
+    if (op.consume === 2) {
+      const target = n.tokens[idx + 1]
+      if (op.write && target !== undefined) out.push({ v: target, exact: n.exacts[idx + 1] !== false })
+      idx++
+    }
+  }
+  return out
+}
 
+// Classify the COMMAND itself (no redirect-target generalization).
+// `vars` (optional): assignment map harvested across the event's resources,
+// used to resolve a bare `$NAME`/`${NAME}` command word.
+function classifyCommand(n, vars, depth) {
   let cmd = n.tokens[0]
   let understood = n.understood
 
@@ -952,10 +1281,10 @@ export function classifyShell(resource, vars, depth = 0) {
     }
   }
 
-  if (!understood) {
-    // Belt-and-braces (round 2 finding 1, strategy b): the command word is
-    // unprovable → whole-word-scan the decoded text; failing that, ASK —
-    // an unprovable command word NEVER resolves to allow.
+  if (n.broken || !understood) {
+    // Belt-and-braces (round 2 finding 1 strategy b; round 3 seam 2 extends
+    // `broken` here): the command word is unprovable → whole-word-scan the
+    // decoded text; failing that, ASK — never allow.
     const text = n.rawTokens.join(" ")
     const d = DENY_WORD_RE.exec(text)
     if (d) return { kind: "deny", name: d[1] === "sudoedit" ? "sudo" : d[1] }
@@ -983,17 +1312,25 @@ export function classifyShell(resource, vars, depth = 0) {
   }
 
   if (cmd === "git") {
-    // GIT_CONFIG_* assignment injection (round 2 finding 5 belt): alias
-    // config smuggled through the environment instead of -c.
-    if (n.assignments.some((a) => /^GIT_CONFIG[0-9A-Z_]*/.test(a))) return { kind: "ask", name: "git-alias-config" }
-    const { rest, unknownFlag, aliasConfig } = stripGitGlobalOptsTokens(n.tokens)
-    if (aliasConfig) return { kind: "ask", name: "git-alias-config" }
+    // GIT_CONFIG_* assignment injection (round 2 finding 5 belt): alias /
+    // include / fsmonitor config smuggled through the environment instead
+    // of -c.
+    if (n.assignments.some((a) => /^GIT_CONFIG[0-9A-Z_]*/.test(a))) return { kind: "ask", name: "git-unsafe-config" }
+    const { rest, unknownFlag, unsafeConfig } = stripGitGlobalOptsTokens(n.tokens)
+    if (unsafeConfig) return { kind: "ask", name: "git-unsafe-config" }
     if (unknownFlag) return { kind: "ask", name: "git-unknown-global-flag" }
-    // persisted-alias SETUP: `git config alias.p 'push --force'` (then `git p`
-    // launders any subcommand). Gate the setup step; a bare `git p` against a
-    // PRE-EXISTING alias is statically unknowable — documented (§3/§5).
-    if (rest[0] === "config" && rest.slice(1).some((t) => /^alias\./i.test(t))) {
-      return { kind: "ask", name: "git-alias-config" }
+    // verb-position expansion (round 3 seam 3a): `A=push; git $A` — the
+    // scanner drops the assignment, so the subcommand is unprovable → ask.
+    if (rest[0] !== undefined && HAS_EXPANSION_RE.test(rest[0])) {
+      return { kind: "ask", name: "git-unprovable-subcommand" }
+    }
+    if (rest[0] === "config") {
+      // persisted-alias SETUP: `git config alias.p 'push --force'`
+      if (rest.slice(1).some((t) => /^alias\./i.test(t))) return { kind: "ask", name: "git-alias-config" }
+      // ANY write form (no read flag) — round 3 seam 3c: G9/G10 wrote
+      // include.path / core.fsmonitor straight through `git config --global`
+      if (!rest.slice(1).some((t) => GIT_CONFIG_READ_FLAGS.has(t))) return { kind: "ask", name: "git-config-write" }
+      return null
     }
     const joined = ["git", ...rest].join(" ")
     for (const c of SHELL_ASK_CLASSES) if (c.re.test(joined)) return { kind: "ask", name: c.name }
@@ -1003,8 +1340,9 @@ export function classifyShell(resource, vars, depth = 0) {
   if (cmd === "agent-git" || cmd === "agent-git.sh") {
     // basename matching covers scripts/agent-git.sh, ./scripts/…, the devshell
     // store path /nix/store/…/agent-git.sh, and sh/bash script-file spellings
-    // (Major 8).
+    // (Major 8). Unprovable subcommand → ask (seam 3a).
     const sub = n.tokens[1]
+    if (sub !== undefined && HAS_EXPANSION_RE.test(sub)) return { kind: "ask", name: "agent-git-unprovable-subcommand" }
     if (sub === "push" || sub === "approve") return { kind: "ask", name: "agent-git-publish" }
     return null
   }
@@ -1013,23 +1351,68 @@ export function classifyShell(resource, vars, depth = 0) {
     const { rest, unknownFlag } = stripGhGlobalOptsTokens(n.tokens)
     if (unknownFlag) return { kind: "ask", name: "gh-unknown-global-flag" }
     if (rest[0] === "api") return { kind: "ask", name: "gh-api" }
-    if (rest[0] === "pr") {
-      const verb = rest[1]
-      if (verb === undefined || !GH_PR_READ_VERBS.has(verb)) return { kind: "ask", name: "gh-pr-write" }
-      return null
-    }
+    const sub = rest[0]
+    if (sub === undefined) return null // bare `gh` prints help
+    if (HAS_EXPANSION_RE.test(sub)) return { kind: "ask", name: "gh-unprovable-subcommand" }
+    const reads = GH_READ_MAP.get(sub)
+    if (reads === undefined) return { kind: "ask", name: "gh-unknown-subcommand" } // gh m, gh release, gh secret set, …
+    if (reads === null) return null // search/status/browse/completion/help: read-only by shape
+    const verb = rest[1]
+    if (verb !== undefined && HAS_EXPANSION_RE.test(verb)) return { kind: "ask", name: "gh-unprovable-subcommand" }
+    if (verb === undefined || !reads.has(verb)) return { kind: "ask", name: sub === "pr" ? "gh-pr-write" : "gh-write" }
     return null
   }
 
   if (cmd === "ssh") {
+    // any unresolvable expansion → the host (or the remote command) is
+    // unprovable → ask (seam 3a: `H=augustus; ssh $H`)
+    if (n.tokens.slice(1).some((t) => HAS_EXPANSION_RE.test(t))) return { kind: "ask", name: "ssh-unprovable-host" }
     // DNS is case-insensitive → lowercase the whole command for host matching
     const joined = n.tokens.join(" ").toLowerCase()
     if (SSH_FLEET_RE.test(joined)) return { kind: "ask", name: "ssh-fleet" }
     return null
   }
 
+  if (cmd === "nixos-rebuild" || cmd === "darwin-rebuild") {
+    // mode slot unprovable (`V=switch; nixos-rebuild $V`) → ask (seam 3a)
+    if (n.tokens.slice(1).some((t) => HAS_EXPANSION_RE.test(t))) return { kind: "ask", name: "host-rebuild-unprovable" }
+  }
+
+  if (cmd === "systemctl") {
+    if (n.tokens.slice(1).some((t) => HAS_EXPANSION_RE.test(t))) {
+      return { kind: "ask", name: "systemctl-unprovable-unit" }
+    }
+  }
+
+  if (cmd === "nix") {
+    // repo-local flake apps that ARE the gated commands (seam 3f):
+    // `nix run .#deploy` execs scripts/deploy.sh (flake.nix). Non-repo refs
+    // (nixpkgs#, github:…) stay in the documented executor residual.
+    const ref = n.tokens[2]
+    if (n.tokens[1] === "run" && ref !== undefined && /^\.#(?:deploy|remote-build)/.test(ref)) {
+      return { kind: "ask", name: "deploy" }
+    }
+  }
+
   const joined = n.tokens.join(" ")
   for (const c of SHELL_ASK_CLASSES) if (c.re.test(joined)) return { kind: "ask", name: c.name }
+  return null
+}
+
+// Classify ONE shell resource → { kind: "deny"|"ask", name } | null.
+// rm is NOT classified here (classifyRm owns it — it can resolve to the
+// sanctioned allow). On top of the command classification, an otherwise
+// FLUID command carrying an uncontained write-redirect target asks
+// (`redirect-target`, round 3 seam 1 generalization — gated classes already
+// ask, deny already denies).
+export function classifyShell(resource, vars, depth = 0) {
+  const n = normalizeRich(resource)
+  if (n.tokens.length === 0 && !n.broken) return null // assignments/wrappers only — nothing runs
+  const hit = classifyCommand(n, vars, depth)
+  if (hit !== null) return hit
+  for (const tg of collectWriteTargets(n)) {
+    if (!redirectTargetContained(tg.v, tg.exact)) return { kind: "ask", name: "redirect-target" }
+  }
   return null
 }
 
@@ -1038,9 +1421,9 @@ export function classifyShell(resource, vars, depth = 0) {
 // { effect, message? } the hook should apply. Rules:
 //   - DENY classes win over ANY incoming effect (absolute bans, never
 //     downgraded, spelling-normalized);
-//   - ASK classes / unscoped rm / unprovable command words / webfetch /
-//     secrets-file edits escalate allow → ask (an incoming ask is left
-//     untouched — already gated);
+//   - ASK classes / unscoped rm / unprovable command words / uncontained
+//     redirect targets / webfetch / secrets-file edits escalate allow → ask
+//     (an incoming ask is left untouched — already gated);
 //   - SANCTIONED DOWNGRADE (the ONLY one, owner decision 2026-12-11b,
 //     narrowed round 2 finding 3): a shell event resolves ask → allow ONLY
 //     when EVERY resource in the event is a scoped rm. Any other resource —

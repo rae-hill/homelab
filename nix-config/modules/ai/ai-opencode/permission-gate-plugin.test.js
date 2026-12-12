@@ -843,11 +843,12 @@ test("R2-F5: alias.* via -c / config / --config-env / GIT_CONFIG_* env → ask",
   ) {
     assert.equal(shell(c).effect, "ask", c)
   }
-  assert.equal(classifyShell("git -c alias.p=push p").name, "git-alias-config")
+  assert.equal(classifyShell("git -c alias.p=push p").name, "git-unsafe-config") // round 3: -c is allowlist-gated (alias.* is one unsafe key among many)
   // non-alias config stays fluid / classifies normally
-  assert.equal(shell("git -c user.name=x push").effect, "ask") // git-push class, not alias
+  assert.equal(shell("git -c user.name=x push").effect, "ask") // git-push class, not config
   assert.equal(classifyShell("git -c user.name=x push").name, "git-push")
-  assert.equal(shell("git config user.name x").effect, "allow")
+  assert.equal(shell("git config --get user.name").effect, "allow") // read form fluid
+  assert.equal(shell("git config user.name x").effect, "ask") // round 3 seam 3c: ANY write form gates (G9/G10 wrote include.path/core.fsmonitor)
   assert.equal(shell("git -C/tmp push").effect, "ask") // N2e: attached -C value
   // documented gap: a PRE-EXISTING alias is statically unknowable — `git p`
   // stays fluid; the SETUP step (git config alias.* / -c alias.*) is gated.
@@ -876,6 +877,295 @@ test("R2-F6: deploy.sh / manual-release.sh basename gates in every spelling", ()
   assert.equal(shell("bash scripts/e2e.sh").effect, "allow")
   assert.equal(shell("cat scripts/deploy.sh").effect, "allow")
   assert.equal(shell("deployx augustus").effect, "allow")
+})
+
+// ══ PR #20 review ROUND 3 — the three mechanical seams ═════════════════════
+
+// ── Seam 1: redirect-target plumbing (R1-R6 + generalization) ─────────────
+test("R3-S1: EVERY write-redirect target passes containment — rm downgrade can't launder truncation", () => {
+  // reviewer cases R1-R6: scoped rm + uncontained target → ask (T3 AND plain)
+  for (
+    const c of [
+      "rm -rf /tmp/q >/dev/shm/victim", // R1
+      "rm -rf /tmp/q 2>/dev/shm/victim", // R2
+      "rm -rf /tmp/q >>/dev/shm/victim", // R3
+      ">/dev/shm/victim rm -rf /tmp/q", // R4 (leading)
+      "&>/tmp/x rm -rf /home/jacob/FAKE", // R5 (path itself unscoped)
+      ">/home/jacob/.bashrc rm -rf /tmp/q", // R6 (leading, the plain-mode card bypass)
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (plain stays ask — no downgrade)`)
+  }
+})
+test("R3-S1: redirect-target containment GENERALIZES to fluid commands", () => {
+  for (
+    const c of [
+      "cat x > /home/jacob/.bashrc",
+      "echo pwned >> /home/jacob/.profile",
+      "cat x > ~/notes",
+      "cmd > relative.log",
+      "cat x > $LOG",
+      "grep foo f >/etc/passwd",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("cat x > /home/jacob/.bashrc").name, "redirect-target")
+  // sinks + contained targets stay fluid
+  for (
+    const c of [
+      "rm -rf /tmp/x 2>/dev/null",
+      "rm -rf /tmp/x > /dev/null 2>&1",
+      "rm -rf /tmp/x >/tmp/log",
+      "cat x > /tmp/out",
+      "grep foo bar > /home/jacob/git/homelab/out.log",
+      "echo hi >&2",
+      "cmd >/dev/stdout",
+      "cmd >/dev/full",
+      "cmd >/dev/tty",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // the sanctioned downgrade still fires with sink/contained redirects
+  assert.equal(shell("rm -rf /tmp/x 2>/dev/null", "ask").effect, "allow")
+  // quoted ">" literals are arguments, not redirects (op-flag tracking)
+  assert.equal(shell("echo \">\" /tmp/x").effect, "allow")
+  assert.equal(shell("grep \">\" file.txt").effect, "allow")
+  // a redirect target that is a symlink follows to the TARGET file → ask
+  assert.equal(shell(`cat x > ${FX}/link`).effect, "ask")
+  // gated classes are unaffected (already ask), deny stays deny
+  assert.equal(shell("git push origin main > /home/jacob/x").effect, "ask")
+  assert.equal(shell("sudo -i > /tmp/x").effect, "deny")
+})
+
+// ── Seam 2: precommand flag specs + env -S grammar + ANSI-C octal (D1-D15) ─
+test("R3-S2: DENY survives the round-3 wrapper battery (D1-D15)", () => {
+  for (
+    const c of [
+      "&>/tmp/x sudo -i", // D1
+      "&> /dev/null sudo -i", // D2
+      "&>>/tmp/x sops -d y", // D3
+      "nice --adjustment 19 sudo -i", // D4
+      "stdbuf --output L sudo -i", // D5
+      "ionice --class 2 sudo -i", // D6
+      "/run/current-system/sw/bin/time -o /tmp/t sudo -i", // D7
+      "time -f %E sudo -i", // D8
+      "env -iS 'sudo -i'", // D9
+      "env -ivS 'sudo -i'", // D10
+      "env -iS'sudo -i'", // D11
+      "env -vS'sudo -i'", // D12
+      "env -S 'sudo\\c -i'", // D14: backslash payload → fail closed → word-scan deny
+      "$'/tmp\\457opencode\\457bin\\457sudo' -i", // D15: octal overflow \457 → 0x2F
+    ]
+  ) {
+    assert.equal(shell(c).effect, "deny", c)
+    assert.equal(shell(c, "ask").effect, "deny", `${c} (over ask)`)
+  }
+  // D13: GNU env -S escape grammar (\_ = space) deliberately NOT implemented
+  // → fail closed to ask (reviewer-endorsed), never allow
+  assert.equal(shell("env -S '\\_sudo -i'").effect, "ask")
+  // universal fail-closed rule: a flag OUTSIDE the precommand's spec makes
+  // the command word unprovable → word scan decides, never allow
+  assert.equal(shell("timeout --mystery sudo -i").effect, "deny")
+  assert.equal(shell("nice --mystery git push").effect, "ask")
+  assert.equal(shell("watch --mystery echo hi").effect, "ask")
+})
+test("R3-S2: ANSI-C octal is BYTE-masked per bash (reviewer test vectors)", () => {
+  assert.deepEqual(tokenizeShellWords("$'\\056'"), ["."])
+  assert.deepEqual(tokenizeShellWords("$'\\456\\456'"), [".."]) // \456 = 302 & 0xFF = 46 = '.'
+  assert.deepEqual(tokenizeShellWords("$'\\457'"), ["/"]) // 303 & 0xFF = 47
+  assert.deepEqual(tokenizeShellWords("$'\\x2e\\x2e'"), [".."])
+  assert.deepEqual(tokenizeShellWords("$'\\u002e'"), ["."])
+  assert.equal(normalizeRich("$'\\q'").exacts[0], false) // unknown escape → inexact → ask
+  assert.equal(shell("rm -rf $'/tmp/\\456\\456/home/jacob/x'").effect, "ask")
+  assert.equal(shell("$'\\457usr\\457bin\\457sops' -d x").effect, "deny") // /usr/bin/sops
+  assert.equal(shell("$'\\400' x").effect, "ask") // \400 → byte 0 → NUL → inexact → unprovable
+})
+
+// ── Seam 3: argument-position expansion + config/alias injection (G1-G14) ─
+test("R3-S3: verb-position expansion is unprovable → ask (G1-G4)", () => {
+  for (
+    const c of [
+      "git $A", // G1 (PROVEN by reviewer: created a branch on a bare remote)
+      "git ${A}", // G2
+      "nixos-rebuild $V", // G3
+      "ssh $H", // G4
+      "darwin-rebuild $V",
+      "agent-git $SUB",
+      "gh $SUB",
+      "gh pr $VERB",
+      "systemctl --user restart $SVC",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("git $A").name, "git-unprovable-subcommand")
+  // expansion in NON-decision positions of ungated subcommands stays fluid
+  assert.equal(shell("git commit -m \"$MSG\"").effect, "allow")
+  assert.equal(shell("git log --grep=$X").effect, "allow")
+  assert.equal(shell("git add $FILES").effect, "allow")
+})
+test("R3-S3: git -c is allowlist-gated; git config writes gate (G5-G10)", () => {
+  for (
+    const c of [
+      "git -c include.path=/tmp/x.cfg p", // G5 (PROVEN: included alias pushed)
+      "git -c core.fsmonitor=sh status", // G6 (PROVEN: arbitrary exec)
+      "git -c diff.external=sh diff", // G7
+      "git -c core.sshCommand=sh fetch", // G8
+      "git config --global include.path /tmp/x.cfg", // G9
+      "git config --global core.fsmonitor sh", // G10
+      "git -c core.pager=sh log",
+      "git -c core.editor=sh commit",
+      "git -c core.askpass=sh fetch",
+      "git -c sequence.editor=sh rebase -i HEAD~1",
+      "git -c protocol.file.allow=always clone /tmp/x",
+      "git -calias.p=push p", // short attached (round 2, still gated)
+      "git config user.email evil@x", // bare write form
+      "git config --global --unset user.name",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("git -c include.path=/tmp/x.cfg p").name, "git-unsafe-config")
+  assert.equal(classifyShell("git config user.email evil@x").name, "git-config-write")
+  // the SAFE allowlist stays fluid (real tooling uses these)
+  for (
+    const c of [
+      "git -c user.name=Bot commit -m x",
+      "git -c user.email=bot@x commit -m x",
+      "git -c commit.gpgsign=false commit --no-verify -m x",
+      "git -c gpg.format=ssh commit -m x",
+      "git -c USER.NAME=Bot status", // section/var names are case-insensitive
+      "git config --get user.name", // read forms
+      "git config --list",
+      "git config -l",
+      "git config --show-origin --get user.email",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // safe-key -c can still not launder a gated subcommand
+  assert.equal(shell("git -c user.name=x push").effect, "ask")
+})
+test("R3-S3: gh read-map — unknown subcommands and the alias lane gate (G11-G12)", () => {
+  for (
+    const c of [
+      "gh alias set m 'pr merge'", // G11
+      "gh alias delete m",
+      "gh alias import x.json",
+      "gh alias exec m",
+      "gh m", // G12 (PROVEN: alias exec ran sudo — a DENY-class lane, statically ask)
+      "gh zz",
+      "gh issue create --title x",
+      "gh release create v1",
+      "gh secret set X",
+      "gh repo create evil",
+      "gh pr checkout 20",
+      "gh extension install owner/repo",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("gh m").name, "gh-unknown-subcommand")
+  assert.equal(classifyShell("gh alias set m x").name, "gh-write")
+  // read-only shapes stay fluid
+  for (
+    const c of [
+      "gh alias list",
+      "gh pr view 3",
+      "gh pr list",
+      "gh repo view",
+      "gh run list",
+      "gh run watch 123",
+      "gh search prs x",
+      "gh status",
+      "gh auth status",
+      "gh config get editor",
+      "gh version",
+      "gh extension list",
+      "gh label list",
+      "gh cache list",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+test("R3-S3: npm/yarn publish + repo-flake deploy apps gate (G13-G14)", () => {
+  for (
+    const c of [
+      "npm publish", // G13 (documented deploy-class since round 1 — now enforced)
+      "npm publish --access public",
+      "yarn publish",
+      "pnpm publish",
+      "yarn workspace @rae-hill/scratch npm publish --staged",
+      "yarn npm publish --staged",
+      "nix run .#deploy", // G14 (flake app execs scripts/deploy.sh)
+      "nix run .#deploy augustus",
+      "nix run .#remote-build-cicero",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("npm publish").name, "package-publish")
+  assert.equal(classifyShell("nix run .#deploy").name, "deploy")
+  // package-manager + nix read/build usage stays fluid
+  for (
+    const c of [
+      "npm install",
+      "npm test",
+      "yarn install",
+      "yarn lint",
+      "yarn typecheck",
+      "yarn workspace shared test",
+      "nix build .#x",
+      "nix flake check --no-build",
+      "nix run nixpkgs#hello",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // documented executor residual (unchanged, owner-accepted): nix develop -c
+  assert.equal(shell("nix develop . --command deploy augustus").effect, "allow")
+})
+
+// ── Round-3 fluidity controls (over-ask guards across all three seams) ────
+test("R3 controls: common legitimate patterns stay fluid", () => {
+  for (
+    const c of [
+      "git status",
+      "git log -1 --oneline",
+      "git add -A",
+      "git commit --no-verify -m x",
+      "git fetch origin",
+      "git pull --ff-only",
+      "git switch -c feat/x",
+      "git merge --ff-only origin/main",
+      "git worktree add --detach /tmp/x HEAD",
+      "git branch -d feat/x",
+      "git restore x",
+      "git stash",
+      "gh pr view 20",
+      "gh pr checks",
+      "npm test",
+      "nix develop . --command fmt x",
+      "ls -la",
+      "cat file.txt",
+      "grep -rn pattern src/",
+      "echo hi > /tmp/out",
+      "cmd 2>/dev/null",
+      "cmd >/dev/null 2>&1",
+      "rm -rf /tmp/opencode/stale",
+      "timeout 30 yarn test",
+      "nice -n 5 make",
+      "nohup node server.js",
+      "stdbuf -oL grep x f",
+      "env FOO=1 git status",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
 })
 
 // fixture teardown
