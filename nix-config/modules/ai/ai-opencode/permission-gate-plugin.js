@@ -152,20 +152,32 @@
 // can swap in a symlink AFTER the check (TOCTOU) — that is outside the
 // confused-agent threat model this gate defends.
 //
-// DENY CONTRACT (round 2, re-verified round 3): once a DENY class is
+// DESIGN INVARIANT (round 4): EVERY syntactic element must be either
+// (a) FULLY PARSED AND CLASSIFIED, or (b) treated as UNPROVABLE → ask.
+// NOTHING is stripped-as-inert. This generalizes the unprovable-command-word
+// rule to every element the matcher meets: flags (out-of-spec precommand
+// flag → unprovable), assignments (executor env names + non-plain-scalar
+// values → ask), refs (unrecognized `nix run` ref shapes → ask), payloads
+// (runner `-c` strings scanned + re-classified), and escapes (inexact
+// decodes never feed an allow). Round 4 closed the four classes that
+// violated it: nix-run ref spellings, package-runner smuggling, GIT_*
+// executor assignments, git --exec-path.
+//
+// DENY CONTRACT (round 2, re-verified rounds 3-4): once a DENY class is
 // detected on ANY resource of an event, the event returns deny over ANY
 // incoming effect and no downgrade path can reach it (the deny scan runs
 // first; the downgrade requires every resource to be a scoped rm).
-// Detection covers every single-command spelling probed by THREE rounds of
-// review batteries: quotes/escapes/ANSI-C (byte-exact), the precommand
-// family with complete flag specs + fail-closed unknown-flag rule, env -S
-// splices (backslash payloads fail closed), redirects, assignments,
-// absolute paths, brace/default-expansion command words (whole-word scan).
-// The one detection boundary is the owner-accepted executor string-payload
-// residual (`bash -c`, interpreters, `xargs`, `nix develop -c`, `nix run
-// <non-repo-flake-ref>` — runbook §3), which applies to ALL classes
-// equally; for DENY classes it is belt-covered where the payload is
-// re-parsed shell text (`eval`).
+// Detection covers every single-command spelling probed by FOUR rounds of
+// review batteries — bounded by the documented residuals, NOT unlimited:
+// quotes/escapes/ANSI-C (byte-exact), the precommand family (incl. package
+// runners npx/corepack/bunx/pnpx) with complete flag specs + fail-closed
+// unknown-flag rule, env -S splices (GNU-escape payloads recovered by the
+// separator-insensitive scan), redirects, assignments, absolute paths,
+// brace/default-expansion command words (whole-word scan), runner and eval
+// string payloads (re-classified). The detection boundary is the
+// owner-accepted executor residual (`bash -c`, interpreters, `xargs`,
+// `nix develop -c`, `nix run <remote flake ref>` — runbook §3), which
+// applies to ALL classes equally.
 //
 // NO CWD IN THE EVENT (verified): the shell tool asserts with
 // { action, resources, save, sessionID, agent, source } — no metadata/cwd
@@ -577,6 +589,38 @@ const PRECOMMAND_SPECS = new Map([
     },
   ],
   ["coproc", { bool: new Set([]) }],
+  // package runners (round 4 B2): the payload POSITION is a command — absorb
+  // the runner and classify the payload through the full pipeline. -c/--call
+  // string payloads splice via SHELL grammar (sh -c semantics); operator or
+  // substitution chars inside the payload fail closed (multi-command string).
+  [
+    "npx",
+    {
+      value: new Set(["-p", "--package", "-c", "--call", "-n", "--node-arg"]),
+      splitShell: new Set(["-c", "--call"]),
+      bool: new Set([
+        "-y",
+        "--yes",
+        "-q",
+        "--quiet",
+        "--no-install",
+        "--ignore-existing",
+        "--prefer-online",
+        "--prefer-offline",
+        "--offline",
+        "--online",
+        "--no",
+        "--shell-auto-fallback",
+        "-h",
+        "--help",
+        "-v",
+        "--version",
+      ]),
+    },
+  ],
+  ["corepack", { bool: new Set(["-h", "--help", "-v", "--version", "--json"]) }],
+  ["bunx", { bool: new Set(["--bun", "-h", "--help", "-v", "--version"]) }],
+  ["pnpx", { bool: new Set(["-h", "--help"]) }],
 ])
 const SHELL_PRECOMMANDS = new Set(["sh", "bash", "dash", "zsh", "ksh"])
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
@@ -597,6 +641,7 @@ export function normalizeRich(resource) {
   if (tainted) rt = crudeTokensRich(resource)
   const assignments = []
   const redirectTargets = []
+  const scanExtra = []
   let i = 0
   let splices = 0
   let broken = false
@@ -638,6 +683,7 @@ export function normalizeRich(resource) {
             break
           }
           if (consumed.splitPayload !== undefined) {
+            if (consumed.sanitized !== undefined) scanExtra.push(consumed.sanitized)
             if (consumed.splitPayload === null || splices >= MAX_PAYLOAD_SPLICES) {
               broken = true // env -S payload with backslashes (GNU grammar) / unbalanced
               i += consumed.n
@@ -677,6 +723,7 @@ export function normalizeRich(resource) {
   }
   const rest = rt.slice(i)
   const rawTokens = rt.map((t) => t.v)
+  const extra = scanExtra.join(" ")
   if (rest.length === 0) {
     return {
       tokens: [],
@@ -689,6 +736,7 @@ export function normalizeRich(resource) {
       rawCmd: "",
       assignments,
       redirectTargets,
+      scanExtra: extra,
     }
   }
   const cmdTok = rest[0]
@@ -709,43 +757,62 @@ export function normalizeRich(resource) {
     rawCmd: cmdTok.v,
     assignments,
     redirectTargets,
+    scanExtra: extra,
   }
 }
 
-// Consume ONE flag token of a recognized precommand. Returns
-// { n: tokens-to-consume, splitPayload?: rich[]|null } or null when the
-// flag is outside the spec (caller fails closed). Handles: long =value
-// forms, separated short/long value flags, short-attached values (-n5,
-// -oL), and short-flag CLUSTERS (-iS, -ivS — last cluster char may carry
-// the attached value). splitPayload is set for env -S/--split-string: the
-// tokenized payload to splice in, or null when the payload is unsplicable
-// (contains a backslash → GNU env's OWN escape grammar (\_ space, \c
-// truncation), which we deliberately do NOT implement → fail closed; or
-// unbalanced quotes).
-function splitPayloadTokens(payload) {
-  if (payload.includes("\\")) return null
+// GNU env -S/--split-string escape sanitizer (round 4 B5a): env's split-string
+// grammar (\_ = separator space, \c = TRUNCATE the rest, \\ \" \' \n \r \t \v)
+// is deliberately NOT implemented — instead, for word-scan purposes only,
+// cut at \c and replace every other backslash-escape with a SEPARATOR SPACE,
+// so a deny word hidden behind an escape (`env -S '\_sudo -i'` — real GNU
+// env executes sudo, execution-verified by the reviewer) is recovered and
+// DENIES. Scan-only heuristic: cannot fabricate words, only reveal them.
+function sanitizeGnuEnvSplit(payload) {
+  return payload.split(/\\c/)[0].replace(/\\./g, " ").replace(/\\$/, " ")
+}
+
+// env -S payload: shell grammar does NOT apply; any backslash → sanitize +
+// fail closed (broken). Returns { tokens: rich[]|null, sanitized?: string }.
+function splitPayloadEnv(payload) {
+  if (payload.includes("\\")) return { tokens: null, sanitized: sanitizeGnuEnvSplit(payload) }
   const pt = tokenizeRich(payload)
-  if (pt === null) return null
-  return pt
+  return { tokens: pt }
+}
+
+// sh -c-style payload (npx -c/--call, npm exec -c): shell grammar applies.
+// Operator/substitution characters make the payload a MULTI-command string —
+// splicing only its first word would miss the rest (`npx -c 'echo hi &&
+// sudo -i'`) → fail closed with the raw payload available to the word scan.
+function splitPayloadShell(payload) {
+  if (/(?:&&|\|\||[;&|`$()\n])/.test(payload)) return { tokens: null, sanitized: payload }
+  const pt = tokenizeRich(payload)
+  return { tokens: pt }
 }
 
 function absorbPrecommandFlag(spec, flag, rt, i) {
   const eq = flag.indexOf("=")
+  const splitFor = (name, value, n) => {
+    if (spec.split?.has(name)) {
+      const r = splitPayloadEnv(value)
+      return { n, splitPayload: r.tokens, sanitized: r.sanitized }
+    }
+    if (spec.splitShell?.has(name)) {
+      const r = splitPayloadShell(value)
+      return { n, splitPayload: r.tokens, sanitized: r.sanitized }
+    }
+    return { n }
+  }
   if (eq > 0) {
     const name = flag.slice(0, eq)
-    if (spec.value?.has(name)) {
-      const value = flag.slice(eq + 1)
-      if (spec.split?.has(name)) return { n: 1, splitPayload: splitPayloadTokens(value) }
-      return { n: 1 }
-    }
+    if (spec.value?.has(name)) return splitFor(name, flag.slice(eq + 1), 1)
     if (spec.bool?.has(name)) return { n: 1 } // --flag=value for a bool: tolerate
     return null
   }
   if (spec.value?.has(flag)) {
     const value = rt[i + 1]
     if (value === undefined) return { n: 1 }
-    if (spec.split?.has(flag)) return { n: 2, splitPayload: splitPayloadTokens(value.v) }
-    return { n: 2 }
+    return splitFor(flag, value.v, 2)
   }
   if (spec.bool?.has(flag)) return { n: 1 }
   if (spec.numeric && /^-[0-9]+$/.test(flag)) return { n: 1 } // nice -5
@@ -756,14 +823,10 @@ function absorbPrecommandFlag(spec, flag, rt, i) {
       const short = "-" + flag[j]
       if (spec.value?.has(short)) {
         const attached = flag.slice(j + 1)
-        if (attached !== "") {
-          if (spec.split?.has(short)) return { n: 1, splitPayload: splitPayloadTokens(attached) }
-          return { n: 1 }
-        }
+        if (attached !== "") return splitFor(short, attached, 1)
         const value = rt[i + 1]
         if (value === undefined) return { n: 1 }
-        if (spec.split?.has(short)) return { n: 2, splitPayload: splitPayloadTokens(value.v) }
-        return { n: 2 }
+        return splitFor(short, value.v, 2)
       }
       if (spec.bool?.has(short)) {
         j++
@@ -800,7 +863,6 @@ const GIT_EQ_OPTS = [
   "--super-prefix=",
   "--attribute-source=",
   "--config-env=",
-  "--exec-path=",
 ]
 const GIT_BOOL_OPTS = new Set([
   "-p",
@@ -819,7 +881,6 @@ const GIT_BOOL_OPTS = new Set([
   "--info-path",
   "--version",
   "--help",
-  "--exec-path",
 ])
 
 // git -c keys that CANNOT execute code or launder a gated subcommand —
@@ -839,18 +900,27 @@ function gitConfigKeySafe(keyVal) {
   return GIT_SAFE_CONFIG_KEYS.has(normKey)
 }
 
-// tokens[0] must be "git". Returns { rest, unknownFlag, unsafeConfig }.
+// tokens[0] must be "git". Returns { rest, unknownFlag, unsafeConfig, execPath }.
 // unsafeConfig: a -c key outside the safe allowlist (alias laundering,
 // include.path, core.fsmonitor exec, …), or --config-env (config injected
-// from an unprovable env var).
+// from an unprovable env var). execPath (round 4 B4): --exec-path[=DIR]
+// repoints git's external-subcommand search path — `git --exec-path=/tmp/evil
+// zzz` runs /tmp/evil/git-zzz (reviewer-VERIFIED arbitrary execution) → ask
+// in BOTH forms, even with a non-gated trailing verb.
 export function stripGitGlobalOptsTokens(tokens) {
   let i = 1
   let unsafeConfig = false
+  let execPath = false
   while (i < tokens.length) {
     const t = tokens[i]
     if (t === "-" || !t.startsWith("-")) break
     const eq = t.indexOf("=")
     const name = eq >= 0 ? t.slice(0, eq) : t
+    if (name === "--exec-path") {
+      execPath = true
+      i += eq >= 0 ? 1 : 2
+      continue
+    }
     if (name === "-c" || name === "--config-env") {
       if (name === "--config-env") unsafeConfig = true // unprovable env-injected config
       const value = eq >= 0 ? t.slice(eq + 1) : tokens[i + 1]
@@ -876,9 +946,9 @@ export function stripGitGlobalOptsTokens(tokens) {
       i += 1
       continue
     }
-    return { rest: tokens.slice(i), unknownFlag: true, unsafeConfig }
+    return { rest: tokens.slice(i), unknownFlag: true, unsafeConfig, execPath }
   }
-  return { rest: tokens.slice(i), unknownFlag: false, unsafeConfig }
+  return { rest: tokens.slice(i), unknownFlag: false, unsafeConfig, execPath }
 }
 
 // String-form helper (used by tests + non-token callers): quote-aware.
@@ -1258,10 +1328,227 @@ function collectWriteTargets(n) {
   return out
 }
 
+// ── executor assignments (round 4 B3): assignment VALUES are not inert ────
+// git reads exec vectors from its environment: GIT_SSH_COMMAND='sudo -i'
+// git fetch EXECUTES the payload on connect (reviewer-verified), likewise
+// GIT_EXTERNAL_DIFF/PAGER/EDITOR/SEQUENCE_EDITOR/ASKPASS/EXEC_PATH/
+// PROXY_COMMAND. Two rules:
+//  1. NAME-based: known executor env names ask even for plain-scalar values.
+//  2. VALUE-based (the invariant): a value that is not a provably plain
+//     scalar — whitespace (multi-word ⇒ a command line), $/`/\ (expansion or
+//     escapes), or a leading ~ — makes the event unprovable → ask. Other
+//     characters (| & ; < > ( ) { } * ? # …) are LITERAL inside bash
+//     assignment values (no word-splitting/globbing/piping in assignment
+//     context), so they stay plain.
+const EXECUTOR_ASSIGNMENT_RE =
+  /^(?:GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|CONFIG[0-9A-Z_]*)|(?:[A-Za-z0-9_]+_)?(?:EDITOR|PAGER|VISUAL))$/
+const UNPROVABLE_ASSIGNMENT_VALUE_RE = /[\s$`\\]|^~/
+
+function classifyAssignments(assignments) {
+  for (const a of assignments) {
+    const eq = a.indexOf("=")
+    if (eq <= 0) continue
+    const name = a.slice(0, eq)
+    const value = a.slice(eq + 1)
+    if (EXECUTOR_ASSIGNMENT_RE.test(name)) return { kind: "ask", name: "executor-assignment" }
+    if (UNPROVABLE_ASSIGNMENT_VALUE_RE.test(value)) return { kind: "ask", name: "unprovable-assignment" }
+  }
+  return null
+}
+
+// Classify a STRING payload that will be re-parsed as shell by its executor
+// (eval, npx -c/--call, npm exec -c): deny/gated whole-word scan first, ASK
+// on any expansion, else re-classify the literal payload as a command.
+// Bounded recursion via depth.
+function classifyStringPayload(text, vars, depth, prefix) {
+  const t = norm(text)
+  if (t === "") return null
+  const d = DENY_WORD_RE.exec(t)
+  if (d) return { kind: "deny", name: d[1] === "sudoedit" ? "sudo" : d[1] }
+  if (GATED_WORD_RE.test(t)) return { kind: "ask", name: `${prefix}-gated` }
+  if (HAS_EXPANSION_RE.test(t)) return { kind: "ask", name: `${prefix}-unprovable` }
+  if (depth >= 3) return { kind: "ask", name: `${prefix}-depth` }
+  return classifyShell(t, vars, depth + 1)
+}
+
+// ── nix (round 4 B1): ref-spelling bypass closed ───────────────────────────
+// `nix run` executes flake APPS — `.#deploy` IS scripts/deploy.sh. The attr
+// (fragment) decides, REGARDLESS of ref spelling (./#deploy, ../#deploy,
+// subdir#deploy, path:.#deploy, path:/abs#deploy, git+file:///abs#deploy all
+// reviewer-VERIFIED executing). Per the design invariant, any nix-level or
+// run-level flag outside the known sets, and any non-remote ref shape
+// (repo-local, path:, git+file:, bare registry word, unknown) → ask. Known
+// REMOTE ref shapes (nixpkgs#, nixos/, github:, gitlab:, sourcehut:,
+// git+https/ssh/git:, http(s):, tarball+, flake:) stay in the documented
+// executor residual (their apps are not ours).
+const NIX_GLOBAL_VALUE_OPTS = new Set([
+  "-f",
+  "--file",
+  "-I",
+  "--include",
+  "-E",
+  "--expr",
+  "--extra-experimental-features",
+  "--experimental-features",
+  "--access-tokens",
+  "--option",
+  "-j",
+  "--max-jobs",
+  "--cores",
+  "--log-format",
+  "--flake-registry",
+  "--builders",
+  "--build-hook",
+  "--eval-system",
+  "--store",
+])
+const NIX_GLOBAL_BOOL_OPTS = new Set([
+  "--impure",
+  "--debug",
+  "--verbose",
+  "-v",
+  "--quiet",
+  "-L",
+  "--print-build-logs",
+  "--show-trace",
+  "--offline",
+  "--no-net",
+  "--keep-going",
+  "-k",
+  "--keep-failed",
+  "-K",
+  "--fallback",
+  "--refresh",
+  "--help",
+  "--version",
+])
+const NIX_RUN_BOOL_OPTS = new Set([
+  "--impure",
+  "-L",
+  "--print-build-logs",
+  "--no-write-lock-file",
+  "--recreate-lock-file",
+  "--update-lock-file",
+  "--commit-lock-file",
+  "--use-registries",
+  "--no-use-registries",
+  "--refresh",
+  "--derivation",
+  "--debug",
+  "--verbose",
+  "-v",
+  "--quiet",
+  "--show-trace",
+  "--offline",
+  "--no-net",
+  "--json",
+  "--help",
+])
+const NIX_REMOTE_REF_RE =
+  /^(?:nixpkgs(?:$|\/)|nixos(?:$|\/)|flake:|github:|gitlab:|sourcehut:|git\+(?:https|ssh|git):|https?:|tarball\+)/
+
+function classifyNix(tokens) {
+  let i = 1
+  // nix-level flags before the subcommand
+  for (;;) {
+    const t = tokens[i]
+    if (t === undefined) return null
+    if (!t.startsWith("-") || t === "-") break
+    const eq = t.indexOf("=")
+    const name = eq >= 0 ? t.slice(0, eq) : t
+    if (NIX_GLOBAL_VALUE_OPTS.has(name)) {
+      i += eq >= 0 ? 1 : 2
+      continue
+    }
+    if (NIX_GLOBAL_BOOL_OPTS.has(name)) {
+      i++
+      continue
+    }
+    return { kind: "ask", name: "nix-unknown-flag" }
+  }
+  if (tokens[i] !== "run") return null // build/develop/shell/flake/eval… fluid (develop -c: documented residual)
+  i++
+  let ref
+  for (;;) {
+    const t = tokens[i]
+    if (t === undefined) return null // bare `nix run` → usage error, nothing runs
+    if (t === "--") {
+      ref = tokens[i + 1]
+      break
+    }
+    if (t.startsWith("-") && t !== "-") {
+      if (NIX_RUN_BOOL_OPTS.has(t)) {
+        i++
+        continue
+      }
+      return { kind: "ask", name: "nix-unknown-flag" }
+    }
+    ref = t
+    break
+  }
+  if (ref === undefined) return null
+  const hash = ref.lastIndexOf("#")
+  const frag = hash >= 0 ? ref.slice(hash + 1) : undefined
+  const refPart = hash >= 0 ? ref.slice(0, hash) : ref
+  if (frag !== undefined) {
+    if (HAS_EXPANSION_RE.test(frag)) return { kind: "ask", name: "nix-run-unprovable-attr" }
+    if (/^(?:deploy|remote-build)/.test(frag)) return { kind: "ask", name: "deploy" }
+  } else if (HAS_EXPANSION_RE.test(refPart)) {
+    return { kind: "ask", name: "nix-run-unprovable-attr" }
+  }
+  if (NIX_REMOTE_REF_RE.test(refPart)) return null // documented executor residual
+  return { kind: "ask", name: "nix-run-local-ref" } // ./#, subdir#, path:, git+file:, bare word, unknown
+}
+
+// Package-runner SUBCOMMAND forms (round 4 B2): npm exec/x, yarn dlx/exec,
+// pnpm dlx/exec/x, bun x — the payload after the subcommand is a command;
+// re-classify it (string payloads after -c/--call go through the payload
+// scan). The standalone runners (npx, corepack, bunx, pnpx) are absorbed as
+// PRECOMMANDS instead (PRECOMMAND_SPECS), so their payload becomes the
+// command word and rides the full pipeline.
+const RUNNER_SUBCOMMANDS = new Map([
+  ["npm", new Set(["exec", "x"])],
+  ["yarn", new Set(["dlx", "exec"])],
+  ["pnpm", new Set(["dlx", "exec", "x"])],
+  ["bun", new Set(["x"])],
+])
+const RUNNER_VALUE_FLAGS = new Set(["-c", "--call", "-p", "--package", "-w", "--workspace"])
+
+function classifyRunnerPayload(tokens, vars, depth) {
+  let payload = tokens
+  for (;;) {
+    const t = payload[0]
+    if (t === undefined) return null
+    if (t === "--") {
+      payload = payload.slice(1)
+      continue
+    }
+    if (t.startsWith("-") && t !== "-") {
+      const eq = t.indexOf("=")
+      const name = eq >= 0 ? t.slice(0, eq) : t
+      if (name === "-c" || name === "--call") {
+        const str = eq >= 0 ? t.slice(eq + 1) : payload[1]
+        if (str === undefined) return { kind: "ask", name: "runner-payload-unprovable" }
+        return classifyStringPayload(str, vars, depth, "runner-payload")
+      }
+      if (RUNNER_VALUE_FLAGS.has(name)) {
+        payload = payload.slice(eq >= 0 ? 1 : 2)
+        continue
+      }
+      // unknown runner flag → value consumption ambiguous → fail closed
+      return { kind: "ask", name: "runner-unknown-flag" }
+    }
+    break
+  }
+  if (payload.length === 0) return null
+  if (depth >= 3) return { kind: "ask", name: "runner-depth" }
+  return classifyShell(payload.join(" "), vars, depth + 1)
+}
+
 // Classify the COMMAND itself (no redirect-target generalization).
 // `vars` (optional): assignment map harvested across the event's resources,
 // used to resolve a bare `$NAME`/`${NAME}` command word.
-function classifyCommand(n, vars, depth) {
+export function classifyCommand(n, vars, depth) {
   let cmd = n.tokens[0]
   let understood = n.understood
 
@@ -1284,8 +1571,11 @@ function classifyCommand(n, vars, depth) {
   if (n.broken || !understood) {
     // Belt-and-braces (round 2 finding 1 strategy b; round 3 seam 2 extends
     // `broken` here): the command word is unprovable → whole-word-scan the
-    // decoded text; failing that, ASK — never allow.
-    const text = n.rawTokens.join(" ")
+    // decoded text PLUS any sanitized unsplicable payloads (round 4 B5a:
+    // env -S GNU-escape forms — \_/\t/\c… replaced by separator spaces so a
+    // hidden deny word is recovered and DENIES); failing that, ASK — never
+    // allow.
+    const text = n.scanExtra ? `${n.rawTokens.join(" ")} ${n.scanExtra}` : n.rawTokens.join(" ")
     const d = DENY_WORD_RE.exec(text)
     if (d) return { kind: "deny", name: d[1] === "sudoedit" ? "sudo" : d[1] }
     if (GATED_WORD_RE.test(text)) return { kind: "ask", name: "unprovable-command-gated-word" }
@@ -1295,28 +1585,30 @@ function classifyCommand(n, vars, depth) {
   const denied = DENY_COMMANDS.get(cmd)
   if (denied) return { kind: "deny", name: denied }
 
+  // assignment values are NOT inert (round 4 B3): executor env names and
+  // non-plain-scalar values gate the whole event (GIT_SSH_COMMAND='sudo -i'
+  // git fetch executes the payload on connect — reviewer-verified)
+  const assignHit = classifyAssignments(n.assignments)
+  if (assignHit !== null) return assignHit
+
   if (cmd === "eval") {
-    // The portable scanner SCANS eval (verified) — handle it here: deny/gated
-    // whole-word scan over the payload, ASK on unprovable payload, else
-    // re-classify the literal payload (eval joins args with spaces and
-    // re-parses). Bounded recursion.
-    const payload = n.tokens.slice(1)
-    if (payload.length === 0) return null
-    const text = payload.join(" ")
-    const d = DENY_WORD_RE.exec(text)
-    if (d) return { kind: "deny", name: d[1] === "sudoedit" ? "sudo" : d[1] }
-    if (GATED_WORD_RE.test(text)) return { kind: "ask", name: "eval-payload-gated" }
-    if (/[$`]/.test(text)) return { kind: "ask", name: "eval-unprovable-payload" }
-    if (depth >= 3) return { kind: "ask", name: "eval-depth" }
-    return classifyShell(text, vars, depth + 1)
+    // The portable scanner SCANS eval (verified) — handle it here via the
+    // string-payload classifier (deny/gated word scan, expansion → ask,
+    // literal payload re-classified, bounded recursion).
+    return classifyStringPayload(n.tokens.slice(1).join(" "), vars, depth, "eval-payload")
+  }
+
+  if (RUNNER_SUBCOMMANDS.get(cmd)?.has(n.tokens[1])) {
+    // npm exec/x, yarn dlx/exec, pnpm dlx/exec/x, bun x — payload position is
+    // a command (round 4 B2)
+    return classifyRunnerPayload(n.tokens.slice(2), vars, depth)
   }
 
   if (cmd === "git") {
-    // GIT_CONFIG_* assignment injection (round 2 finding 5 belt): alias /
-    // include / fsmonitor config smuggled through the environment instead
-    // of -c.
-    if (n.assignments.some((a) => /^GIT_CONFIG[0-9A-Z_]*/.test(a))) return { kind: "ask", name: "git-unsafe-config" }
-    const { rest, unknownFlag, unsafeConfig } = stripGitGlobalOptsTokens(n.tokens)
+    const { rest, unknownFlag, unsafeConfig, execPath } = stripGitGlobalOptsTokens(n.tokens)
+    // --exec-path[=DIR] repoints git's external-subcommand search path →
+    // arbitrary execution with ANY trailing verb (round 4 B4)
+    if (execPath) return { kind: "ask", name: "git-exec-path" }
     if (unsafeConfig) return { kind: "ask", name: "git-unsafe-config" }
     if (unknownFlag) return { kind: "ask", name: "git-unknown-global-flag" }
     // verb-position expansion (round 3 seam 3a): `A=push; git $A` — the
@@ -1385,13 +1677,7 @@ function classifyCommand(n, vars, depth) {
   }
 
   if (cmd === "nix") {
-    // repo-local flake apps that ARE the gated commands (seam 3f):
-    // `nix run .#deploy` execs scripts/deploy.sh (flake.nix). Non-repo refs
-    // (nixpkgs#, github:…) stay in the documented executor residual.
-    const ref = n.tokens[2]
-    if (n.tokens[1] === "run" && ref !== undefined && /^\.#(?:deploy|remote-build)/.test(ref)) {
-      return { kind: "ask", name: "deploy" }
-    }
+    return classifyNix(n.tokens)
   }
 
   const joined = n.tokens.join(" ")

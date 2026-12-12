@@ -963,9 +963,11 @@ test("R3-S2: DENY survives the round-3 wrapper battery (D1-D15)", () => {
     assert.equal(shell(c).effect, "deny", c)
     assert.equal(shell(c, "ask").effect, "deny", `${c} (over ask)`)
   }
-  // D13: GNU env -S escape grammar (\_ = space) deliberately NOT implemented
-  // → fail closed to ask (reviewer-endorsed), never allow
-  assert.equal(shell("env -S '\\_sudo -i'").effect, "ask")
+  // D13: GNU env -S escape grammar (\_ = separator space) — the escape is NOT
+  // implemented, but the sanitized separator-insensitive word scan (round 4
+  // B5a) RECOVERS the hidden deny word → DENY (reviewer's original
+  // expectation; round 3 shipped ask as a Controller-authorized interim)
+  assert.equal(shell("env -S '\\_sudo -i'").effect, "deny")
   // universal fail-closed rule: a flag OUTSIDE the precommand's spec makes
   // the command word unprovable → word scan decides, never allow
   assert.equal(shell("timeout --mystery sudo -i").effect, "deny")
@@ -1166,6 +1168,240 @@ test("R3 controls: common legitimate patterns stay fluid", () => {
   ) {
     assert.equal(shell(c).effect, "allow", c)
   }
+})
+
+// ══ PR #20 review ROUND 4 — B1-B5 (the "treat not-fully-understood as benign" anti-pattern) ══
+
+// Design invariant: EVERY syntactic element is either fully parsed and
+// classified, or treated as UNPROVABLE → ask. Nothing is stripped-as-inert.
+
+test("R4-B1: nix run gates deploy*/remote-build* fragments in EVERY ref spelling", () => {
+  for (
+    const c of [
+      "nix run .#deploy",
+      "nix run ./#deploy",
+      "nix run ../#deploy",
+      "nix run subdir#deploy",
+      "nix run path:.#deploy",
+      "nix run path:/tmp/opencode/r4-review#deploy",
+      "nix run git+file:///tmp/x#deploy",
+      "nix --impure run .#deploy",
+      "nix --extra-experimental-features nix-command run .#deploy",
+      "nix run -- .#deploy",
+      "nix run '.#deploy' -- all",
+      "nix run .#deploy --impure",
+      "nix run .#remote-build-augustus",
+      "nix run nixpkgs#deploy", // fragment rule applies REGARDLESS of ref prefix
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("nix run path:.#deploy").name, "deploy")
+  // non-deploy local refs + unknown shapes fail closed per the invariant
+  for (
+    const c of ["nix run .#someapp", "nix run hello", "nix run --evil .#x", "nix --evil run .#x", "nix run .#$APP"]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("nix run .#someapp").name, "nix-run-local-ref")
+  // known REMOTE ref shapes stay in the documented executor residual
+  for (
+    const c of [
+      "nix run nixpkgs#jq -- --version",
+      "nix run nixpkgs#hello",
+      "nix run github:owner/repo#app",
+      "nix run nixos#foo",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // other nix subcommands untouched
+  for (
+    const c of [
+      "nix build .#x",
+      "nix flake check --no-build",
+      "nix eval .#foo",
+      "nix develop . --command deploy augustus",
+      "nix run",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R4-B2: package-runner payloads are reclassified (runners = precommands)", () => {
+  // DENY payloads — incl. the reviewer's planted-bin / PATH-fallback proofs
+  for (
+    const c of [
+      "npx sudo -i",
+      "npx sops -d x",
+      "npx --yes sops -d x",
+      "npx -c 'sudo -i'",
+      "npx -c 'sops -d x'",
+      "npx -p sops sops -d x",
+      "npx --package=sudo sudo -i",
+      "npx sudoedit /etc/hosts",
+      "corepack sudo -i",
+      "bunx sudo -i",
+      "pnpx sops -d x",
+      "npm exec -- sudo -i",
+      "npm exec -c 'sudo -i'",
+      "npm x sudo -i",
+      "yarn dlx sudo -i",
+      "yarn exec sudo -i",
+      "pnpm dlx sudo -i",
+      "pnpm exec sudo -i",
+      "pnpm x sudo -i",
+      "bun x sudo -i",
+      "npx -c 'echo hi && sudo -i'", // multi-command string payload → scan denies
+    ]
+  ) {
+    assert.equal(shell(c).effect, "deny", c)
+    assert.equal(shell(c, "ask").effect, "deny", `${c} (over ask)`)
+  }
+  // publish smuggling through runners
+  for (
+    const c of [
+      "npx npm publish",
+      "npx --yes npm publish",
+      "npx -- npm publish",
+      "npx -c 'npm publish'",
+      "corepack npm publish",
+      "corepack yarn npm publish",
+      "bunx npm publish",
+      "npm exec npm publish",
+      "yarn dlx npm publish",
+      "pnpm dlx npm publish",
+      "npx yarn publish",
+      "npx pnpm publish",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  // gated classes ride too
+  assert.equal(shell("npx git push origin x").effect, "ask")
+  assert.equal(shell("npx -c 'git push'").effect, "ask")
+  assert.equal(shell("npx deploy augustus").effect, "ask")
+  // unknown runner flags fail closed (invariant); benign payloads stay fluid
+  assert.equal(shell("npx --evil cowsay hi").effect, "ask")
+  assert.equal(shell("npm exec --weird cowsay").effect, "ask")
+  for (
+    const c of [
+      "npx cowsay hi",
+      "bunx prettier --write x",
+      "npm exec -- eslint .",
+      "corepack enable",
+      "yarn dlx prettier x",
+      "npm install",
+      "yarn test",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R4-B3: executor assignments are NOT inert", () => {
+  // name-based executor env vars → ask even for plain values, on fluid verbs
+  for (
+    const c of [
+      "GIT_SSH_COMMAND='sudo -i' git fetch",
+      "GIT_SSH_COMMAND=sh git fetch",
+      "GIT_EXTERNAL_DIFF=sh git diff",
+      "GIT_PAGER=sh git log",
+      "GIT_EDITOR=sh git commit",
+      "GIT_SEQUENCE_EDITOR=sh git rebase -i x",
+      "GIT_ASKPASS=sh git fetch",
+      "GIT_EXEC_PATH=/tmp/evil git status",
+      "GIT_PROXY_COMMAND=sh git fetch",
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=sh git status",
+      "GIT_CONFIG_PARAMETERS='core.fsmonitor=sh' git status",
+      "EDITOR=nano git commit",
+      "VISUAL=vim git commit",
+      "GIT_SSH_COMMAND='sh -c id' git log --patch",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("GIT_SSH_COMMAND=sh git fetch").name, "executor-assignment")
+  // value-based: non-plain-scalar values (spaces, $, backtick, backslash,
+  // leading ~) make ANY command unprovable → ask
+  for (const c of ["FOO='a b' ls", "FOO=$(id) ls", "FOO=`id` ls", "FOO=a\\ b ls", "FOO=~/x ls", "FOO='$X' cat f"]) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("FOO='a b' ls").name, "unprovable-assignment")
+  // deny still wins over the assignment ask
+  assert.equal(shell("FOO='a b' sudo -i").effect, "deny")
+  // legitimate bare assignments stay FLUID (acceptance requirement)
+  for (
+    const c of [
+      "A=1 git status",
+      "LC_ALL=C sort x",
+      "NO_COLOR=1 yarn test",
+      "CI=true yarn lint",
+      "NODE_ENV=test npm test",
+      "PATH=/usr/bin:/bin ls",
+      "GIT_AUTHOR_NAME=Bob git commit -m x",
+      "FOO=a#b ls",
+      "env FOO=1 git status",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R4-B4: git --exec-path asks in both forms, with NON-gated trailing verbs", () => {
+  for (
+    const c of [
+      "git --exec-path=/tmp/evil zzz",
+      "git --exec-path=/tmp/evil status",
+      "git --exec-path /tmp/evil zzz",
+      "git --exec-path=/tmp/evil push origin main",
+      "git --exec-path status",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("git --exec-path=/tmp/evil zzz").name, "git-exec-path")
+  assert.equal(classifyShell("git --exec-path /tmp/evil status").name, "git-exec-path")
+  // plain git stays fluid
+  assert.equal(shell("git status").effect, "allow")
+})
+
+test("R4-B5a: env -S GNU-escape payloads — separator-insensitive scan recovers deny words", () => {
+  // GNU env executes ALL of these as sudo/sops (reviewer execution-verified);
+  // \c truncates the rest
+  for (
+    const c of [
+      "env -S '\\_sudo -i'",
+      "env -S '\\_\\_sudo -i'",
+      "env -S 'x=1\\_sudo -i'",
+      "env -S '\\_sops -d x'",
+      "env -S '\\_sudoedit /etc/hosts'",
+      "env -S '\\tsudo -i'",
+      "env -S '\\nsudo -i'",
+      "env -S 'sudo\\c -i'",
+      "env -S '\\_sudo'",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "deny", c)
+  }
+  // sanitized scan cannot fabricate words: no deny/gated word → plain ask
+  assert.equal(shell("env -S '\\_echo hi'").effect, "ask")
+  // gated words recovered too
+  assert.equal(shell("env -S '\\_git push'").effect, "ask")
+  // cluster variants from the reviewer's last-probes corrected ledger
+  assert.equal(shell("env -iSv'sudo -i'").effect, "allow") // real env runs "vsudo" — not found; corrected expectation
+  assert.equal(shell("env -qS 'sudo -i'").effect, "deny") // out-of-spec flag → broken → word scan
+})
+
+test("R4 invariant: unprovable syntactic elements never allow", () => {
+  // runner payload with substitution
+  assert.equal(shell("npx -c '$CMD'").effect, "ask")
+  // nix run attr expansion
+  assert.equal(shell("nix run .#$APP").effect, "ask")
+  assert.equal(classifyShell("nix run .#$APP").name, "nix-run-unprovable-attr")
+  // npm exec -c with expansion
+  assert.equal(shell("npm exec -c '$X'").effect, "ask")
 })
 
 // fixture teardown
