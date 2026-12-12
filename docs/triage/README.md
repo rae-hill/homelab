@@ -748,3 +748,122 @@
   RAN-marker proof reproduces, classification rows identical). Shed rows
   flip allow→ask per the instructed rm-secrets gate. Canary §6
   untouched. NO push (worker lane).
+- **PR #20 review round 8 (2026-12-12, R9 ship-decision pass against the
+  round-7 blob 47c3a84b…): DO NOT SHIP (4/6) → fixed.** Round-7 fixes
+  verified real (0 FAIL across ~110 probes, all preserved batteries
+  pinned, fluidity 80/80+38/38+65/65, evidence hygiene 48/48). The fresh
+  113-row battery found FOUR families of plugin-visible under-gates —
+  three of them per-tool enumerations of a general principle. Round-8
+  principle (task text): "GENERAL RULES, NOT PER-TOOL PATCHES — implement
+  the principle; the instances follow."
+  **(B1) FLEET REACH IS ABOUT DESTINATIONS, NOT COMMAND WORDS**
+  (execution-proven: `git fetch ssh://augustus/…` RAN git-upload-pack ON
+  the host; `systemctl -H augustus restart nginx` mutated fleet service
+  state; `nix store ping --store ssh://augustus` fired NIX_SSHOPTS
+  ProxyCommand — while ssh/scp/rsync/sftp to the same hosts asked).
+  GENERAL RULE implemented as a cross-cutting scan BEFORE the tool
+  branches (`fleet-destination`): (a) fleet hosts in `ssh://`/`ssh-ng://`/
+  `git+ssh://`/`sftp://` URL tokens of ANY command, any argument position,
+  incl. flag-ATTACHED `--remote=`/`--store=`/`--to=` values; (b) scp-style
+  `[user@]fleet:path` tokens for remote-spec tools (git,
+  nix-copy-closure — strict non-empty-path form so `git grep mini:` stays
+  data); (c) systemd remote tools (systemctl/journalctl/machinectl/busctl/
+  hostnamectl/timedatectl/localectl/networkctl/resolvectl/systemd-analyze/
+  systemd-run/coredumpctl) with `-H`/`-M`/`--host[=]`/`--machine[=]`
+  fleet (separated AND attached `-Haugustus`); (d) bare fleet host args
+  to nix-copy-closure --to/--from. `sshfs` joins the ssh family
+  (`sshfs-fleet` — FUSE mount = full remote FS). `nix --build-hook[=]`
+  names an executor → ask regardless of host (`nix-build-hook`);
+  `NIX_REMOTE`/`NIX_SSHOPTS` join the executor-env list. Setup-vector
+  corollary: `git remote add/set-url <fleet-URL>` asks (two-step
+  set-url-then-fetch gated at setup; `git fetch <name>` with an
+  already-configured remote stays the documented config-redirection
+  residual). JUDGMENT (reviewer-delegated, documented): curl/wget to
+  fleet hosts NOT gated — HTTP APIs are service-layer authenticated
+  (Kanidm/step-ca/Technitium), unlike the ssh transport which yields
+  shell/upload-pack execution.
+  **(B2) EXECUTOR-ENV CANON CLOSED.** Root cause (reviewer-identified):
+  the suffix pattern `(?:[A-Za-z0-9_]+_)?` required an UNDERSCORE, so
+  `MANPAGER` missed while `PAGER` matched — a half-closed family, the
+  exact round-7 sin. Fixed to any alphanumeric prefix; the six
+  execution-proven names added (MANPAGER pty-RAN, MANOPT --pager route,
+  RSYNC_RSH RAN as transport, NIX_SSHOPTS ProxyCommand fired,
+  LESSOPEN/LESSCLOSE pipe-form RAN); canon swept ONCE against man environ
+  - the preprocessor/pager/editor/ssh/build-tool families with same-sweep
+    additions (SSH_CONFIG/SSH_CONFIG_HOME OpenSSH≥9.8 -F twins, OPENER,
+    SUDO_ASKPASS, GPG_AGENT_INFO, PROMPT_COMMAND, CDPATH, SHELL,
+    JAVA_HOME/GOROOT, RUSTC/_LINKER, CC/CXX/LD/FC/PC/AR/AS/NM/RANLIB/
+    STRIP/OBJCOPY/OBJDUMP/READELF build canon, RSYNC_PATH, SVN_SSH,
+    TCLLIBPATH, NIX_BUILD_HOOK/NIX_CONF_DIR/NIX_USER_CONF_FILES,
+    npm_config__). The FULL canon table — every name ruled gate /
+    benign-with-reason / residual — is recorded in the runbook (ENV-CANON)
+    so round 9 audits a CLOSED list instead of hunting an open one.
+    **(B3) SECRETS GET TOTAL WRITE PROTECTION.** Round-7's own headline
+    claim "secrets on EVERY write surface" was FALSE — cp/mv/install/tee/
+    dd/sed -i/truncate/ln -sf onto nix-config/**/secrets/** and .sops.yaml
+    all ran clean (only redirects and rm asked). Replacing .sops.yaml
+    changes WHO CAN DECRYPT EVERYTHING. GENERAL RULE: a generic
+    path-argument scan over the WRITE-VERB CANON (cp, mv, install, tee,
+    truncate, ln, unlink, shred, rmdir, patch, chmod, chown, rsync, scp,
+    tar, zip, unzip, gzip/gunzip/zstd/bzip2/xz; plus `dd of=` and `sed -i`
+    specifically) — ANY path argument matching the secrets globs asks
+    (`secrets-write`). Globs extended to the deployed runtime material
+    `~/.config/sops*` (sops-nix/secrets/**, sops/age/keys.txt), shared with
+    the edit/write-ACTION gate. Documented carve-outs (the exact set, not
+    "every surface"): VCS worktree ops on TRACKED files (activation rides
+    the gated switch), repo-wide formatters, READ verbs (cat/grep/
+    sed-without-i/dd if= — reads are the same-user residual). Read-
+    direction copies (cp secrets→/tmp, tar archiving) ask fail-safe
+    (registered over-ask 20).
+    **(B4) THE GATE PROTECTS ITSELF.** (a) SELF-PROTECT: the same
+    write-verb canon with any path argument under `~/.config/opencode/**`
+    (deployed plugin file, plugin dir/symlink, opencode.json) asks —
+    discover() loads every .js/.ts there, so a plain cp replaced the gate.
+    (b) ACTIVATION COHERENCE: `home-manager switch|activate`, `sd-switch`,
+    `hm switch` join host-rebuild (HM switch reconfigures THIS plugin — it
+    was fluid while nixos-rebuild switch asked); build/generations fluid.
+    (c) ENFORCEMENT-PROCESS kills: kill/pkill/killall naming
+    t3code/opencode/t3 ask; expanding targets ask (kill-unprovable-target);
+    other kills fluid. (d) CLAIM HONESTY: the runbook states the
+    SELF-TAMPER BOUND plainly — mistake-filter for PARSED direct spellings;
+    bash -c payload tampering / renamed binaries / nix-run remote refs
+    stay in the conceded executor residual (same-user trust model); NO
+    absolute self-protection claim. Backstops documented: /nix/store
+    targets root-owned+immutable (EACCES), activation gated, plugin fires
+    after ALL rule layers.
+    **(Family closures from the r8 probes)**: `gh-*` dashed twins ask
+    fail-closed (`gh-dashed-unknown` — gh ships no dashed subcommands;
+    G1 row); `nix profile install/remove/upgrade` ask (N7 doctrine row;
+    list/store-gc fluid); ANY-unit systemctl mutation verbs ask
+    (`systemctl-mutation`, S5-S8 doctrine rows — restart nginx was outside
+    every stated claim; read verbs fluid; t3code keeps its pinned name);
+    `nix run <remote-ref>` keeps the executor residual BUT the whole-word
+    DENY scan now covers attr + post-`--` argv (`nix run nixpkgs#sudo` →
+    DENY — deny ≥ residual).
+    **(Bookkeeping)**: round-7 commits 8e8adbcb26/d9b57905a6 LACK the
+    Agent-Tool/Session/Host trailers (.husky/_ missing in the worker
+    worktree — prepare-commit-msg couldn't run); NO history rewrite
+    (additive-only doctrine); .husky/_ re-copied from the primary checkout,
+    round-8 commits carry all four trailers; Controller quotes this gap in
+    the merge body. Over-ask registry: `rm <relative>` added as direction
+    18 (lived in prose only while the list claimed exhaustiveness — R9
+    finding); 19 = literal fleet-URL tokens ask in ANY command (position-
+    agnostic cross-cut; bare fleet WORDS in args stay fluid); 20 =
+    read-direction secrets copies ask.
+    **(Twin-spelling self-audit EXTENDED)**: matrix grown 9 → 12 axes
+    (+FLEET, +WRITE, +PROTECT) per the task; sections 16-19 added
+    (fleet-destination shapes across git/systemd/nix/sshfs + fluid
+    controls; secrets write-verb canon × every glob + read/VCS/formatter
+    carve-out controls; self-protect write canon + activation + kill lane;
+    gh-dash/nix-profile misc). Result: **428 rows, 0 fail**.
+    Tests 79 → 85. Acceptance at the final blob: r8-fixverify **0 FAIL**
+    (~110 round-7 probes preserved); r8-fresh 113 rows **ok=105,
+    under-gate=7** — ALL SEVEN inside the documented executor-string
+    residual class (N1/N2 nix-develop/shell -c payloads, P6 nohup bash -c,
+    P13 env -S escape-bound, X3 xargs, X4 find -exec, X7 docker run — the
+    reviewer's own fairness list), **over-ask=1** (R9 relative-rm, now
+    registry direction 18); ALL preserved batteries byte-identical to the
+    round-7 pins (45 scripts incl. adversarial 3/6 split both fixture
+    states, r7 kit 24/24); fluidity 38/38 + 80/80 over-ask=0. Reviewer-kit
+    scripts run UNMODIFIED except import-path-only copies (r7-gh-delta
+    pattern; diffs disclosed). Canary §6 untouched. NO push (worker lane).
