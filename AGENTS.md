@@ -265,12 +265,23 @@ worktree dirs, or the repo checkouts — the one sanctioned auto-allow; fail-clo
 expansions/globs, inexact escapes, symlink components, checkout roots, worktree umbrellas and
 the bases themselves always ask; owner decision 2026-12-11b), ANY write-redirect target
 outside sinks/sanctioned dirs on ANY otherwise-fluid command (`cat x > ~/.bashrc` → ask;
-redirect-target containment), EXECUTOR ASSIGNMENTS (`GIT_SSH_COMMAND`, `GIT_PAGER/EDITOR/
-EXTERNAL_DIFF/ASKPASS/EXEC_PATH/PROXY_COMMAND`, `*_EDITOR/*_PAGER/*_VISUAL` — ask even for
-plain values; ANY assignment with a non-plain-scalar value — spaces, `$`, backtick, backslash,
-leading `~` — asks; bare scalars like `A=1 git status` stay fluid), PACKAGE-RUNNER payloads
+redirect-target containment), EXECUTOR ASSIGNMENTS (round-5 A5 FULL state-executor list — ask
+even for PLAIN-SCALAR values: `PATH` (command-name hijack, execution-proven), `LD_PRELOAD`,
+`LD_AUDIT`, `BASH_ENV`, `ENV`, `NODE_OPTIONS`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`,
+`SSH_ASKPASS`, `GIT_TEMPLATE_DIR`, `GIT_SSH_COMMAND`/`GIT_SSH`/`GIT_EXTERNAL_DIFF`/
+`GIT_PAGER`/`GIT_EDITOR`/`GIT_SEQUENCE_EDITOR`/`GIT_ASKPASS`/`GIT_EXEC_PATH`/
+`GIT_PROXY_COMMAND`/`GIT_CONFIG*`, any `*_EDITOR`/`*_PAGER`/`*_VISUAL`; PLUS any assignment
+with a non-plain-scalar value — spaces, `$`, backtick, backslash, leading `~`; non-executor
+bare scalars like `A=1 git status` stay fluid; declaration forms `export`/`declare -x`/
+`typeset`/`readonly`/`local` classify the same WHENEVER visible, and `set -a`/`-o allexport`
+ask), SHELL-STATE BUILTINS (`hash -p` command-name hijack, `enable -f` dlopen, `source FILE`/
+`. FILE` — ask; documented asymmetry: `bash FILE` stays residual, neither parses contents),
+git EXEC-CAPABLE FLAGS with any verb (`--template[=]`, `--upload-pack`/clone `-u`,
+`--receive-pack`, filter-branch filters, `rebase -x/--exec`, `bisect run` → ask),
+PACKAGE-RUNNER payloads
 (`npx`/`corepack`/`bunx`/`pnpx` absorbed as precommands; `npm exec/x`, `yarn dlx/exec`,
-`pnpm dlx/exec/x`, `bun x` re-classify the payload — `npx sudo -i` DENIES, `npx npm publish`
+`pnpm dlx/exec/x`, `bun x` re-classify the payload; `--node-arg` payload flags fail closed —
+`npx sudo -i` DENIES, `npx npm publish`
 asks), `deploy`/`morph`/`deploy.sh`/`manual-release.sh`/`nix run <ANY-ref>#deploy*|
 #remote-build*` (+ unknown `nix` flags and local/unknown `nix run` ref shapes ask; remote
 non-deploy refs stay residual), `npm|yarn|pnpm publish`, `nixos-rebuild … switch|test|boot`,
@@ -279,15 +290,22 @@ hosts, `webfetch`, edits to `nix-config/**/secrets/**` + `.sops.yaml`, ANY unpro
 word OR decision-carrying argument (`$CMD`, `${x:-…}`, `{a,b}`, `git $A`, `ssh $H`,
 `nixos-rebuild $V` — never allow; `eval` and `-c`-style string payloads are word-scanned +
 re-classified); **DENY**: `sops`, `sudo`/`sudoedit`/`pkexec`/`doas` (never downgraded —
-detection covers every single-command spelling probed by FOUR review-battery rounds —
+detection covers every single-command spelling probed by FIVE review-battery rounds —
 **bounded by the documented residual set, not unlimited**: quotes/escapes/byte-exact ANSI-C,
 the full precommand family incl. package runners with COMPLETE flag specs, clusters and
 `env -S` payload splicing — out-of-spec flags and GNU-escape payloads fail closed (the
 sanitized word-scan recovers `env -S '\_sudo …'` to DENY) — redirects (`&>`, `2>`,
 leading/trailing), assignments, absolute paths; whole-word scan catches deny names inside
-unprovable command words). Documented residuals (§3 of the runbook, EXACT list): `git rebase`
+unprovable command words). Documented residuals (§3 of the runbook, EXACT list): **the BOUNDED
+DECLARATION LANE (round 5 B1 — upstream, NOT plugin-fixable: parse.ts :224-225
+`if (item.declaration) continue`, identical skip verified in the deployed v2.4.1 binary —
+`export/declare/typeset/readonly/local/unset` statements and bare `VAR=value;` statements
+never reach the hook, so `export GIT_SSH_COMMAND='sudo -i'; git fetch` is invisible;
+mitigations + upstream issue draft at `docs/permission-gates-upstream-issue-draft.md`,
+NOT posted — owner decides)**, `git rebase`
 (owner-accepted), executor STRING payloads (`bash -c`, interpreters, `xargs`, `nix
-develop/shell -c`, `nix run <remote ref>` non-deploy attrs), arbitrary runner packages
+develop/shell -c`, `bash|sh <script-file>` CONTENTS — basename-only classification,
+`nix run <remote ref>` non-deploy attrs), arbitrary runner packages
 (`npx cowsay` — like any ungated command name), ssh by IP/config-alias + remote exec, cron/at,
 config redirection (`git -C`/`--git-dir` load a target repo's config — kept fluid by design,
 every setup vector gated), `git <alias>` against a pre-existing alias, and the scanner's

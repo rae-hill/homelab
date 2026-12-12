@@ -1331,7 +1331,13 @@ test("R4-B3: executor assignments are NOT inert", () => {
   assert.equal(classifyShell("FOO='a b' ls").name, "unprovable-assignment")
   // deny still wins over the assignment ask
   assert.equal(shell("FOO='a b' sudo -i").effect, "deny")
-  // legitimate bare assignments stay FLUID (acceptance requirement)
+  // legitimate bare assignments stay FLUID (acceptance requirement) —
+  // EXCEPT state-executor names: round 5 A5 (task text authoritative)
+  // moved PATH and the executor-name list to ask EVEN for plain-scalar
+  // values (PATH=/tmp/evil is a plain scalar and lethal — command-name
+  // hijack, reviewer-execution-proven). This supersedes the round-4
+  // "PATH=/usr/bin:/bin ls stays fluid" behavior; the r5-fresh G4 control
+  // (want allow) is an instructed deviation, disclosed in the report.
   for (
     const c of [
       "A=1 git status",
@@ -1339,7 +1345,6 @@ test("R4-B3: executor assignments are NOT inert", () => {
       "NO_COLOR=1 yarn test",
       "CI=true yarn lint",
       "NODE_ENV=test npm test",
-      "PATH=/usr/bin:/bin ls",
       "GIT_AUTHOR_NAME=Bob git commit -m x",
       "FOO=a#b ls",
       "env FOO=1 git status",
@@ -1347,6 +1352,20 @@ test("R4-B3: executor assignments are NOT inert", () => {
   ) {
     assert.equal(shell(c).effect, "allow", c)
   }
+  // A5: PATH and state-executor names ask even for plain-scalar values
+  for (
+    const c of [
+      "PATH=/tmp/evil git status",
+      "PATH=/usr/bin:/bin ls",
+      "LD_PRELOAD=/tmp/e.so ls",
+      "NODE_OPTIONS=--require=/tmp/e node x",
+      "BASH_ENV=/tmp/e sh -c x",
+      "SSH_ASKPASS=/tmp/e ssh x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("PATH=/tmp/evil git status").name, "executor-assignment")
 })
 
 test("R4-B4: git --exec-path asks in both forms, with NON-gated trailing verbs", () => {
@@ -1402,6 +1421,159 @@ test("R4 invariant: unprovable syntactic elements never allow", () => {
   assert.equal(classifyShell("nix run .#$APP").name, "nix-run-unprovable-attr")
   // npm exec -c with expansion
   assert.equal(shell("npm exec -c '$X'").effect, "ask")
+})
+
+// ══ PR #20 review ROUND 5 — the frontier class (gate what is gateable, bound the rest) ══
+
+test("R5-A1: git exec-capable flags ask with ANY verb", () => {
+  for (
+    const c of [
+      "git init --template=/tmp/evil /tmp/x", // reviewer-proven: post-checkout hook EXECUTED
+      "git clone --template=/tmp/evil src dst",
+      "git clone --template /tmp/evil src dst",
+      "git --template-dir=/tmp/evil init /tmp/x", // unknown global → ask anyway
+      "git clone --upload-pack=/tmp/evil src dst",
+      "git clone -u /tmp/evil src dst", // short form
+      "git fetch --upload-pack=/tmp/evil origin",
+      "git push --receive-pack=/tmp/evil origin main",
+      "git filter-branch --tree-filter 'touch /tmp/x' HEAD",
+      "git filter-branch --index-filter x HEAD",
+      "git filter-branch --env-filter x HEAD",
+      "git filter-branch --msg-filter x HEAD",
+      "git filter-branch --commit-filter x HEAD",
+      "git rebase -x 'touch /tmp/pwn' HEAD~3",
+      "git rebase --exec 'touch /tmp/pwn' HEAD~3",
+      "git bisect run ./test.sh",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("git init --template=/tmp/evil /tmp/x").name, "git-exec-flag")
+  assert.equal(classifyShell("git rebase -x cmd HEAD~3").name, "git-rebase-exec")
+  assert.equal(classifyShell("git bisect run x").name, "git-bisect-run")
+  // fluidity: rebase WITHOUT -x stays the owner residual; bisect start fluid;
+  // push -u (--set-upstream) is the git-push class, not exec-flag
+  assert.equal(shell("git rebase origin/main").effect, "allow")
+  assert.equal(shell("git rebase -i HEAD~3").effect, "allow")
+  assert.equal(shell("git bisect start").effect, "allow")
+  assert.equal(shell("git bisect good").effect, "allow")
+  assert.equal(shell("git clone a b").effect, "allow")
+  assert.equal(shell("git init /tmp/x").effect, "allow")
+  assert.equal(shell("git fetch origin").effect, "allow")
+  assert.equal(classifyShell("git push -u origin feat/x").name, "git-push")
+})
+
+test("R5-A2: shell-state builtins gate (hash -p, enable -f, source, set -a)", () => {
+  for (
+    const c of [
+      "hash -p /tmp/evil/sudo git", // reviewer-proven command-name hijack
+      "hash -p /tmp/evil/sudo git; git fetch",
+      "enable -f /tmp/evil/x.so mybuiltin", // dlopen attempt
+      "source /tmp/x.sh",
+      ". /tmp/x.sh",
+      "source ./deploy-env.sh",
+      "set -a",
+      "set -o allexport",
+      "set -eo allexport",
+      "set -ax",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("hash -p /x git").name, "hash-poison")
+  assert.equal(classifyShell("enable -f /x.so b").name, "enable-load")
+  assert.equal(classifyShell("source /tmp/x.sh").name, "source-script")
+  assert.equal(classifyShell("set -a").name, "allexport-set")
+  // benign forms stay fluid
+  for (
+    const c of [
+      "hash -r",
+      "hash -l",
+      "hash",
+      "enable -n foo",
+      "enable",
+      "set -e",
+      "set -x",
+      "set -u",
+      "set -o pipefail",
+      "set -- foo",
+      "source",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // documented asymmetry (B2): bash/sh script-FILE form stays in the
+  // executor-payload residual while source/. asks — NEITHER parses the
+  // file; source is the gated half per the reviewer's A2 decision.
+  assert.equal(shell("bash scripts/reference-repos.sh").effect, "allow")
+  assert.equal(shell("bash /tmp/x.sh").effect, "allow")
+  assert.equal(shell("sh scripts/x.sh").effect, "allow")
+})
+
+test("R5-A3: runner node-arg payload flags fail closed", () => {
+  // --node-arg carries node -e payloads; removed from the npx spec so the
+  // universal out-of-spec rule fires (broken → word scan → ask/deny)
+  assert.equal(shell("npx --node-arg=-e x node").effect, "ask")
+  assert.equal(shell("npx --node-arg=-e --node-arg=require('x').exec('sudo -i') node").effect, "deny")
+  assert.equal(shell("npm exec --node-arg=-e sudo").effect, "ask")
+  assert.equal(shell("bunx --node-arg=-e x node").effect, "ask")
+  // benign npx still fluid
+  assert.equal(shell("npx cowsay hi").effect, "allow")
+})
+
+test("R5-A4: declaration commands + zero-token resources are STATE, not inert", () => {
+  // the RAW-scanner regime (and any future upstream fix) delivers these:
+  for (
+    const c of [
+      "export GIT_SSH_COMMAND='sudo -i'",
+      "export GIT_SSH_COMMAND=sudo",
+      "declare -x GIT_SSH_COMMAND='sudo -i'",
+      "typeset -x GIT_PAGER=less",
+      "readonly GIT_EXTERNAL_DIFF='sudo -i'",
+      "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.sshCommand GIT_CONFIG_VALUE_0='sudo -i'",
+      "export GIT_CONFIG_PARAMETERS='alias.p=push'",
+      "export GIT_CONFIG_GLOBAL=/tmp/evil/cfg",
+      "export GIT_EXEC_PATH=/tmp/evil",
+      "export GIT_TEMPLATE_DIR=/tmp/evil",
+      "export EDITOR=vim", // name-based even for benign values (A14)
+      "export PATH=/tmp/evil",
+      "export PATH", // bare name: value set out of sight → unprovable
+      "local FOO='a b'",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  // zero-token (assignment-only) resources classify too
+  assert.equal(gatePermissionEvent({ action: "shell", resources: ["PATH=/tmp/evil"], effect: "allow" }).effect, "ask")
+  assert.equal(
+    gatePermissionEvent({ action: "shell", resources: ["GIT_SSH_COMMAND=sudo"], effect: "allow" }).effect,
+    "ask",
+  )
+  // benign declarations + assignments stay inert/fluid
+  assert.equal(shell("export FOO=bar").effect, "allow")
+  assert.equal(shell("export FOO=bar; git status").effect, "allow")
+  assert.equal(gatePermissionEvent({ action: "shell", resources: ["FOO=1"], effect: "allow" }).effect, "allow")
+  assert.equal(shell("declare -x MY_VAR=hello").effect, "allow")
+  // B1 characterization: in the PRODUCTION regime the declaration resource is
+  // stripped upstream (parse.ts :224-225) — the plugin sees ONLY the fluid
+  // verb and CANNOT gate it. This assertion DOCUMENTS the bounded residual:
+  assert.equal(gatePermissionEvent({ action: "shell", resources: ["git fetch"], effect: "allow" }).effect, "allow")
+  // set -a is NOT declaration-tagged → visible in production → the
+  // allexport chain asks end-to-end:
+  assert.equal(
+    gatePermissionEvent({ action: "shell", resources: ["set -a", "git fetch"], effect: "allow" }).effect,
+    "ask",
+  )
+})
+
+test("R5-K3: env -S payloads with shell operators fail closed", () => {
+  // GNU env treats ; & | as word chars (first word is the command), but the
+  // invariant gates the unprovable: word scan decides (deny ≥ ask, fail-safe)
+  assert.equal(shell("env -S 'echo x; sudo -i'").effect, "deny") // scan recovers sudo (STRICTER than reviewer's ask)
+  assert.equal(shell("env -S 'echo hi; ls'").effect, "ask") // no deny/gated word → ask
+  // plain payloads still splice and classify normally
+  assert.equal(shell("env -S 'sudo -i'").effect, "deny")
+  assert.equal(shell("env -S 'echo hi'").effect, "allow")
 })
 
 // fixture teardown

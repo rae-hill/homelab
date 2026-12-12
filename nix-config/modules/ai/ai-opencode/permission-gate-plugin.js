@@ -161,18 +161,48 @@
 // (runner `-c` strings scanned + re-classified), and escapes (inexact
 // decodes never feed an allow). Round 4 closed the four classes that
 // violated it: nix-run ref spellings, package-runner smuggling, GIT_*
-// executor assignments, git --exec-path.
+// executor assignments, git --exec-path. Round 5 extended it to the
+// frontier: A1 git exec-capable flags (--template/--upload-pack/
+// --receive-pack/filter-branch filters/rebase --exec/bisect run), A2 shell
+// state builtins (hash -p, enable -f, source/., set -a/allexport), A3 npx
+// --node-arg payload flags (out-of-spec → fail closed), A4 declaration
+// commands (export/declare/typeset/readonly/local) + zero-token assignment
+// resources are state, not inert, A5 PATH & state-executor names ask even
+// for plain-scalar values.
+//
+// THE BOUNDED FRONTIER (round 5 B1 — NOT plugin-fixable, documented
+// residual): the deployed runtime DROPS declaration statements BEFORE
+// permission.assert — vendored source repos/opencode/packages/core/src/
+// shell/parse.ts :224-225 `if (item.declaration) continue`, and the
+// deployed v2.4.1 binary (bin/.opencode-wrapped) carries the identical
+// consumer skip (`for(let P of r.commands){if(P.declaration)continue;…}`)
+// over scanner records tagged `{declaration:!0}` for first words in
+// {declare, typeset, export, readonly, local, unset, unsetenv}; BARE
+// assignment statements (`PATH=/tmp/evil;` before `git status`) are never
+// emitted as commands by the scanner at all (verified against the vendored
+// scanner copy). So `export GIT_SSH_COMMAND='sudo -i'; git fetch` reaches
+// the hook as just ["git fetch"] — the plugin cannot gate what it never
+// sees (reviewer execution-proved the payload runs, incl. a REAL PUSH via
+// exported GIT_CONFIG_PARAMETERS). The plugin classifies these shapes
+// correctly wherever the resource IS visible (raw-scanner regimes, the
+// v2.1.4 tree-sitter path, any future upstream fix — issue draft at
+// docs/permission-gates-upstream-issue-draft.md); under deployed v2.4.1
+// the declaration lane is a same-user-trust residual with the mitigations
+// recorded in runbook §3. `set -a` IS visible (not declaration-tagged) and
+// gated, so the allexport chain asks end-to-end.
 //
 // DENY CONTRACT (round 2, re-verified rounds 3-4): once a DENY class is
 // detected on ANY resource of an event, the event returns deny over ANY
 // incoming effect and no downgrade path can reach it (the deny scan runs
 // first; the downgrade requires every resource to be a scoped rm).
-// Detection covers every single-command spelling probed by FOUR rounds of
+// Detection covers every single-command spelling probed by FIVE rounds of
 // review batteries — bounded by the documented residuals, NOT unlimited:
 // quotes/escapes/ANSI-C (byte-exact), the precommand family (incl. package
 // runners npx/corepack/bunx/pnpx) with complete flag specs + fail-closed
 // unknown-flag rule, env -S splices (GNU-escape payloads recovered by the
-// separator-insensitive scan), redirects, assignments, absolute paths,
+// separator-insensitive scan), redirects, assignments (incl. declaration
+// forms + state-executor names whenever visible — the production
+// declaration lane is the bounded B1 residual below), absolute paths,
 // brace/default-expansion command words (whole-word scan), runner and eval
 // string payloads (re-classified). The detection boundary is the
 // owner-accepted executor residual (`bash -c`, interpreters, `xargs`,
@@ -593,10 +623,13 @@ const PRECOMMAND_SPECS = new Map([
   // the runner and classify the payload through the full pipeline. -c/--call
   // string payloads splice via SHELL grammar (sh -c semantics); operator or
   // substitution chars inside the payload fail closed (multi-command string).
+  // NOTE (round 5 A3): --node-arg/-n are deliberately NOT in the spec — they
+  // carry node -e style payloads (`npx --node-arg=-e --node-arg=<js> node`),
+  // so they hit the universal out-of-spec fail-closed rule → ask.
   [
     "npx",
     {
-      value: new Set(["-p", "--package", "-c", "--call", "-n", "--node-arg"]),
+      value: new Set(["-p", "--package", "-c", "--call"]),
       splitShell: new Set(["-c", "--call"]),
       bool: new Set([
         "-y",
@@ -773,9 +806,16 @@ function sanitizeGnuEnvSplit(payload) {
 }
 
 // env -S payload: shell grammar does NOT apply; any backslash → sanitize +
-// fail closed (broken). Returns { tokens: rich[]|null, sanitized?: string }.
+// fail closed (broken). Round 5 (K3): shell OPERATOR characters ($ ` ; & |)
+// in the payload also fail closed — GNU env treats them as plain word chars
+// (the payload's first word is the command), but a payload smuggling
+// operators is unprovable-by-policy; the sanitized word scan decides
+// (`env -S 'echo x; sudo -i'` → deny via scan — STRICTER than the
+// reviewer's ask, fail-safe). Returns { tokens: rich[]|null, sanitized? }.
 function splitPayloadEnv(payload) {
-  if (payload.includes("\\")) return { tokens: null, sanitized: sanitizeGnuEnvSplit(payload) }
+  if (payload.includes("\\") || /[$`;&|]/.test(payload)) {
+    return { tokens: null, sanitized: sanitizeGnuEnvSplit(payload) }
+  }
   const pt = tokenizeRich(payload)
   return { tokens: pt }
 }
@@ -1340,8 +1380,12 @@ function collectWriteTargets(n) {
 //     characters (| & ; < > ( ) { } * ? # …) are LITERAL inside bash
 //     assignment values (no word-splitting/globbing/piping in assignment
 //     context), so they stay plain.
+// State-executor variable names (round 5 A5): ask even for PLAIN-SCALAR
+// values — PATH=/tmp/evil is a plain scalar and lethal (command-name
+// hijack, execution-proven by the reviewer). The runbook's "plain scalars
+// stay fluid" claim is scoped by this list (B3 correction).
 const EXECUTOR_ASSIGNMENT_RE =
-  /^(?:GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|CONFIG[0-9A-Z_]*)|(?:[A-Za-z0-9_]+_)?(?:EDITOR|PAGER|VISUAL))$/
+  /^(?:PATH|LD_PRELOAD|LD_AUDIT|BASH_ENV|ENV|NODE_OPTIONS|PYTHONSTARTUP|PERL5OPT|RUBYOPT|SSH_ASKPASS|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|CONFIG[0-9A-Z_]*)|(?:[A-Za-z0-9_]+_)?(?:EDITOR|PAGER|VISUAL))$/
 const UNPROVABLE_ASSIGNMENT_VALUE_RE = /[\s$`\\]|^~/
 
 function classifyAssignments(assignments) {
@@ -1352,6 +1396,15 @@ function classifyAssignments(assignments) {
     const value = a.slice(eq + 1)
     if (EXECUTOR_ASSIGNMENT_RE.test(name)) return { kind: "ask", name: "executor-assignment" }
     if (UNPROVABLE_ASSIGNMENT_VALUE_RE.test(value)) return { kind: "ask", name: "unprovable-assignment" }
+  }
+  return null
+}
+
+// Bare NAME tokens (no '=') in declaration commands: `export PATH` marks an
+// existing (invisible-to-us) value for export → same executor gate.
+function classifyDeclarationNames(tokens) {
+  for (const t of tokens) {
+    if (EXECUTOR_ASSIGNMENT_RE.test(t)) return { kind: "ask", name: "executor-assignment" }
   }
   return null
 }
@@ -1591,6 +1644,67 @@ export function classifyCommand(n, vars, depth) {
   const assignHit = classifyAssignments(n.assignments)
   if (assignHit !== null) return assignHit
 
+  // Declaration commands (round 5 A4/RC2): `export FOO='sudo -i'` is a STATE
+  // mutation, not an inert no-op. In the deployed v2.4.1 runtime these
+  // statements are DROPPED before the hook (parse.ts `if (item.declaration)
+  // continue` — bounded residual B1), but in any regime where the resource
+  // IS visible (raw scanner output, v2.1.4 tree-sitter path, future
+  // upstream fix) classify the declared assignments: executor names or
+  // non-plain-scalar values → ask; bare executor NAMES (`export PATH`) too
+  // (the value was set out of sight).
+  if (cmd === "export" || cmd === "declare" || cmd === "typeset" || cmd === "readonly" || cmd === "local") {
+    const args = n.tokens.slice(1).filter((t) => !t.startsWith("-"))
+    const declAssignments = args.filter((t) => ASSIGNMENT_RE.test(t))
+    const hit2 = classifyAssignments(declAssignments)
+    if (hit2 !== null) return hit2
+    const bareNames = args.filter((t) => !ASSIGNMENT_RE.test(t))
+    const hit3 = classifyDeclarationNames(bareNames)
+    if (hit3 !== null) return hit3
+    return null
+  }
+
+  // `set -a` / `set -o allexport`: every subsequent assignment auto-exports
+  // — the chain `set -a; GIT_SSH_COMMAND=…; git fetch` executes the payload
+  // (reviewer-verified). The plain assignment statement itself is invisible
+  // (B1 residual), but `set -a` arrives as its own resource → gate it.
+  if (cmd === "set") {
+    const args = n.tokens.slice(1)
+    for (let k = 0; k < args.length; k++) {
+      const t = args[k]
+      if (t === "--allexport") return { kind: "ask", name: "allexport-set" }
+      if (/^-[A-Za-z]*a[A-Za-z]*$/.test(t)) return { kind: "ask", name: "allexport-set" }
+      // -o takes the next token as its value — also bundled in clusters
+      // (`set -eo allexport`): a short cluster ENDING in o consumes args[k+1]
+      if ((t === "-o" || /^-[A-Za-z]*o$/.test(t)) && args[k + 1] === "allexport") {
+        return { kind: "ask", name: "allexport-set" }
+      }
+    }
+    return null
+  }
+
+  // Shell-state command-name rebinding (round 5 A2):
+  // `hash -p /tmp/evil/sudo git` rebinds a command name to an attacker path
+  // (execution-proven); `enable -f x.so` dlopens arbitrary builtins.
+  if (cmd === "hash") {
+    if (n.tokens.slice(1).some((t) => /^-[A-Za-z]*p/.test(t))) return { kind: "ask", name: "hash-poison" }
+    return null // hash -r/-l/-d/-t and bare hash are benign
+  }
+  if (cmd === "enable") {
+    if (n.tokens.slice(1).some((t) => t === "-f" || /^-f.+/.test(t) || t === "--file")) {
+      return { kind: "ask", name: "enable-load" }
+    }
+    return null
+  }
+  // source/. WITH a file argument runs the file's contents in the current
+  // shell (reviewer DECISION, round 5 A2): gate it. Asymmetry documented:
+  // `bash script.sh` stays in the executor-payload residual (B2) while
+  // `source script.sh` asks — agents rarely need source; the honest
+  // boundary is that NEITHER parses the file, but source is gated as the
+  // cheaper half of the asymmetry the reviewer asked to gate.
+  if ((cmd === "source" || cmd === ".") && n.tokens.length > 1) {
+    return { kind: "ask", name: "source-script" }
+  }
+
   if (cmd === "eval") {
     // The portable scanner SCANS eval (verified) — handle it here via the
     // string-payload classifier (deny/gated word scan, expansion → ask,
@@ -1624,6 +1738,29 @@ export function classifyCommand(n, vars, depth) {
       if (!rest.slice(1).some((t) => GIT_CONFIG_READ_FLAGS.has(t))) return { kind: "ask", name: "git-config-write" }
       return null
     }
+    // Exec-capable flags ANYWHERE in the git command (round 5 A1, any verb):
+    // --template plants executable hooks (git init/clone — reviewer-proven
+    // post-checkout hook execution); --upload-pack/--receive-pack name a
+    // program git EXECUTES for the transport; the filter-branch filters and
+    // rebase --exec/-x and `bisect run` execute shell snippets per commit.
+    // Long forms in separated, =attached and prefix variants (--template
+    // also covers --template-dir-style unknowns, which fail closed anyway).
+    for (const t of rest) {
+      if (/^--(?:template|upload-pack|receive-pack)(?:$|=)/.test(t)) return { kind: "ask", name: "git-exec-flag" }
+      if (/^--(?:tree|index|env|msg|parent|subdirectory|commit)-filter(?:$|=)/.test(t)) {
+        return { kind: "ask", name: "git-exec-flag" }
+      }
+    }
+    const sub = rest[0]
+    if (sub === "clone" && rest.slice(1).some((t) => t === "-u" || /^-u.+/.test(t))) {
+      return { kind: "ask", name: "git-exec-flag" } // clone -u = --upload-pack
+    }
+    if (sub === "rebase" && rest.slice(1).some((t) => t === "-x" || /^-x.+/.test(t) || /^--exec(?:$|=)/.test(t))) {
+      // `git rebase` itself stays fluid (owner residual); `-x/--exec <cmd>`
+      // runs a command per commit — that is execution, not rebasing.
+      return { kind: "ask", name: "git-rebase-exec" }
+    }
+    if (sub === "bisect" && rest[1] === "run") return { kind: "ask", name: "git-bisect-run" }
     const joined = ["git", ...rest].join(" ")
     for (const c of SHELL_ASK_CLASSES) if (c.re.test(joined)) return { kind: "ask", name: c.name }
     return null
@@ -1693,7 +1830,13 @@ export function classifyCommand(n, vars, depth) {
 // ask, deny already denies).
 export function classifyShell(resource, vars, depth = 0) {
   const n = normalizeRich(resource)
-  if (n.tokens.length === 0 && !n.broken) return null // assignments/wrappers only — nothing runs
+  if (n.tokens.length === 0 && !n.broken) {
+    // assignments/wrappers only — no command runs. But the assignment is
+    // STATE: a zero-token resource setting an executor var (PATH=/tmp/evil
+    // as its own statement, visible in raw-scanner regimes) is NOT inert
+    // (round 5 A4 / RC2) — classify it.
+    return classifyAssignments(n.assignments)
+  }
   const hit = classifyCommand(n, vars, depth)
   if (hit !== null) return hit
   for (const tg of collectWriteTargets(n)) {

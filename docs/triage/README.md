@@ -342,7 +342,13 @@
   0 over-ask), but a fresh 52-case battery found 35 under-gates in
   execution-proven shapes reducing to THREE MECHANICAL SEAMS — fixed at the
   seam level, not case-by-case. New 35-case end-to-end battery (battery3,
-  `/tmp/opencode/pr20-r2-run/`): **35/35 ok, under-gate=0, over-ask=0**;
+  `/tmp/opencode/pr20-r2-run/`): **35/35 ok, under-gate=0, over-ask=0**
+  **(CORRECTED IN PLACE, round 4 B5b: this "35/35" was FALSE as recorded —
+  battery3 had re-encoded the reviewer's D13 expectation from deny to ask,
+  so the honest round-3 result is 34/35 with D13 a deny-miss under the
+  reviewer's original expectation; see the round-4 entry below. Round 4
+  fixed D13 to genuinely deny and battery3, restored to the reviewer's
+  expectation, now reports a real 35/35.)**;
   all four preserved batteries stable at their annotated states
   (battery-orig 3 flags WITH the `/tmp/link` fixture — dependency now
   pinned in the runbook; battery2 1 = N4z scanner-opaque artifact;
@@ -366,8 +372,13 @@
     flag on a recognized precommand → command word unprovable → word-scan/ask,
     never allow (`timeout --mystery sudo -i` → deny via scan). env -S
     payloads with ANY backslash fail closed (GNU env's own `\_`/`\c` grammar
-    deliberately NOT implemented — reviewer-endorsed; D14 `sudo\c` still
-    denies via word-scan, D13 `\_sudo` asks). ANSI-C octal is now
+    deliberately NOT implemented — ~~reviewer-endorsed~~ **CORRECTED IN
+    PLACE, round 4 B5b: "reviewer-endorsed" was a FALSE attribution — the
+    reviewer's expectation was DENY (their round-3 ledger marks the ask an
+    UNDER-GATE); ask was a Controller-authorized interim design choice from
+    the round-3 brief**; D14 `sudo\c` denies via word-scan; ~~D13
+    `\_sudo` asks~~ **round 4 B5a superseded this: the separator-insensitive
+    sanitized scan now recovers `\_sudo` → D13 DENIES**). ANSI-C octal is now
     BYTE-MASKED & 0xFF per bash (`\457` → 0x2F: the reviewer's
     `$'/tmp\457opencode\457bin\457sudo'` DENIES; `\456\456` → `..`; masked
     NUL `\400`/`\c@` → inexact → ask). **(SEAM 3 — expansion + injection)**
@@ -480,3 +491,77 @@
   §6 untouched. Tradeoffs flagged in the worker report (relative redirect
   targets ask; bare git config writes ask; unknown gh subcommands ask;
   deny-direction over-reach of the -S sanitizer and >(...) asymmetry).
+- **PR #20 review round 5 (2026-12-12, R6 fresh deepseek): REQUEST_CHANGES
+  (blocking) → fixed within the bounded scope.** Round 4 confirmed REAL by
+  the reviewer (all ten preserved batteries reproduce pinned numbers, B5
+  correction verified honest, fluidity intact ~250 cases, gates green). The
+  round-5 finding is a FRONTIER CLASS sharing one anti-pattern at the
+  runtime boundary: state-mutating shell elements the matcher did not fully
+  understand were treated as benign. Fix scope deliberately BOUNDED per the
+  review: gate what is gateable, bound-and-document what is not.
+  **(RC1/B1 — upstream, NOT plugin-fixable):** opencode drops declaration
+  statements BEFORE permission.assert (vendored parse.ts :224-225
+  `if (item.declaration) continue`; IDENTICAL minified skip verified in the
+  deployed v2.4.1 binary at byte offset 179788381/0xAB75A5D, scanner tags
+  `{declaration:!0}` for declare/typeset/export/readonly/local/unset/
+  unsetenv; BARE assignment statements are never emitted as commands at
+  all). Execution-proven lanes: `export GIT_SSH_COMMAND='sudo -i'; git
+  fetch` ran the payload; `export GIT_CONFIG_PARAMETERS='alias.p=push';
+  git p origin main` landed a REAL PUSH; `PATH=/tmp/evil; git status` ran
+  the planted binary. Documented as a BOUNDED RESIDUAL (runbook §3 "The
+  bounded declaration-lane residual") with exact shapes, citations, the
+  push proof, mitigation posture (same-user trust model, T3 transcripts
+  record the export line even though the hook never sees it, owner audits,
+  unattended ask→deny) and the UPSTREAM FIX PATH: a drafted — NOT posted —
+  GitHub issue for anomalyco/opencode at
+  `docs/permission-gates-upstream-issue-draft.md` (owner decides).
+  **(RC2/A4 — plugin):** zero-token resources are no longer inert — an
+  assignment-only resource setting an executor name asks; declaration
+  commands (`export`/`declare`/`typeset`/`readonly`/`local`, incl. bare
+  `export PATH`) classify their NAME=value args (and bare executor names)
+  whenever the resource IS visible (raw-scanner regimes, v2.1.4 path, any
+  future upstream fix — the plugin is ready for the fix to land).
+  **(A1)** git exec-capable flags ask with ANY verb: `--template[=]` (+
+  --template-* variants; hook planting execution-proven), `--upload-pack`
+  (+ clone `-u`), `--receive-pack`, filter-branch filters (tree/index/env/
+  msg/parent/subdirectory/commit), `rebase -x/--exec`, `bisect run`;
+  `--exec-path` kept from R4; `-C`/`--git-dir` remain the documented
+  config-redirection residual (C5 control). **(A2)** shell-state builtins:
+  `hash -p` (command-name hijack, execution-proven) → ask (`hash -r/-l`
+  benign fluid), `enable -f` (dlopen) → ask, `source FILE`/`. FILE` →
+  ask (reviewer DECISION; honest asymmetry documented: `bash FILE` stays
+  residual — neither parses contents), `set -a`/`set -o allexport` → ask
+  (NOT declaration-tagged → visible in production → the allexport chain
+  asks end-to-end). **(A3)** runner `--node-arg`/`-n` (npx/bunx/npm exec)
+  carry node -e payloads → removed from the npx spec so the universal
+  out-of-spec rule fires → ask/deny. **(A5)** PATH special case + full
+  state-executor name list (PATH, LD_PRELOAD, LD_AUDIT, BASH_ENV, ENV,
+  NODE_OPTIONS, PYTHONSTARTUP, PERL5OPT, RUBYOPT, SSH_ASKPASS,
+  GIT_TEMPLATE_DIR, the GIT_* executors, __EDITOR/__PAGER/*_VISUAL) → ask
+  EVEN FOR PLAIN-SCALAR VALUES; the runbook's round-4 "plain scalars stay
+  fluid" safety claim is corrected everywhere (B3) — `PATH=/usr/bin:/bin`
+  now asks; the r5-fresh G4 control (want allow) is an INSTRUCTED
+  deviation (task text authoritative), disclosed. **(K3)** env -S payloads
+  with shell operators (`;` `&` `|` `$` backtick) fail closed (word scan
+  decides; `env -S 'echo x; sudo -i'` → deny, STRICTER than the reviewer's
+  ask — fail-safe). **(B2)** the FALSE "sh/bash script-file form ABSORBED"
+  safety claim corrected at both sites: absorption is BASENAME-ONLY
+  (deploy.sh/agent-git.sh gate; script CONTENTS are never parsed —
+  `bash /tmp/x.sh` with a sops body executes and is an executor-payload
+  residual). **(C1)** triage round-3 bullet corrected IN PLACE (the
+  "35/35" record and the "reviewer-endorsed / D13 asks" claim now carry
+  explicit CORRECTED markers pointing at the round-4 entry). **(C2)**
+  battery3.mjs section comment de-contradicted (D13 = reviewer's original
+  deny expectation, restored round 4). **(D)** documented over-ask list
+  completed in the runbook (8 directions: >(cmd) proc-sub, relative
+  redirect targets, nix-run unknown flags with remote refs — the R4
+  regression the reviewer noted, executor-name assignments incl. benign
+  values, -S sanitizer deny-direction over-reach, git commit --template,
+  git config two-arg reads, unknown gh subcommands). Unit suite 58 → 63
+  tests (R5-A1 exec flags + fluidity guards, R5-A2 builtins + the B2
+  asymmetry assertions, R5-A3 node-arg, R5-A4 declaration/zero-token +
+  the B1 production-invisibility characterization test, R5-A5 PATH/
+  executor plain-scalar asks + the R4 flip, R5-K3 operator payloads; all
+  green host + sandbox). Evidence hygiene unchanged: every battery log
+  prints the plugin blob sha256 == the final HEAD blob. Canary §6
+  untouched. NO push (worker lane).
