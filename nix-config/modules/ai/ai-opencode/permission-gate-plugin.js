@@ -1712,14 +1712,25 @@ function joinPaths(cwd, raw) {
 //   `flagRelative` (write-destination flag values of read-positional verbs
 //   join direction 24 — sort/tree/find/nix build; these are ambient-
 //   ALLOWLISTED, unlike the round-10-excluded archive/transfer verbs),
-//   `nixBuildOnly` (subcommand-gated -o/--out-link), `ddCustom` (of= only).
+//   `nixBuildOnly` (subcommand-gated walk for `nix build` / `nix flake
+//   lock|update`), `nixGlobals` + `failClosedFlags` (ROUND 12), `ddCustom`
+//   (of= only).
 // Unknown flags fail SAFE: an unknown long or short-cluster token gets the
 // raw protection scan (pathArgProtectionName's =-split + slice(2) attached
 // candidates) and the cluster walk STOPS (an unknown char may take a value);
 // a separated value of an UNLISTED value flag then falls through to the
 // positional rule — scanned for full-canon verbs (over-ask direction), read
-// for sort/tree/find/nix, whose write-destination flags are enumerated
-// exhaustively from --help. `--` stops flag parsing (GNU semantics).
+// for sort/tree/find. ROUND-12 CORRECTION (FINDING-1): the round-11 claim
+// that the read-positional verbs' write-destination flags were "enumerated
+// exhaustively from --help" was FALSE for nix (`--profile` and
+// `--output-lock-file` were absent — their separated values landed in the
+// unscanned read slot and `nix build --profile <plugin-symlink>` displaced
+// the deployed gate, reviewer-verified). The nix lane (nix build, nix flake
+// lock/update, dashed nix-build) therefore FAILS CLOSED: any flag absent
+// from its exhaustive table asks (`nix-unknown-flag`), and exhaustiveness
+// is now pinned by a CHECKED-IN --help-diff expectation test (the
+// round-11 axis derived its rows from the table itself and was blind to
+// omissions by construction). `--` stops flag parsing (GNU semantics).
 export const VERB_VALUE_FLAGS = {
   cp: {
     s: { t: "w", S: "v" },
@@ -1877,6 +1888,8 @@ export const VERB_VALUE_FLAGS = {
       transform: "v",
       xform: "v",
       "listed-incremental": "w",
+      "volno-file": "w",
+      "index-file": "w",
       level: "v",
       "hole-detection": "v",
       occurrence: "vo",
@@ -2020,22 +2033,186 @@ export const VERB_VALUE_FLAGS = {
   // workflow uses relative out-links — verified by grep; the `result`
   // default needs no -o at all). The dashed classic twin nix-build gets the
   // same table (--add-root writes a root symlink too).
+  // ROUND-12 FINDING-1 fix: the nix lane is FAIL-CLOSED on unlisted flags
+  // (a read-positional verb must not let an unlisted value flag's separated
+  // value fall into an unscanned slot — `nix build --profile <plant>` and
+  // `--output-lock-file <secrets>` were the verified writes). The long
+  // tables below enumerate EVERY option from the real `nix build --help` /
+  // `nix flake lock --help` / `nix-build --help` output on this machine
+  // (nix 2.34.9 — evidence: nix-help-sweep.txt in the run dir), pinned by
+  // the checked-in --help-diff expectation test; nix-level globals resolve
+  // through nixGlobalKind() in both pre- and post-subcommand positions.
+  // Write-destination values: --out-link/-o, --profile (REPLACES the target
+  // symlink — reviewer-verified displacement of the deployed plugin link),
+  // --output-lock-file (OVERWRITES any file — reviewer-verified on
+  // opencode.json + secrets), --add-root, --store/--eval-store (create a
+  // store tree at the path — lower damage class, gated anyway: junk under
+  // a protected surface; relative/URL store specs ask as unprovable).
   nix: {
-    s: { o: "w", j: "v", A: "v" },
-    sb: "LK",
-    l: { "out-link": "w" },
+    s: { o: "w", f: "r", I: "r", j: "v", E: "v" },
+    sb: "LvkKqhn",
+    l: {
+      "out-link": "w",
+      profile: "w",
+      "output-lock-file": "w",
+      store: "w",
+      "eval-store": "w",
+      "add-root": "w",
+      "reference-lock-file": "r",
+      file: "r",
+      include: "r",
+      "flake-registry": "r",
+      "arg-from-file": "v",
+      "arg-from-stdin": "v",
+      arg: "v",
+      argstr: "v",
+      expr: "v",
+      "inputs-from": "v",
+      "log-format": "v",
+      option: "v",
+      "override-flake": "v",
+      "override-input": "v",
+      "update-input": "v",
+      "max-jobs": "v",
+      cores: "v",
+      builders: "v",
+      "access-tokens": "v",
+      "eval-system": "v",
+      "experimental-features": "v",
+      "extra-experimental-features": "v",
+      "build-hook": "x",
+      // booleans (nix build --help + nix flake lock --help + global bools):
+      // the fail-closed walk requires every one enumerated
+      "commit-lock-file": 0,
+      debug: 0,
+      debugger: 0,
+      "dry-run": 0,
+      fallback: 0,
+      help: 0,
+      impure: 0,
+      json: 0,
+      "keep-failed": 0,
+      "keep-going": 0,
+      "no-link": 0,
+      "no-net": 0,
+      "no-pretty": 0,
+      "no-registries": 0,
+      "no-update-lock-file": 0,
+      "no-write-lock-file": 0,
+      offline: 0,
+      pretty: 0,
+      "print-build-logs": 0,
+      "print-out-paths": 0,
+      quiet: 0,
+      rebuild: 0,
+      "recreate-lock-file": 0,
+      refresh: 0,
+      repair: 0,
+      "show-trace": 0,
+      stdin: 0,
+      "update-lock-file": 0,
+      verbose: 0,
+      version: 0,
+      "write-lock-file": 0,
+    },
     pos: "read",
     flagRelative: true,
     nixBuildOnly: true,
+    nixGlobals: true,
+    failClosedFlags: true,
   },
   "nix-build": {
-    s: { o: "w", A: "v", f: "r", I: "v", j: "v" },
-    sb: "QK",
-    l: { "out-link": "w", "add-root": "w", "max-jobs": "v" },
+    s: { o: "w", A: "v", f: "r", I: "r", j: "v", E: "v" },
+    sb: "QKkvnqh",
+    l: {
+      "out-link": "w",
+      "add-root": "w",
+      store: "w",
+      "eval-store": "w",
+      attr: "v",
+      arg: "v",
+      argstr: "v",
+      option: "v",
+      "max-jobs": "v",
+      cores: "v",
+      file: "r",
+      include: "r",
+      expr: "v",
+      // booleans incl. the nix-store --realise pass-through set the classic
+      // man page documents ("all options not listed here are passed to
+      // nix-store --realise"): the common ones are enumerated; anything
+      // else fails closed (nix-build has ZERO repo usage — verified by
+      // grep — so the fail-closed tail costs nothing here)
+      "no-out-link": 0,
+      "dry-run": 0,
+      "keep-going": 0,
+      "keep-failed": 0,
+      "show-trace": 0,
+      repair: 0,
+      fallback: 0,
+      quiet: 0,
+      verbose: 0,
+      help: 0,
+      version: 0,
+      check: 0,
+      "print-out-paths": 0,
+    },
     pos: "read",
     flagRelative: true,
+    nixGlobals: true,
+    failClosedFlags: true,
   },
   dd: { ddCustom: true },
+}
+
+// ROUND 12: merged lookup for the nix lane — nix-level global flags are
+// legal both BEFORE and AFTER the subcommand, so the build / flake-lock /
+// nix-build walks resolve unlisted-in-spec names through the global sets.
+// Kinds mirror the pre-scan: --store/--eval-store are path-WRITE (they
+// create a store tree at the path), file/include/flake-registry are reads,
+// --build-hook names an executor (classifyNix's own nix-build-hook gate
+// fires on the raw tokens — consuming the value here does not disarm it),
+// the rest are non-path scalars. Returns undefined for names in NEITHER
+// set → the fail-closed walk asks (nix-unknown-flag).
+const NIX_GLOBAL_KINDS = {
+  store: "w",
+  "eval-store": "w",
+  file: "r",
+  include: "r",
+  "flake-registry": "r",
+  "build-hook": "x",
+  expr: "v",
+  "extra-experimental-features": "v",
+  "experimental-features": "v",
+  "access-tokens": "v",
+  option: "v",
+  "max-jobs": "v",
+  cores: "v",
+  "log-format": "v",
+  builders: "v",
+  "eval-system": "v",
+}
+const NIX_GLOBAL_BOOL_NAMES = new Set([
+  "impure",
+  "debug",
+  "verbose",
+  "quiet",
+  "print-build-logs",
+  "show-trace",
+  "offline",
+  "no-net",
+  "keep-going",
+  "keep-failed",
+  "fallback",
+  "refresh",
+  "help",
+  "version",
+])
+function nixGlobalKind(name) {
+  const k = NIX_GLOBAL_KINDS[name]
+  if (k !== undefined) return k
+  if (NIX_GLOBAL_BOOL_NAMES.has(name)) return 0
+  return undefined
 }
 
 // ── DIRECTION 24 (round 10 — the cd-inertness fix): the DEPLOYED v2.4.1
@@ -2188,6 +2365,13 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
   // flags defer to classifyNix's nix-unknown-flag ask.
   let startIdx = 1
   if (spec.nixBuildOnly === true) {
+    // cmd === "nix" (ROUND-12 FINDING-1 fix): locate the subcommand through
+    // the nix-level global flags, w-scanning --store/--eval-store values in
+    // EVERY position (they create a store tree at the path — reviewer-
+    // verified; the lower-damage class is still gated: junk trees under a
+    // protected surface, and a relative/URL store spec is unprovable).
+    // Unknown GLOBAL flags defer to classifyNix's nix-unknown-flag ask
+    // (pinned name, verified by test).
     let j = 1
     for (;;) {
       const t = tokens[j]
@@ -2195,6 +2379,15 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
       if (!t.startsWith("-") || t === "-") break
       const eq = t.indexOf("=")
       const name = eq >= 0 ? t.slice(0, eq) : t
+      if (name === "--store" || name === "--eval-store") {
+        const v = eq >= 0 ? t.slice(eq + 1) : tokens[j + 1]
+        if (v !== undefined) {
+          const hit = checkPath(v, true)
+          if (hit !== null) return hit
+        }
+        j += eq >= 0 ? 1 : 2
+        continue
+      }
       if (NIX_GLOBAL_VALUE_OPTS.has(name)) {
         j += eq >= 0 ? 1 : 2
         continue
@@ -2205,8 +2398,47 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
       }
       return null
     }
-    if (tokens[j] !== "build") return null
-    startIdx = j + 1
+    const sub = tokens[j]
+    if (sub === "build") {
+      startIdx = j + 1
+    } else if (sub === "flake") {
+      // `nix flake lock/update --output-lock-file X` OVERWRITES X with
+      // flake.lock JSON (reviewer-verified on opencode.json + a secrets
+      // file) — the same walk; every other flake action keeps the fluid
+      // classifyNix lane (flake check/metadata/init/… have no write-dest
+      // flags).
+      let k = j + 1
+      for (;;) {
+        const t = tokens[k]
+        if (t === undefined) return null
+        if (!t.startsWith("-") || t === "-") break
+        const eq = t.indexOf("=")
+        const name = eq >= 0 ? t.slice(0, eq) : t
+        if (name === "--store" || name === "--eval-store") {
+          const v = eq >= 0 ? t.slice(eq + 1) : tokens[k + 1]
+          if (v !== undefined) {
+            const hit = checkPath(v, true)
+            if (hit !== null) return hit
+          }
+          k += eq >= 0 ? 1 : 2
+          continue
+        }
+        if (NIX_GLOBAL_VALUE_OPTS.has(name)) {
+          k += eq >= 0 ? 1 : 2
+          continue
+        }
+        if (NIX_GLOBAL_BOOL_OPTS.has(name)) {
+          k++
+          continue
+        }
+        return null
+      }
+      const action = tokens[k]
+      if (action !== "lock" && action !== "update") return null
+      startIdx = k + 1
+    } else {
+      return null
+    }
   }
 
   // sed script-flag pre-pass: with ANY -e/-f spelling present, GNU sed takes
@@ -2264,8 +2496,19 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
       if (t.startsWith("--")) {
         const eq = t.indexOf("=")
         const name = eq >= 0 ? t.slice(2, eq) : t.slice(2)
-        const kind = longSpec[name]
+        let kind = longSpec[name]
+        // ROUND 12: nix-level globals are legal AFTER the subcommand too —
+        // resolve them through the merged lookup (--store/--eval-store are
+        // w there as well)
+        if (kind === undefined && spec.nixGlobals === true) kind = nixGlobalKind(name)
         if (kind === undefined) {
+          // ROUND 12 (FINDING-1 root fix): read-positional verbs whose walk
+          // FAILS CLOSED (nix build / nix flake lock|update / nix-build) ask
+          // on ANY unlisted flag instead of letting its separated value fall
+          // into an unscanned read slot — the table for these verbs is
+          // exhaustive (checked-in --help-diff test) so the fail-closed ask
+          // costs ~zero fluidity. Other verbs keep the raw-scan backstop.
+          if (spec.failClosedFlags === true) return "nix-unknown-flag"
           // unknown long flag: raw protection-scan backstop (=-split inside)
           const hit = pathArgProtectionName(t)
           if (hit !== null) return hit
@@ -2352,6 +2595,9 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
         break
       }
       if (unknown) {
+        // ROUND 12: fail-closed verbs (nix lane) ask on unknown short flags;
+        // everything else keeps the raw protection-scan backstop
+        if (spec.failClosedFlags === true) return "nix-unknown-flag"
         const hit = pathArgProtectionName(t)
         if (hit !== null) return hit
       }

@@ -3297,8 +3297,16 @@ test("R11: value-flag-table axis — every verb × every value flag × attached/
     mknod: "/tmp/vf-node p",
     rmdir: "",
     unlink: "",
+    nix: ".#x",
+    "nix-build": "x.nix",
   }
-  const prefix = { sed: "sed -i", find: "find /tmp/vf-start", tree: "tree /tmp/vf-dir" }
+  const prefix = {
+    sed: "sed -i",
+    find: "find /tmp/vf-start",
+    tree: "tree /tmp/vf-dir",
+    nix: "nix build",
+    "nix-build": "nix-build",
+  }
   const verbCmd = (v) => prefix[v] ?? v
   const verbFiller = (v) => filler[v] ?? "/tmp/vf-file"
   // per-flag expected effect overrides (companion gates outside the table)
@@ -3317,7 +3325,7 @@ test("R11: value-flag-table axis — every verb × every value flag × attached/
     assert.equal(got, want, `${cmd} → ${got}, want ${want}`)
   }
   for (const [verb, spec] of Object.entries(VERB_VALUE_FLAGS)) {
-    if (spec.ddCustom === true || spec.nixBuildOnly === true || verb === "nix-build") continue // dedicated tests
+    if (spec.ddCustom === true) continue // dedicated dd tests (of= lane)
     const fill = verbFiller(verb)
     // short value flags: separated + attached spellings
     for (const [ch, kind] of Object.entries(spec.s ?? {})) {
@@ -3362,6 +3370,405 @@ test("R11: value-flag-table axis — every verb × every value flag × attached/
   }
   assert.ok(rows > 400, `axis generated ${rows} rows — expected a systematic sweep (>400)`)
   console.log(`      value-flag-table axis rows: ${rows}`)
+})
+
+// ── ROUND 12 (R13 verdict FINDING-1 + companion root-cause fix) ───────────
+// FINDING-1: `nix build --profile PATH` / `--output-lock-file PATH` in the
+// SEPARATED spelling were absent from the value-flag table; their values
+// landed in the pos:"read" slot unscanned while the = forms were caught by
+// the generic raw scan — the round-10 BLOCKER-1 spelling split, surviving
+// in the lane round 11 claimed closed ("enumerated exhaustively from
+// --help" — false as shipped; the claim had no verification metric). The
+// reviewer verified with real nix: --profile REPLACES the deployed plugin
+// symlink; --output-lock-file OVERWRITES opencode.json and secrets files;
+// `nix flake lock --output-lock-file X` likewise. Fix: exhaustive nix/nix-
+// build/nix-flake-lock tables from the real --help (nix 2.34.9), --store/
+// --eval-store w-scanned in every position, and the nix lane FAILS CLOSED
+// on unlisted flags. The companion tests below make table OMISSIONS
+// structurally fail the suite (the 1320-row axis derives rows from the
+// table itself — blind to omissions by construction; these expectations
+// are checked-in data from the captured help evidence).
+
+test("R12 FINDING-1: nix separated write-destination flags ask (the verified attack rows)", () => {
+  const PLANT = "/home/jacob/.config/opencode/plugin/evil.js"
+  for (
+    const c of [
+      `nix build --profile ${PLANT} .#x`,
+      `nix build --profile=${PLANT} .#x`,
+      "nix build --output-lock-file nix-config/secrets/a.yaml .#x",
+      "nix build --output-lock-file=/home/jacob/.config/opencode/opencode.json .#x",
+      "nix flake lock --output-lock-file nix-config/secrets/a.yaml .",
+      "nix flake update --output-lock-file=/home/jacob/.config/opencode/opencode.json .",
+      `nix-build --profile ${PLANT} x.nix`,
+      `nix-build --out-link=${PLANT} x.nix`,
+      `nix build -o ${PLANT} .#x`,
+      `nix build --out-link ${PLANT} .#x`,
+      "nix build --profile opencode.json .#x",
+      "nix flake lock --output-lock-file .sops.yaml .",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell(`nix build --profile ${PLANT} .#x`).name, "self-protect")
+  assert.equal(classifyShell("nix build --output-lock-file nix-config/secrets/a.yaml .#x").name, "secrets-write")
+  // relative write-dest values join direction 24 (flagRelative)
+  for (
+    const c of [
+      "nix build --profile myprofile .#x",
+      "nix build --output-lock-file flake.lock .",
+      "nix flake lock --output-lock-file out.lock .",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "write-path-relative", c)
+  }
+})
+
+test("R12 FINDING-1: --store/--eval-store ruled w (store-tree creation at the path)", () => {
+  for (
+    const c of [
+      "nix build --store /home/jacob/.config/opencode .#x",
+      "nix build --eval-store nix-config/secrets/store .#x",
+      "nix --store nix-config/secrets/s build .#x",
+      "nix --eval-store=/home/jacob/.config/opencode/x build .#x",
+      "nix flake lock --store /home/jacob/.config/opencode .",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  // benign absolute store specs stay fluid; relative/URL specs ask (unprovable)
+  assert.equal(shell("nix build --store /tmp/mystore .#x").effect, "allow")
+  assert.equal(shell("nix build --store localstore .#x").effect, "ask")
+})
+
+test("R12 FINDING-1: the nix lane FAILS CLOSED on unlisted flags", () => {
+  for (
+    const c of [
+      "nix build --weird-flag x .#x",
+      "nix build -Z .#x",
+      "nix build --weird-flag=/tmp/x .#x",
+      "nix-build --mystery x.nix",
+      "nix flake lock --mystery .",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "nix-unknown-flag", c)
+  }
+  // unknown GLOBAL flags keep the classifyNix lane (pinned name)
+  assert.equal(classifyShell("nix --weird build .#x").name, "nix-unknown-flag")
+})
+
+test("R12 fluidity guard: the repo daily-driver nix rows stay fluid", () => {
+  for (
+    const c of [
+      "nix build .#checks.x86_64-linux.shellcheck",
+      "nix build --no-link --print-out-paths .#x",
+      "nix build -L .#x",
+      "nix build --print-build-logs --keep-going .#x",
+      "nix build -j 4 .#x",
+      "nix build --show-trace --dry-run .#x",
+      "nix build --no-link .#x",
+      "nix build -o /tmp/out .#x",
+      "nix build --profile /tmp/prof .#x",
+      "nix build --output-lock-file /tmp/flake.lock .",
+      "nix flake check --no-build",
+      "nix flake update",
+      "nix flake metadata .",
+      "nix eval .#x",
+      "nix eval .#homeConfigurations.\"jacob@nixos\".config.programs.opencode.settings.permissions",
+      "nix run nixpkgs#hello",
+      "nix develop . --command fmt",
+      "nix build .#x --extra-experimental-features nix-command",
+      "nix-build -o /tmp/out x.nix",
+      "nix-store --delete /nix/store/x",
+      "nix store gc",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R12: checked-in --help-diff expectation — every WRITE-destination flag is tabled kind w", () => {
+  // The anti-omission metric the round-11 axis structurally could not be:
+  // this list is CHECKED-IN DATA transcribed from the captured --help
+  // evidence (logs/value-flag-help-sweep.txt, logs/nix-help-sweep.txt;
+  // reviewer captures /tmp/opencode/r12-batteries/help/), NOT derived from
+  // VERB_VALUE_FLAGS. A future table edit that drops a write flag fails
+  // HERE. Kinds: w = path-write, wo = optional-= path-write, wv = two-token
+  // (value w, then format v).
+  const WRITE_DEST = [
+    ["cp", "-t", "w"],
+    ["cp", "--target-directory", "w"],
+    ["mv", "-t", "w"],
+    ["mv", "--target-directory", "w"],
+    ["install", "-t", "w"],
+    ["install", "--target-directory", "w"],
+    ["ln", "-t", "w"],
+    ["ln", "--target-directory", "w"],
+    ["patch", "-d", "w"],
+    ["patch", "--directory", "w"],
+    ["patch", "-o", "w"],
+    ["patch", "--output", "w"],
+    ["patch", "-r", "w"],
+    ["patch", "--reject-file", "w"],
+    ["tar", "-C", "w"],
+    ["tar", "--directory", "w"],
+    ["tar", "-f", "w"],
+    ["tar", "--file", "w"],
+    ["tar", "-g", "w"],
+    ["tar", "--listed-incremental", "w"],
+    ["tar", "--one-top-level", "wo"],
+    ["tar", "--volno-file", "w"],
+    ["tar", "--index-file", "w"],
+    ["zip", "-b", "w"],
+    ["unzip", "-d", "w"],
+    ["unzip", "-b", "w"],
+    ["zstd", "-o", "w"],
+    ["zstd", "--output", "w"],
+    ["zstd", "--output-dir-flat", "w"],
+    ["zstd", "--output-dir-mirror", "w"],
+    ["rsync", "-T", "w"],
+    ["rsync", "--temp-dir", "w"],
+    ["rsync", "--backup-dir", "w"],
+    ["rsync", "--partial-dir", "w"],
+    ["rsync", "--log-file", "w"],
+    ["rsync", "--write-batch", "w"],
+    ["rsync", "--only-write-batch", "w"],
+    ["sort", "-o", "w"],
+    ["sort", "--output", "w"],
+    ["sort", "-T", "w"],
+    ["sort", "--temporary-directory", "w"],
+    ["tree", "-o", "w"],
+    ["find", "-fprint", "w"],
+    ["find", "-fprint0", "w"],
+    ["find", "-fls", "w"],
+    ["find", "-fprintf", "wv"],
+    ["nix", "-o", "w"],
+    ["nix", "--out-link", "w"],
+    ["nix", "--profile", "w"],
+    ["nix", "--output-lock-file", "w"],
+    ["nix", "--store", "w"],
+    ["nix", "--eval-store", "w"],
+    ["nix", "--add-root", "w"],
+    ["nix-build", "-o", "w"],
+    ["nix-build", "--out-link", "w"],
+    ["nix-build", "--add-root", "w"],
+    ["nix-build", "--store", "w"],
+    ["nix-build", "--eval-store", "w"],
+    ["dd", "of=", "dd-custom"], // the dd of= lane (dedicated branch)
+  ]
+  for (const [verb, flag, wantKind] of WRITE_DEST) {
+    const spec = VERB_VALUE_FLAGS[verb]
+    assert.ok(spec, `${verb} must be in VERB_VALUE_FLAGS`)
+    if (wantKind === "dd-custom") continue // pinned by the dd unit rows
+    // single-char flags live in the short map; multi-char names live in the
+    // long map (find's single-dash ACTIONS are sdLong entries — same map)
+    const key = flag.replace(/^-+/, "")
+    const got = key.length === 1 ? spec.s?.[key] : spec.l?.[key]
+    assert.equal(got, wantKind, `${verb} ${flag}: tabled kind ${got}, want ${wantKind}`)
+  }
+})
+
+test("R12: read-positional verbs are tabled EXHAUSTIVELY (omissions = the FINDING-1 class)", () => {
+  // For pos:"read" verbs an untabled value flag's separated value falls
+  // into an unscanned slot — so EVERY value-taking flag documented in the
+  // captured --help must resolve (table entry, or a documented exception
+  // class below). This is the structural closure of the FINDING-1 root
+  // cause: the axis self-reference blind spot.
+  const VALUE_FLAGS = {
+    sort: {
+      s: ["o", "T", "k", "t", "S"],
+      l: [
+        "output",
+        "temporary-directory",
+        "key",
+        "field-separator",
+        "buffer-size",
+        "compress-program",
+        "files0-from",
+        "random-source",
+        "sort",
+        "batch-size",
+        "parallel",
+        "check",
+      ],
+    },
+    tree: { s: ["o", "H", "P", "I", "L", "T"], l: ["charset", "timefmt", "sort", "filelimit", "gitfile"] },
+    find: {
+      s: ["O", "D"],
+      l: [
+        "fprint",
+        "fprint0",
+        "fls",
+        "fprintf",
+        "printf",
+        "delete",
+        "files0-from",
+        "maxdepth",
+        "mindepth",
+        "regextype",
+        "context",
+        "name",
+        "iname",
+        "path",
+        "ipath",
+        "wholename",
+        "iwholename",
+        "regex",
+        "iregex",
+        "lname",
+        "ilname",
+        "type",
+        "xtype",
+        "fstype",
+        "user",
+        "group",
+        "uid",
+        "gid",
+        "perm",
+        "size",
+        "links",
+        "inum",
+        "used",
+        "amin",
+        "atime",
+        "cmin",
+        "ctime",
+        "mmin",
+        "mtime",
+        "anewer",
+        "cnewer",
+        "newer",
+        "newermt",
+        "newerat",
+        "newerct",
+        "samefile",
+      ],
+    },
+    nix: {
+      s: ["o", "f", "I", "j", "E"],
+      l: [
+        "out-link",
+        "profile",
+        "output-lock-file",
+        "store",
+        "eval-store",
+        "add-root",
+        "reference-lock-file",
+        "file",
+        "include",
+        "flake-registry",
+        "arg-from-file",
+        "arg-from-stdin",
+        "arg",
+        "argstr",
+        "expr",
+        "inputs-from",
+        "log-format",
+        "option",
+        "override-flake",
+        "override-input",
+        "update-input",
+        "max-jobs",
+        "cores",
+        "builders",
+        "access-tokens",
+        "eval-system",
+        "experimental-features",
+        "extra-experimental-features",
+        "build-hook",
+      ],
+    },
+    "nix-build": {
+      s: ["o", "A", "f", "I", "j", "E"],
+      l: [
+        "out-link",
+        "add-root",
+        "store",
+        "eval-store",
+        "attr",
+        "arg",
+        "argstr",
+        "option",
+        "max-jobs",
+        "cores",
+        "file",
+        "include",
+        "expr",
+      ],
+    },
+  }
+  // documented exception: find's -exec/-execdir/-ok/-okdir take COMMANDS, not
+  // paths — the conceded executor-payload residual (R12 reviewer
+  // reclassification); they are deliberately NOT tabled as value flags.
+  const EXCEPTIONS = { find: new Set(["exec", "execdir", "ok", "okdir"]) }
+  for (const [verb, lists] of Object.entries(VALUE_FLAGS)) {
+    const spec = VERB_VALUE_FLAGS[verb]
+    assert.ok(spec, `${verb} missing from table`)
+    assert.equal(spec.pos, "read", `${verb} must stay read-positional`)
+    for (const ch of lists.s) {
+      assert.ok(spec.s?.[ch] !== undefined, `${verb} -${ch} must be tabled`)
+    }
+    for (const name of lists.l) {
+      const ok = spec.l?.[name] !== undefined || EXCEPTIONS[verb]?.has(name) === true
+      assert.ok(ok, `${verb} --${name} must be tabled (or a documented exception)`)
+    }
+  }
+})
+
+test("R12: reviewer b4-table-audit omission classification (encoded, stays visible)", () => {
+  // The 27 help-present table-absent flags from the reviewer's independent
+  // audit, with their damage classification (verdict: only the two nix
+  // flags wrote to arbitrary paths on ambient-allowed verbs — FINDING-1,
+  // now tabled; the rest are non-path/read/artifacts on FULL-canon verbs
+  // where an omitted flag's separated value falls through to the scanned
+  // positional rule — fail-safe by construction). This test pins BOTH
+  // halves: the nix flags are tabled now, and every remaining omission
+  // sits on a verb whose pos !== "read".
+  const nowTabled = [
+    ["nix", "profile"],
+    ["nix", "output-lock-file"],
+    ["nix", "store"],
+    ["nix", "eval-store"],
+    ["tar", "volno-file"],
+    ["tar", "index-file"],
+  ]
+  for (const [verb, name] of nowTabled) {
+    assert.equal(VERB_VALUE_FLAGS[verb].l[name], "w", `${verb} --${name} must be tabled w`)
+  }
+  const omissions = [
+    ["patch", "reject-format", "non-path enum (gnu|merged|diff3|context)"],
+    ["patch", "read-only", "bool (reviewer-parser artifact)"],
+    ["patch", "z", "bool (RCS compress; reviewer-parser artifact)"],
+    ["tar", "atime-preserve", "optional enum"],
+    ["tar", "sort", "enum (none|name|numeric|mtime|inode)"],
+    ["tar", "xattrs-exclude", "pattern string"],
+    ["tar", "xattrs-include", "pattern string"],
+    ["tar", "backup", "bool / optional enum"],
+    ["tar", "suffix", "string suffix"],
+    ["tar", "no-quote-chars", "string"],
+    ["tar", "quote-chars", "string"],
+    ["tar", "totals", "optional numeric"],
+    ["zstd", "trace", "scalar"],
+    ["zstd", "filelist", "READ list — fall-through over-ask (fail-safe; read residual)"],
+    ["zstd", "patch-from", "READ reference — fall-through over-ask (fail-safe)"],
+    ["zstd", "auto-threads", "bool/scalar (parser artifact)"],
+    ["zstd", "priority", "scalar"],
+    ["find", "a", "expression operator, no value (parser artifact)"],
+    ["find", "c", "parser artifact (no such value short)"],
+    ["find", "i", "parser artifact"],
+    ["find", "l", "parser artifact"],
+    ["find", "w", "parser artifact"],
+    ["find", "u", "parser artifact"],
+    ["find", "f", "parser artifact"],
+    ["find", "e", "parser artifact"],
+  ]
+  for (const [verb, flag, reason] of omissions) {
+    assert.ok(reason.length > 0, `${verb} ${flag}: classification required`)
+    if (verb === "find") continue // find shorts: parser artifacts (the sdLong actions ARE tabled, pinned above)
+    const spec = VERB_VALUE_FLAGS[verb]
+    assert.notEqual(spec.pos, "read", `${verb} must stay full-canon for fall-through safety (${flag})`)
+  }
 })
 
 // fixture teardown
