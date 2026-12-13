@@ -1690,6 +1690,14 @@ function joinPaths(cwd, raw) {
 //             token (`sed -i s/a/b/ f` keeps s/a/b/ as the script operand)
 //       "vo"/"wo" long flag with OPTIONAL =value (v / w respectively)
 //       "wv"  two-token value: first w, second v (find -fprintf FILE FMT)
+//       "v2"  TWO-argument non-path flag (nix --option name value, --arg
+//             name expr, --argstr, --arg-from-file, --override-flake,
+//             --override-input; classic nix-build --arg/--argstr/--option)
+//             — BOTH tokens consumed, neither scanned. ROUND 13: arity is
+//             part of the table contract (VALUE_KIND_ARITY + the checked-in
+//             help-derived oracle test) — consuming a 2-arg flag as 1
+//             desyncs the walk; pre-subcommand that HID the subcommand and
+//             skipped the entire scan (FINDING-R13B)
 //       "del" marker (find -delete)
 //   (c) positional-operand semantics via `pos`:
 //       "path" (default) every positional is a path operand (scan +
@@ -2062,16 +2070,24 @@ export const VERB_VALUE_FLAGS = {
       file: "r",
       include: "r",
       "flake-registry": "r",
-      "arg-from-file": "v",
+      // ROUND 13 — ARITY is part of the table contract (FINDING-R13B):
+      // "v2" = two-argument NON-path flag (both tokens consumed, neither
+      // scanned; help metavars: `--option name value`, `--arg name expr`,
+      // `--argstr name string`, `--arg-from-file name path`,
+      // `--override-flake original-ref resolved-ref`, `--override-input
+      // input-path flake-url`). Consuming a 2-arg flag as 1 desyncs the
+      // walk and (pre-subcommand) hides the subcommand entirely. The
+      // --option build-hook executor setting is twin-gated below.
+      "arg-from-file": "v2",
       "arg-from-stdin": "v",
-      arg: "v",
-      argstr: "v",
+      arg: "v2",
+      argstr: "v2",
       expr: "v",
       "inputs-from": "v",
       "log-format": "v",
-      option: "v",
-      "override-flake": "v",
-      "override-input": "v",
+      option: "v2",
+      "override-flake": "v2",
+      "override-input": "v2",
       "update-input": "v",
       "max-jobs": "v",
       cores: "v",
@@ -2130,9 +2146,12 @@ export const VERB_VALUE_FLAGS = {
       store: "w",
       "eval-store": "w",
       attr: "v",
-      arg: "v",
-      argstr: "v",
-      option: "v",
+      // ROUND 13 arity: classic nix-build synopsis `[--arg name value]
+      // [--argstr name value]` + the nix-store --realise pass-through
+      // `--option name value` are all TWO-argument flags
+      arg: "v2",
+      argstr: "v2",
+      option: "v2",
       "max-jobs": "v",
       cores: "v",
       file: "r",
@@ -2165,6 +2184,27 @@ export const VERB_VALUE_FLAGS = {
   dd: { ddCustom: true },
 }
 
+// ROUND 13: EXPLICIT ARITY per value kind — arity is part of the table's
+// contract and is ASSERTABLE (the checked-in --help-derived oracle test
+// compares real-tool arity against VALUE_KIND_ARITY[tableKind] for every
+// entry), not implied by the walk's consume logic. FINDING-R13B lesson:
+// PRESENCE in the table is not correctness — `--option` was tabled (kind
+// v, arity 1) but really takes TWO arguments, and the desynced walk hid
+// the subcommand entirely. vi/vo/wo never consume a separated token
+// ("0|1" = attached/= form only); 0/bool and "del" consume none.
+export const VALUE_KIND_ARITY = {
+  w: 1,
+  r: 1,
+  v: 1,
+  x: 1,
+  v2: 2,
+  wv: 2,
+  vi: "0|1",
+  vo: "0|1",
+  wo: "0|1",
+  del: 0,
+}
+
 // ROUND 12: merged lookup for the nix lane — nix-level global flags are
 // legal both BEFORE and AFTER the subcommand, so the build / flake-lock /
 // nix-build walks resolve unlisted-in-spec names through the global sets.
@@ -2185,7 +2225,7 @@ const NIX_GLOBAL_KINDS = {
   "extra-experimental-features": "v",
   "experimental-features": "v",
   "access-tokens": "v",
-  option: "v",
+  option: "v2",
   "max-jobs": "v",
   cores: "v",
   "log-format": "v",
@@ -2306,6 +2346,19 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
   // sed: only the in-place forms write (-i, -i.bak, --in-place[=…], clusters)
   if (isSed && !tokens.some((t) => /^-[a-zA-Z]*i/.test(t) || /^--in-place(?:$|=)/.test(t))) return null
   if (!isDd && spec === undefined) return null
+  // ROUND 13 (twin closure of the gated --build-hook / NIX_BUILD_HOOK /
+  // NIX_CONFIG executor family — twin-spelling checklist item 8): `nix
+  // --option build-hook <path>` sets the SAME nix.conf executor setting
+  // through the generic two-argument flag. Raw-token pair scan across the
+  // nix family (covers pre-/post-subcommand positions and the classic
+  // nix-build pass-through alike); benign --option settings (substituters,
+  // sandbox, system-features, …) stay fluid — the fluidity row is pinned.
+  if (spec.nixBuildOnly === true || cmd === "nix-build") {
+    for (let k = 1; k < tokens.length; k++) {
+      if (tokens[k] === "--option" && tokens[k + 1] === "build-hook") return "nix-build-hook"
+      if (/^--option=build-hook$/.test(tokens[k])) return "nix-build-hook" // real nix rejects =; fail-safe anyway
+    }
+  }
   // cd-tracking resolution (round 9 B1(b), KEPT GUARDED round 10): on the
   // deployed v2.4.1 runtime the cd resource never arrives (channel split
   // above), so cwd is undefined and direction 24 enforces; where a cd
@@ -2372,6 +2425,15 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
     // protected surface, and a relative/URL store spec is unprovable).
     // Unknown GLOBAL flags defer to classifyNix's nix-unknown-flag ask
     // (pinned name, verified by test).
+    // ROUND-13 CORRECTION (FINDING-R13B): this walk's contract includes
+    // ARITY, not just presence — `--option` takes TWO arguments (real nix
+    // 2.34.9: "flag '--option' requires 2 argument(s)"); consuming it as
+    // one stopped the walk on the setting's VALUE, the subcommand was
+    // never located, and the whole command fell through UNSCANNED (15/15
+    // gated rows flipped to allow, incl. the deploy gate and a deny word).
+    // NIX_GLOBAL_TWO_VALUE_OPTS is consumed ahead of the 1-arg set at all
+    // THREE walk sites (outer pre-walk, flake inner walk, classifyNix);
+    // the checked-in help-derived arity oracle pins the contract.
     let j = 1
     for (;;) {
       const t = tokens[j]
@@ -2386,6 +2448,10 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
           if (hit !== null) return hit
         }
         j += eq >= 0 ? 1 : 2
+        continue
+      }
+      if (NIX_GLOBAL_TWO_VALUE_OPTS.has(name)) {
+        j += eq >= 0 ? 2 : 3
         continue
       }
       if (NIX_GLOBAL_VALUE_OPTS.has(name)) {
@@ -2421,6 +2487,10 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
             if (hit !== null) return hit
           }
           k += eq >= 0 ? 1 : 2
+          continue
+        }
+        if (NIX_GLOBAL_TWO_VALUE_OPTS.has(name)) {
+          k += eq >= 0 ? 2 : 3
           continue
         }
         if (NIX_GLOBAL_VALUE_OPTS.has(name)) {
@@ -2480,6 +2550,13 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
         const hit = checkPath(t, relativeVerbs || flagRelative)
         if (hit !== null) return hit
         pending = "v" // find -fprintf FILE FORMAT: the format is next
+      } else if (kind === "v2") {
+        // ROUND 13: two-argument NON-path flag (nix --option name value,
+        // --arg name expr, …): this token is arg1 (consumed), arm a
+        // one-token skip for arg2 — consuming only ONE token here was
+        // FINDING-R13B: the walk desynced, the subcommand was never
+        // located, and the ENTIRE write/classify scan was skipped.
+        pending = "v"
       }
       // "r"/"v"/"x": consumed, never treated as a path
       continue
@@ -2520,17 +2597,21 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
             const hit = checkPath(v, relativeVerbs || flagRelative)
             if (hit !== null) return hit
           }
+          // ROUND 13: `=`-attached arg1 of a two-argument flag — arg2 is
+          // the NEXT token (real nix rejects --option=…, but the fail-safe
+          // consumption keeps the walk synchronized for any spelling)
+          if (kind === "v2") pending = "v"
           continue // v/vo/x/r: attached value consumed inline
         }
         if (kind === "del") {
           deleteFlag = true
           continue
         }
-        if (kind === "w" || kind === "r" || kind === "v" || kind === "x" || kind === "wv") {
+        if (kind === "w" || kind === "r" || kind === "v" || kind === "x" || kind === "wv" || kind === "v2") {
           pending = kind
           continue
         }
-        continue // vo/wo without = / unknown-kind: boolean
+        continue // vo/wo without = / boolean: no value // vo/wo without = / unknown-kind: boolean
       }
       // single-dash token: sdLong verbs (find/tree) accept multi-char
       // single-dash actions — try the long table first for those
@@ -2587,6 +2668,8 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
             const hit = checkPath(v, relativeVerbs || flagRelative)
             if (hit !== null) return hit
           }
+          // ROUND 13: v2 with attached arg1 — arg2 is still the NEXT token
+          if (kind === "v2") pending = "v"
           // v/r/x attached: consumed inline
           break
         }
@@ -2792,7 +2875,7 @@ function classifyStringPayload(text, vars, depth, prefix, cwd) {
 // REMOTE ref shapes (nixpkgs#, nixos/, github:, gitlab:, sourcehut:,
 // git+https/ssh/git:, http(s):, tarball+, flake:) stay in the documented
 // executor residual (their apps are not ours).
-const NIX_GLOBAL_VALUE_OPTS = new Set([
+export const NIX_GLOBAL_VALUE_OPTS = new Set([
   "-f",
   "--file",
   "-I",
@@ -2813,7 +2896,11 @@ const NIX_GLOBAL_VALUE_OPTS = new Set([
   "--eval-system",
   "--store",
 ])
-const NIX_GLOBAL_BOOL_OPTS = new Set([
+// ROUND-13: --option takes TWO values in real nix (`nix --option name value`,
+// verified 2.34.9: "flag '--option' requires 2 argument(s)"). Consuming it
+// as one desynchronises every global walk below and HIDES the subcommand.
+export const NIX_GLOBAL_TWO_VALUE_OPTS = new Set(["--option"])
+export const NIX_GLOBAL_BOOL_OPTS = new Set([
   "--impure",
   "--debug",
   "--verbose",
@@ -2881,6 +2968,10 @@ function classifyNix(tokens) {
     if (!t.startsWith("-") || t === "-") break
     const eq = t.indexOf("=")
     const name = eq >= 0 ? t.slice(0, eq) : t
+    if (NIX_GLOBAL_TWO_VALUE_OPTS.has(name)) {
+      i += eq >= 0 ? 2 : 3
+      continue
+    }
     if (NIX_GLOBAL_VALUE_OPTS.has(name)) {
       i += eq >= 0 ? 1 : 2
       continue

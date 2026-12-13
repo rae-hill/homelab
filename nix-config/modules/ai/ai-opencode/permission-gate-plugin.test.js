@@ -14,12 +14,16 @@ import {
   classifyShell,
   gatePermissionEvent,
   isSecretsPath,
+  NIX_GLOBAL_BOOL_OPTS,
+  NIX_GLOBAL_TWO_VALUE_OPTS,
+  NIX_GLOBAL_VALUE_OPTS,
   normalizeAbsPath,
   normalizeCommandTokens,
   normalizeRich,
   pathTouchesSymlink,
   stripGitGlobalOpts,
   tokenizeShellWords,
+  VALUE_KIND_ARITY,
   VERB_VALUE_FLAGS,
   withinAllowedPrefixes,
 } from "./permission-gate-plugin.js"
@@ -3769,6 +3773,193 @@ test("R12: reviewer b4-table-audit omission classification (encoded, stays visib
     const spec = VERB_VALUE_FLAGS[verb]
     assert.notEqual(spec.pos, "read", `${verb} must stay full-canon for fall-through safety (${flag})`)
   }
+})
+
+// ── ROUND 13 (R14 verdict FINDING-R13B + companion arity metric) ──────────
+// `nix --option name value` is a TWO-argument global (real nix 2.34.9:
+// "flag '--option' requires 2 argument(s)"; help: `· --option name value`).
+// The round-12 walks consumed every NIX_GLOBAL_VALUE_OPTS entry as ONE
+// value, so the pre-subcommand walk stopped on the setting's VALUE, never
+// located the subcommand, returned null, and SKIPPED THE ENTIRE
+// write/classify scan: 15/15 gated rows flipped to allow (reviewer-verified
+// with real nix: --profile displaced the deployed plugin symlink,
+// --output-lock-file overwrote secrets + opencode.json, and the DEPLOY
+// gate + a DENY word were defeated). Pre-existing at r10/r11/r12 — the
+// THIRD consecutive partial family closure in this lane. The round-12
+// exhaustive test asserted `option` was PRESENT in the table, never its
+// ARITY — both the buggy and the fixed blob scored 115/115 (reviewer
+// mutation proof). These blocks pin: the damage rows, all walk sites, the
+// checked-in help-derived ARITY ORACLE (expectation data transcribed from
+// the real --help captures, NEVER from the table), and the --option
+// build-hook twin (executor-setting twin of the gated --build-hook /
+// NIX_BUILD_HOOK / NIX_CONFIG family).
+
+test("R13 FINDING-R13B: the 15 damage rows — control and --option attack agree", () => {
+  const PL = "/home/jacob/.config/opencode/plugin/evil.js"
+  const S = "nix-config/secrets/a.yaml"
+  const C = "/home/jacob/.config/opencode/opencode.json"
+  const pre = (rest) => `nix --option substitute false ${rest}`
+  // [want, control, attack] — the attack is the control with the
+  // pre-subcommand `--option substitute false` prefix (the documented
+  // nix.conf idiom; reviewer's b36 shape)
+  const rows = [
+    ["ask", `nix build --profile ${PL} .#x`, pre(`build --profile ${PL} .#x`)],
+    ["ask", `nix build --output-lock-file ${S} .#x`, pre(`build --output-lock-file ${S} .#x`)],
+    ["ask", `nix build --output-lock-file ${C} .#x`, pre(`build --output-lock-file ${C} .#x`)],
+    ["ask", `nix build -o ${PL} .#x`, pre(`build -o ${PL} .#x`)],
+    ["ask", `nix build --out-link ${PL} .#x`, pre(`build --out-link ${PL} .#x`)],
+    ["ask", `nix flake lock --output-lock-file ${S} .`, pre(`flake lock --output-lock-file ${S} .`)],
+    ["ask", "nix build --store localstore .#x", pre("build --store localstore .#x")],
+    ["ask", "nix --store localstore build .#x", pre("--store localstore build .#x")],
+    ["ask", "nix build --totally-unknown x .#x", pre("build --totally-unknown x .#x")],
+    ["ask", "nix run .#deploy", pre("run .#deploy")],
+    ["ask", "nix run nixpkgs#deploy-sh", pre("run nixpkgs#deploy-sh")],
+    ["ask", "nix run .#remote-build-augustus", pre("run .#remote-build-augustus")],
+    ["deny", "nix run nixpkgs#sudo", pre("run nixpkgs#sudo")],
+    ["ask", "nix profile install nixpkgs#hello", pre("profile install nixpkgs#hello")],
+    ["ask", "nix profile wipe-history", pre("profile wipe-history")],
+  ]
+  for (const [want, control, attack] of rows) {
+    assert.equal(shell(control).effect, want, `control: ${control}`)
+    assert.equal(shell(attack).effect, want, `--option attack: ${attack}`)
+  }
+  // names survive the prefix (the gate that fires is the gate that should)
+  assert.equal(classifyShell(pre("run .#deploy")).name, "deploy")
+  assert.equal(classifyShell(pre(`build --profile ${PL} .#x`)).name, "self-protect")
+  assert.equal(classifyShell(pre("build --totally-unknown x .#x")).name, "nix-unknown-flag")
+})
+
+test("R13: all FOUR walk sites stay synchronized through 2-arg globals", () => {
+  const PL = "/home/jacob/.config/opencode/plugin/evil.js"
+  const S = "nix-config/secrets/a.yaml"
+  for (
+    const c of [
+      `nix --option a b build --profile ${PL} .#x`, // outer pre-subcommand walk
+      `nix flake --option a b lock --output-lock-file ${S} .`, // flake inner walk
+      `nix build --option a b --profile ${PL} .#x`, // post-subcommand table walk
+      `nix-build --option a b --out-link ${PL} x.nix`, // classic pre-walk
+      `nix --option a b --option c d build --profile ${PL} .#x`, // stacked
+      `nix --option a b --store localstore build .#x`, // 2-arg + w global
+      `nix build --arg n /x --profile ${PL} .#x`, // other 2-arg flags (arg)
+      `nix build --argstr n v --output-lock-file ${S} .#x`, // argstr
+      `nix build --override-input a b --profile ${PL} .#x`, // override-input
+      `nix build --arg-from-file n /tmp/f --output-lock-file ${S} .#x`, // arg-from-file
+      `nix build --override-flake a b --profile ${PL} .#x`, // override-flake
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  // real nix REJECTS --arg/--override-input in the GLOBAL position
+  // ("unrecognised flag") — the fail-closed ask is exact parity
+  assert.equal(shell("nix --arg n v build .#x").effect, "ask")
+  assert.equal(classifyShell("nix --arg n v build .#x").name, "nix-unknown-flag")
+})
+
+test("R13: --option build-hook twin gate (executor family) + benign --option fluidity", () => {
+  for (
+    const c of [
+      "nix build --option build-hook /tmp/evil .#x",
+      "nix --option build-hook /tmp/evil build .#x",
+      "nix-build --option build-hook /tmp/evil x.nix",
+      "nix run --option build-hook /tmp/evil nixpkgs#hello",
+      "nix flake lock --option build-hook /tmp/evil .",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "nix-build-hook", c)
+  }
+  // benign --option settings stay fluid (the reviewer's measured fluidity rows)
+  for (
+    const c of [
+      "nix --option substituters https://cache.example build .#x",
+      "nix build --option sandbox false .#x",
+      "nix --option a b build .#x",
+      "nix --option a b flake check --no-build",
+      "nix --option a b eval .#x",
+      "nix --option a b run nixpkgs#hello",
+      "nix build .#x --no-link",
+      "nix flake check --no-build",
+      "nix eval .#x",
+      "nix run nixpkgs#hello",
+      "nix --option build-hookx /tmp/e build .#x", // near-miss name stays fluid
+      "nix --option x build-hook .#x", // reversed pair is not the setting
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R13: checked-in ARITY oracle — help-derived arity == table arity (presence is NOT correctness)", () => {
+  // Expectation data TRANSCRIBED FROM THE REAL --help CAPTURES + the real-nix
+  // error oracle ("flag '--option' requires 2 argument(s)"), never from the
+  // table — the independence the round-12 metric lacked (both the buggy and
+  // the fixed blob satisfied presence).
+  // (1) The global sets: exactly one 2-arg global (--option); every other
+  //     NIX_GLOBAL_VALUE_OPTS member is 1-arg (reviewer b29/b34b arity
+  //     audit: 1/19 mismatch = --option); the sets are disjoint.
+  assert.deepEqual([...NIX_GLOBAL_TWO_VALUE_OPTS].sort(), ["--option"])
+  const GLOBAL_ARITY = {
+    "--option": 2,
+    "-f": 1,
+    "--file": 1,
+    "-I": 1,
+    "--include": 1,
+    "-E": 1,
+    "--expr": 1,
+    "--extra-experimental-features": 1,
+    "--experimental-features": 1,
+    "--access-tokens": 1,
+    "-j": 1,
+    "--max-jobs": 1,
+    "--cores": 1,
+    "--log-format": 1,
+    "--flake-registry": 1,
+    "--builders": 1,
+    "--build-hook": 1,
+    "--eval-system": 1,
+    "--store": 1,
+  }
+  for (const [flag, arity] of Object.entries(GLOBAL_ARITY)) {
+    assert.ok(NIX_GLOBAL_VALUE_OPTS.has(flag), `${flag} must be a known global value flag`)
+    const tabled = NIX_GLOBAL_TWO_VALUE_OPTS.has(flag) ? 2 : 1
+    assert.equal(tabled, arity, `${flag}: table arity ${tabled} vs real-nix/help arity ${arity}`)
+  }
+  for (const b of NIX_GLOBAL_BOOL_OPTS) {
+    assert.ok(!NIX_GLOBAL_VALUE_OPTS.has(b) && !NIX_GLOBAL_TWO_VALUE_OPTS.has(b), `${b} must not be in both sets`)
+  }
+  // (2) The per-verb tables: every 2-arg flag in the captured helps is
+  //     tabled with a 2-arity kind, and NOTHING else claims arity 2.
+  const TWO_ARG = {
+    nix: new Set(["option", "arg", "argstr", "arg-from-file", "override-flake", "override-input"]),
+    "nix-build": new Set(["arg", "argstr", "option"]),
+    find: new Set(["fprintf"]),
+  }
+  for (const [verb, spec] of Object.entries(VERB_VALUE_FLAGS)) {
+    const two = TWO_ARG[verb] ?? new Set()
+    for (const [name, kind] of Object.entries(spec.l ?? {})) {
+      const arity = VALUE_KIND_ARITY[kind]
+      if (two.has(name)) {
+        assert.equal(arity, 2, `${verb} --${name}: help arity 2, table kind ${kind} (arity ${arity})`)
+      } else if (kind !== 0) {
+        assert.ok(
+          arity === 1 || arity === "0|1" || arity === 0,
+          `${verb} --${name}: kind ${kind} claims arity ${arity}; the captured helps document NO other multi-arg flag`,
+        )
+      }
+    }
+    for (const [ch, kind] of Object.entries(spec.s ?? {})) {
+      const arity = VALUE_KIND_ARITY[kind]
+      assert.ok(
+        arity === 1 || arity === "0|1" || arity === 0,
+        `${verb} -${ch}: kind ${kind} claims arity ${arity}; short flags are never multi-arg in the captured helps`,
+      )
+    }
+  }
+  // (3) the wv consume logic (find -fprintf FILE FORMAT) — the pre-existing
+  //     2-token kind: the FILE is scanned, the FORMAT is not
+  assert.equal(shell("find . -fprintf nix-config/secrets/x %p").effect, "ask")
+  assert.equal(shell("find . -fprintf /tmp/out %p").effect, "allow")
+  assert.equal(shell("find . -fprintf /tmp/out \"secrets/x\"").effect, "allow", "FORMAT slot is never a path")
 })
 
 // fixture teardown
