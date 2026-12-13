@@ -1678,3 +1678,137 @@
     1 = the frozen blob sha (no headerless exceptions — the reviewer's
     own header disclosure does NOT relax our standard). Canary §6
     untouched. NO push (worker lane).
+- **PR #20 review round 16 (2026-12-13, R17 ship-decision:
+  REQUEST_CHANGES / BLOCK on ONE new execution-proven defect —
+  FINDING-R15B CLOSED, the reviewer re-proved the root route live on
+  real nix and confirmed it now asks with `--option sandbox false`
+  still fluid, verified executorGate unconditional-first at :2445,
+  re-derived the E-slot×gate matrix 160/160 independently, and
+  reproduced the mutation table EXACTLY 5/2/6/5/9/6/6/3/2/9 — even
+  disclosing and correcting their own coarser-mutator error; criteria
+  1/2/4/5/7 ALL PASS incl. the table audit — real nix does NOT
+  prefix-abbreviate setting names, so the 5-name set is TOTAL for the
+  argv surface — and the re-freeze ruled "disclosed, honest, no
+  evasion"): fixed — UNSPUN RECORD.** The five-name executor family was
+  gated on the --option/NIX_CONFIG ARGV CHANNEL ONLY — CHANNEL-SHAPED,
+  not CAPABILITY-SHAPED. This is the FIFTH narrow-surface occurrence,
+  and it falsified BOTH absolute claims round 15 added one round
+  earlier ("the root-route sweep is CLOSED with zero allowed routes";
+  "NO root route remains classified as residual") — the sweep
+  enumerated every SPELLING of the flag and never asked what other
+  INPUTS the privileged program reads. **(FINDING-R16A, reviewer
+  LIVE-PROVEN)**: nix also reads the USER conf —
+  `$XDG_CONFIG_HOME/nix/nix.conf`, default `~/.config/nix/nix.conf` —
+  and FORWARDS it to the daemon (the system conf is NOT forwarded: man
+  nix.conf; the reviewer verified the NIX_CONF_DIR lane does not
+  fire). A `post-build-hook` planted in that file runs AS ROOT on ANY
+  ordinary `nix build` — zero --option tokens: uid=0, /etc/shadow
+  readable, fresh derivation, default sandbox; control without the
+  hook clean. BOTH steps were plugin-ALLOWED _AND_ AMBIENT-ALLOWED
+  (cp/mkdir allowlisted, `"nix build *"` allowlisted, edit/write
+  allowRepoEdit `edit *` with only the secrets branch checking) —
+  production exposed, not T3-only. The INVERTED ASYMMETRY hid it:
+  tilde asked (write-path-relative), expansion asked (unprovable), the
+  FULLY-PROVABLE ABSOLUTE spelling ALLOWED; PROTECTED_TREE_ROOTS
+  lacked ~/.config/nix; docs coverage was ZERO (`grep -c "config/nix"
+  docs/permission-gates.md` → 0). Under the PR's own standing rule
+  (root NEVER residual) this was not a de-minimis call; the reviewer
+  rejected both counter-arguments before ruling (bashrc-residual =
+  same-user not root; daemon-trust = the R14A reasoning the PR already
+  rejected).
+  **(Fix — the reviewer-prescribed minimal shape, mirrored on the
+  opencode.json precedent)**: gate the FILE, not just the argv token —
+  `nix-conf-write`: basename `nix.conf` ANYWHERE (direction-22-style
+  fail-safe; covers every XDG root) + the `.config/nix` tree pattern
+  (directory-shaped args, any home), wired into pathArgProtectionName
+  (every write-canon slot + redirect targets), PLUS the edit/write-
+  ACTION twin, PLUS the same file rule inside the round-15 `-c`
+  payload scan — which is what makes the file-level fix close the
+  payload-wrapped planting AUTOMATICALLY (the reviewer's argument for
+  file-level over payload-widening; the broader string residual stays
+  exactly as conceded — bashrc/gitconfig/systemd-user/read payloads
+  preserved, C5a pin untouched). DESIGN CHOICE recorded: basename+
+  pattern predicate over adding ~/.config/nix to PROTECTED_TREE_ROOTS
+  (tree-roots serve the mv-ANCESTOR lane, not the write predicate).
+  GATE THE PLANTING, NOT THE TRIGGER: G4 `nix build .#x` STAYS ALLOW
+  by design. G-battery reproduced: G1 (absolute cp) + G2 (edit/write)
+  now ask, G3 (tilde) still asks, G4 stays allow.
+  **(Capability-shaped sweep, duty 2 — so "no root route remains" is
+  FINALLY enumerated, not argv-shaped)**: every nix conf lane ruled —
+  user conf GATED (this fix); system conf /etc/nix/nix.conf root-owned
+  EACCES (touch-probe evidence) AND not daemon-forwarded (man);
+  NIX_USER_CONF_FILES/NIX_CONF_DIR/XDG_CONFIG_HOME/NIX_CONFIG env
+  lanes already env-canon gated (pinned); flake-registry =
+  resolution-swap same-user residual. Every OTHER privileged-config
+  candidate on the host ruled with evidence: sudoers/polkit/pam/ssh/
+  cron/etc-nix root-owned or read-only-fs (touch probes; /etc/
+  systemd/system is a symlink into the RO store); user systemd units/
+  crontab/gitconfig/bashrc/ssh-config same-user (NOT privilege); no
+  docker.sock; the rootful podman.sock (rootless=false, jacob ∈ podman)
+  and wheel+password-sudo recorded as STATIC OWNER-GRANTED capabilities
+  — group memberships, not plantable config files, ambient-ask outside
+  T3 (podman is not allowlisted). DOCTRINE adopted (reviewer quote):
+  channel-shaped sweeps certify a spelling; capability-shaped sweeps
+  certify the effect.
+  **(R16B — MINOR, doc-only per the ruling)**: edit/write on
+  ~/.config/opencode/plugin/*.js + opencode.json allows (the edit
+  branch gates only isSecretsPath pre-fix; nix.conf joins it now).
+  Ruled inside the CONCEDED same-user SELF-TAMPER BOUND (mistake-
+  filter, not a control) — ONE SENTENCE added to the bound's vector
+  list naming the structured edit/write lane, with the distinction
+  recorded: the nix.conf twin IS code because root-class; the
+  plugin-dir twin stays doc because same-user-class. Behavior pinned
+  by test so the boundary cannot drift silently.
+  **(Acceptance at blob 4bb5bbec…)**: tests 131 → 136 (asymmetry
+  table incl. dd of=/tee/sed -i/ln -sf/redirect twins, XDG variants,
+  bare-relative cd idiom, G1-G4, env-channel pins, payload closure +
+  preserved-residual pins, benign controls — other ~/.config trees,
+  nixpkgs near-misses, READS — and the R16B doc-only boundary pin);
+  probe16 48/48; LIVE-ROOT methodology reproduced SANDBOXED
+  (XDG_CONFIG_HOME under /tmp/opencode, benign id-hook: uid=0(root)
+  fires, control never fires, real ~/.config/nix never created, no
+  sudo, zero real-system writes). Reviewer batteries reproduce:
+  FINDING battery — the only OPEN rows are the step-2 TRIGGERS (the
+  prescribed design); precise asymmetry table 12/12 ask; spellings
+  19/20 (the 1 allow = the single-resource PIPE artifact — parse.ts
+  splits pipelines into per-segment resources; the segmented shape
+  asks; same pre-existing artifact class as secrets); falsify —
+  payload plantings closed, bashrc/gitconfig/systemd/shadow-read
+  payloads preserved; rootroute-sweep 39 rows 1 FLAG = want-column
+  artifact (non-fleet `ssh-ng://x` — their own section F registers the
+  identical shape allow); rootroute-independent's 2 FAILs = the
+  reviewer's OWN disclosed wrong expectations; placement-rederive
+  160/160; legacy rv15 batteries all stable (redundancy 0 allowed
+  routes, nixstore 20/20, suites 122/122 ×2). prod-fidelity 142 →
+  154 rows 0 fail (incl. captured edit/write ACTION events);
+  twin-audit 668 → 682 rows 0 fail (VF151-VF164); symfix stays 23.
+  MUTATION PROOFS: emptying the basename set / the tree pattern / the
+  edit twin / the payload rule each breaks EXACTLY the named R16 test
+  (1 fail each); all ten carried mutations rebuilt at the new blob
+  (hoist 5, eqform 2, entries 6/5/9/6/6, arity 2/3/10 — mut13c 9→10
+  INSTRUCTED: the coarse v2→v replaceAll also degrades install's
+  table entry and the new install row is arity-sensitive). FLUIDITY
+  pins ALL byte-identical (77/80+3, 48/50+2, overask 0/20, C5a
+  preserved) — zero measured cost. Pin sweep vs round 15:
+  **194/197 byte-identical (normalized) + exactly the 3 instructed
+  growths**. Registry: direction 33 added (nix-conf-write with its
+  registered fail-safe cost — /tmp/nix.conf asks), sequential +
+  honest; docs coverage of "config/nix" goes 0 → class-table row +
+  direction 33 + §3 postscripts + residual-registry scoping; the
+  round-15 absolutes are REWRITTEN in place as scoped claims with the
+  falsification recorded (channel-vs-capability framing in the
+  THREAT-MODEL NOTE). Deviation register round-16 block carries the
+  reviewer's own disclosures (two wrong expectations, coarser-mutator
+  arity count, TWO gate rc errors — the same pipe-masked-`$?` trap
+  this cycle hit and disclosed in round 15; their precision discipline
+  recorded as the standard). Five gates green WITH REAL RC (never
+  pipe-masked; the round-15 lesson applied — formatting caught the
+  test-file reflow BEFORE the freeze this time, no plugin re-freeze
+  needed; a first LONG variant of the AGENTS.md canon insertion
+  triggered the KNOWN dprint markdown-mangling on the adjacent
+  paragraph tail — caught by the formatting gate pre-commit, resolved
+  by condensing the insertion so the committed prose stays clean; no
+  evidence affected).
+  permissions JSON identical to BOTH baselines; INERT. 239 formal
+  logs, EVERY line 1 = the frozen blob sha (zero headerless).
+  Canary §6 untouched. NO push (worker lane).

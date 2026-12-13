@@ -373,7 +373,14 @@ VERBS below a spec early return, so `nix-store --realise <drv> --option post-bui
 runs FIRST, UNCONDITIONALLY, for EVERY verb (tabled/spec-less/unknown), pinned by a
 STRUCTURAL placement test (a synthetic verb carrying ANY cross-cutting gate's trigger must
 hit it), and a pair-only scan closes the quoted `-c` payload form (`bash -c '<root route>'`)
-while the broader string-payload residual stays exactly as conceded — NO root route remains
+while the broader string-payload residual stays exactly as conceded; round 16
+FINDING-R16A: that sweep was ARGV-SHAPED — nix also reads and FORWARDS the USER conf
+(`~/.config/nix/nix.conf`, XDG_CONFIG_HOME), so a hook PLANTED IN THE FILE ran as ROOT on
+any ambient-allowed `nix build` (live-proven; absolute spelling allowed while tilde asked —
+inverted asymmetry); fixed at the FILE level: `nix-conf-write` (direction 33) gates any
+write-canon/redirect/edit-write/payload targeting basename `nix.conf` or the `.config/nix`
+tree — gate the PLANTING, the trigger stays fluid; doctrine: CAPABILITY-shaped sweeps
+(every input a privileged program reads), not channel-shaped — NO root route remains
 classified as residual); `find … -delete` asks unless every start point is absolute +
 sanctioned +
 non-protected/non-ancestor (`find-delete`); `mv` of a protected-tree ANCESTOR asks
@@ -397,7 +404,7 @@ word OR decision-carrying argument (`$CMD`, `${x:-…}`, `{a,b}`, `git $A`, `ssh
 `git fetch ssh://$H/x` (round 9: remote-verb URL/refspec expansions — `git-unprovable-remote`),
 `nixos-rebuild $V` — never allow; `eval` and `-c`-style string payloads are word-scanned +
 re-classified); **DENY**: `sops`, `sudo`/`sudoedit`/`pkexec`/`doas` (never downgraded —
-detection covers every single-command spelling probed by FIFTEEN review-battery rounds —
+detection covers every single-command spelling probed by SIXTEEN review-battery rounds —
 **bounded by the documented residual set, not unlimited**: quotes/escapes/byte-exact ANSI-C,
 the full precommand family incl. package runners with COMPLETE flag specs, clusters and
 `env -S` payload splicing — out-of-spec flags and GNU-escape payloads fail closed (the
