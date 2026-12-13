@@ -1132,7 +1132,7 @@ export const SHELL_ASK_CLASSES = [
   {
     name: "host-rebuild",
     re:
-      /^nixos-rebuild\s+(?:\S+\s+)*(?:switch|test|boot)(?:\s|$)|^darwin-rebuild(?:\s|$)|^home-manager\s+(?:\S+\s+)*(?:switch|activate)(?:\s|$)|^sd-switch(?:\s|$)|^hm\s+(?:\S+\s+)*switch(?:\s|$)/,
+      /^nixos-rebuild\s+(?:\S+\s+)*(?:switch|test|boot|--rollback)(?:\s|$)|^darwin-rebuild(?:\s|$)|^home-manager\s+(?:\S+\s+)*(?:switch|activate|rollback|--switch)(?:\s|$)|^sd-switch(?:\s|$)|^hm\s+(?:\S+\s+)*(?:switch|rollback)(?:\s|$)/,
   },
   { name: "remote-build", re: /^remote-build-[\w.-]+(?:\s|$)/ },
   // npm registry publish lane (round 3 seam 3e — documented deploy-class at
@@ -1192,7 +1192,9 @@ function remoteSpecIsFleetHost(token) {
 //  2. scp-style `[user@]host:path` tokens — only in tools whose argument
 //     syntax gives them remote semantics (git, nix-copy-closure; the
 //     ssh/scp/rsync/sftp branches keep their own fleet names).
-//  3. systemd remote tools (-H/--host/--machine select the TARGET machine)
+//  3. systemd remote tools (-H/--host/--machine select the TARGET machine;
+//     round 9 grew the set to 14 — loginctl + systemd-cgls were the R10
+//     named "doctrine gap for a future round"; this IS that round)
 //     and a bare fleet host after nix-copy-closure --to/--from.
 // JUDGMENT (documented): curl/wget to fleet hosts are NOT gated — HTTP(S)
 // APIs are service-layer authenticated (Kanidm/step-ca/Technitium require
@@ -1221,11 +1223,13 @@ const SYSTEMD_REMOTE_TOOLS = new Set([
   "hostnamectl",
   "journalctl",
   "localectl",
+  "loginctl",
   "machinectl",
   "networkctl",
   "resolvectl",
   "systemctl",
   "systemd-analyze",
+  "systemd-cgls",
   "systemd-run",
   "timedatectl",
 ])
@@ -1548,9 +1552,23 @@ export const SECRETS_PATH_PATTERNS = [
   /(?:^|\/)\.config\/sops[^/\s]*(?:$|\/)/,
 ]
 
+// ROUND 9 B1(a) — SEGMENT-ROBUST matching: the write-verb lane has NO cwd
+// in the event, so an agent with workdir=nix-config/modules/x typing the
+// ORDINARY IDIOM `cp /tmp/f secrets/nixos.yaml` produced a relative token
+// the literal `nix-config/` prefix pattern could not see (while the rm and
+// redirect lanes asked on the same spelling — a half-closed family).
+// Rule: a path segment EXACTLY equal to "secrets" anywhere in the target
+// (any prefix or none) matches the secrets class. Accepted over-ask: a
+// non-sensitive directory literally named "secrets" (none in this repo —
+// every */secrets/ dir is genuine sops material; correct-by-construction
+// here, registered direction 21).
+function hasSecretsSegment(raw) {
+  return raw.split("/").some((seg) => seg === "secrets")
+}
+
 export function isSecretsPath(resource) {
   const r = norm(resource)
-  return SECRETS_PATH_PATTERNS.some((re) => re.test(r))
+  return hasSecretsSegment(r) || SECRETS_PATH_PATTERNS.some((re) => re.test(r))
 }
 
 // ── SELF-PROTECT (round 8 B4): the gate's own enforcement surface.
@@ -1565,19 +1583,54 @@ export function isSecretsPath(resource) {
 // and immutable — a confused cp onto them fails EACCES (documented backstop).
 const SELF_PROTECT_PATH_PATTERNS = [/(?:^|\/)\.config\/opencode(?:$|\/)/]
 
+// ROUND 9 B1(a): basename matching — the deployed surface has exactly two
+// canonical filenames; a write-verb argument whose BASENAME is either one
+// asks regardless of leading prefix (the relative-cwd idiom:
+// `cp /tmp/x opencode.json` with workdir=~/.config/opencode, and
+// `ln -sf /tmp/evil.js homelab-permission-gate.js` with workdir=plugin/).
+// Registered over-ask direction 22: these names are unique enough that a
+// same-named file elsewhere is fail-safe to ask on.
+const SELF_PROTECT_BASENAMES = new Set(["opencode.json", "homelab-permission-gate.js"])
+
 export function isSelfProtectPath(resource) {
   const r = norm(resource)
-  return SELF_PROTECT_PATH_PATTERNS.some((re) => re.test(r))
+  if (SELF_PROTECT_PATH_PATTERNS.some((re) => re.test(r))) return true
+  const base = r.slice(r.lastIndexOf("/") + 1)
+  return SELF_PROTECT_BASENAMES.has(base)
 }
 
 // A path argument hits the secrets globs (bare-directory forms included via
-// the trailing-slash variant) or the self-protect surface. Returns the class
-// name ("secrets-write" / "self-protect") or null.
+// the trailing-slash variant) or the self-protect surface. Flag-ATTACHED
+// values (`--directory=secrets`, `of=…`) are split at the first `=` and
+// matched too — the same separated/attached twin discipline as every flag
+// class.
 function pathArgProtectionName(raw) {
-  const t = raw.endsWith("/") ? raw : `${raw}/`
-  if (isSecretsPath(raw) || isSecretsPath(t)) return "secrets-write"
-  if (isSelfProtectPath(raw)) return "self-protect"
+  const candidates = [raw, raw.endsWith("/") ? raw : `${raw}/`]
+  const eq = raw.indexOf("=")
+  if (raw.startsWith("-") && eq > 0) candidates.push(raw.slice(eq + 1))
+  for (const c of candidates) {
+    if (isSecretsPath(c)) return "secrets-write"
+    if (isSelfProtectPath(c)) return "self-protect"
+  }
   return null
+}
+
+// Lexical path join for cd-tracking (round 9 B1(b)): resolve `raw` (which
+// may be relative) against the tracked cwd WITHOUT filesystem access —
+// `.`/`..`/duplicate slashes resolved lexically, mirroring the rm
+// containment discipline. Absolute/~ targets replace the cwd; an unknown
+// cwd stays unknown (segment matching still covers bare-relative forms).
+function joinPaths(cwd, raw) {
+  if (raw.startsWith("/") || raw.startsWith("~")) return raw
+  if (cwd === undefined) return raw
+  const parts = cwd.split("/")
+  for (const seg of raw.split("/")) {
+    if (seg === "" || seg === ".") continue
+    if (seg === "..") {
+      if (parts.length > 1) parts.pop()
+    } else parts.push(seg)
+  }
+  return parts.join("/") || "/"
 }
 
 // Round 8 B3+B4: TOTAL secrets write protection + self-protect, as a
@@ -1614,12 +1667,18 @@ const WRITE_PATH_VERBS = new Set([
   "bzip2",
   "xz",
 ])
-function protectedPathWriteCheck(cmd, tokens) {
+function protectedPathWriteCheck(cmd, tokens, cwd) {
+  // cd-tracking resolution (round 9 B1(b)): a `cd <dir>` earlier in the
+  // SAME event resolves later relative path arguments — belt-and-braces
+  // with the segment-robust matcher (segments catch bare-relative forms;
+  // cd resolution catches prefix-composed forms like
+  // `cd nix-config/modules/x/secrets; cp /tmp/f nixos.yaml`).
+  const resolve = (t) => (cwd === undefined ? t : joinPaths(cwd, t))
   // dd: only the of= destination writes
   if (cmd === "dd") {
     for (const t of tokens) {
       if (/^of=/.test(t)) {
-        const hit = pathArgProtectionName(t.slice(3))
+        const hit = pathArgProtectionName(resolve(t.slice(3)))
         if (hit !== null) return hit
       }
     }
@@ -1631,7 +1690,7 @@ function protectedPathWriteCheck(cmd, tokens) {
     if (!inplace) return null
     for (let i = 1; i < tokens.length; i++) {
       if (tokens[i].startsWith("-")) continue
-      const hit = pathArgProtectionName(tokens[i])
+      const hit = pathArgProtectionName(resolve(tokens[i]))
       if (hit !== null) return hit
     }
     return null
@@ -1640,7 +1699,7 @@ function protectedPathWriteCheck(cmd, tokens) {
   // every path argument (attached flag forms like -C/path included): the
   // destination semantics differ per verb, so scan them ALL — fail-safe.
   for (let i = 1; i < tokens.length; i++) {
-    const hit = pathArgProtectionName(tokens[i])
+    const hit = pathArgProtectionName(resolve(tokens[i]))
     if (hit !== null) return hit
   }
   return null
@@ -1698,7 +1757,7 @@ function collectWriteTargets(n) {
 // route), RSYNC_RSH (RAN as the transport), NIX_SSHOPTS (ProxyCommand
 // fired), LESSOPEN/LESSCLOSE (pipe-form RAN).
 const EXECUTOR_ASSIGNMENT_RE =
-  /^(?:PATH|LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|BASH_ENV|ENV|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|TCLLIBPATH|SSH_ASKPASS|SSH_AUTH_SOCK|SSH_CONFIG|SSH_CONFIG_HOME|SUDO_ASKPASS|GPG_AGENT_INFO|OPENER|HOME|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|CDPATH|PROMPT_COMMAND|SHELL|MANOPT|LESSOPEN|LESSCLOSE|JAVA_HOME|GOROOT|RSYNC_PATH|SVN_SSH|NIX_REMOTE|NIX_SSHOPTS|NIX_BUILD_HOOK|NIX_CONF_DIR|NIX_USER_CONF_FILES|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|ALLOW_PROTOCOL|PROTOCOL_FROM_USER|CONFIG[0-9A-Z_]*)|CC|CXX|LD|FC|PC|AR|AS|NM|RANLIB|STRIP|OBJCOPY|OBJDUMP|READELF|(?:[A-Za-z0-9_]+_)?(?:CC|CXX|LD|RUSTC|LINKER)|(?:[A-Za-z0-9_]+)?(?:EDITOR|PAGER|VISUAL|BROWSER|RSH)|(?:npm_config|NPM_CONFIG)[A-Za-z0-9_]*)$/
+  /^(?:PATH|LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|BASH_ENV|ENV|NODE_OPTIONS|NODE_PATH|PYTHONSTARTUP|PYTHONHOME|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|TCLLIBPATH|MAKEFILES|GOFLAGS|GCONV_PATH|TAR_OPTIONS|RUSTFLAGS|SSH_ASKPASS|SSH_AUTH_SOCK|SSH_CONFIG|SSH_CONFIG_HOME|SUDO_ASKPASS|GPG_AGENT_INFO|OPENER|HOME|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|CDPATH|PROMPT_COMMAND|SHELL|MANOPT|LESSOPEN|LESSCLOSE|JAVA_HOME|GOROOT|RSYNC_PATH|SVN_SSH|NIX_REMOTE|NIX_SSHOPTS|NIX_BUILD_HOOK|NIX_CONF_DIR|NIX_USER_CONF_FILES|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|ALLOW_PROTOCOL|PROTOCOL_FROM_USER|CONFIG[0-9A-Z_]*)|CC|CXX|LD|FC|PC|AR|AS|NM|RANLIB|STRIP|OBJCOPY|OBJDUMP|READELF|(?:[A-Za-z0-9_]+_)?(?:CC|CXX|LD|RUSTC|LINKER)|(?:[A-Za-z0-9_]+)?(?:EDITOR|PAGER|VISUAL|BROWSER|RSH)|(?:npm_config|NPM_CONFIG)[A-Za-z0-9_]*)$/
 const UNPROVABLE_ASSIGNMENT_VALUE_RE = /[\s$`\\]|^~/
 
 function classifyAssignments(assignments) {
@@ -1726,7 +1785,7 @@ function classifyDeclarationNames(tokens) {
 // (eval, npx -c/--call, npm exec -c): deny/gated whole-word scan first, ASK
 // on any expansion, else re-classify the literal payload as a command.
 // Bounded recursion via depth.
-function classifyStringPayload(text, vars, depth, prefix) {
+function classifyStringPayload(text, vars, depth, prefix, cwd) {
   const t = norm(text)
   if (t === "") return null
   const d = DENY_WORD_RE.exec(t)
@@ -1734,7 +1793,7 @@ function classifyStringPayload(text, vars, depth, prefix) {
   if (GATED_WORD_RE.test(t)) return { kind: "ask", name: `${prefix}-gated` }
   if (HAS_EXPANSION_RE.test(t)) return { kind: "ask", name: `${prefix}-unprovable` }
   if (depth >= 3) return { kind: "ask", name: `${prefix}-depth` }
-  return classifyShell(t, vars, depth + 1)
+  return classifyShell(t, vars, depth + 1, cwd)
 }
 
 // ── nix (round 4 B1): ref-spelling bypass closed ───────────────────────────
@@ -1813,6 +1872,12 @@ const NIX_RUN_BOOL_OPTS = new Set([
 const NIX_REMOTE_REF_RE =
   /^(?:nixpkgs(?:$|\/)|nixos(?:$|\/)|flake:|github:|gitlab:|sourcehut:|git\+(?:https|ssh|git):|https?:|tarball\+)/
 
+// nix profile MUTATION verbs (round 8 N7 + round 9 B2): `install` is the
+// deprecated alias, `add` the current documented form (nix 2.34+);
+// rollback/wipe-history destroy restore points. Reads (list/history/diff)
+// stay fluid.
+const NIX_PROFILE_MUTATIONS = new Set(["install", "add", "remove", "upgrade", "rollback", "wipe-history"])
+
 function classifyNix(tokens) {
   // --build-hook NAMES the executor program nix runs for remote builds
   // (round 8 B1: `nix build --build-hook /tmp/evil` was fluid) — ask
@@ -1841,13 +1906,24 @@ function classifyNix(tokens) {
     return { kind: "ask", name: "nix-unknown-flag" }
   }
   if (tokens[i] !== "run") {
-    // `nix profile install/remove/upgrade` persistently mutates the user
-    // profile (round 8 N7 doctrine row: installs a package into the
-    // environment every later command sees) → ask; list/diff stay fluid.
-    // build/develop/shell/flake/eval/copy/store… remain fluid here (develop
-    // -c: documented residual; fleet URLs are caught by the cross-cut).
-    if (tokens[i] === "profile" && ["install", "remove", "upgrade"].includes(tokens[i + 1])) {
-      return { kind: "ask", name: "nix-profile-write" }
+    // `nix profile <mutation>` persistently mutates the user profile
+    // (round 8 N7 + round 9 B2: `install` is the DEPRECATED alias — `add`
+    // is the current documented form in nix 2.34+, and rollback/
+    // wipe-history destroy restore points; copy-paste from the nix docs
+    // hit the ungated side at round 8). Reads (list/history/diff) fluid.
+    // build/develop/shell/flake/eval/copy/store… remain fluid here
+    // (develop -c: documented residual; fleet URLs are caught by the
+    // cross-cut).
+    if (tokens[i] === "profile") {
+      // skip subcommand-level flags (`--profile <path>`, `--store …`) — the
+      // verb may not be adjacent (round-9 probe O7: `nix profile --profile
+      // /tmp/p add …` slipped the adjacency check). Fail-safe scan: ANY
+      // non-flag token matching a mutation verb asks.
+      for (let k = i + 1; k < tokens.length; k++) {
+        if (tokens[k].startsWith("-")) continue
+        if (NIX_PROFILE_MUTATIONS.has(tokens[k])) return { kind: "ask", name: "nix-profile-write" }
+      }
+      return null
     }
     return null
   }
@@ -1907,7 +1983,7 @@ const RUNNER_SUBCOMMANDS = new Map([
 ])
 const RUNNER_VALUE_FLAGS = new Set(["-c", "--call", "-p", "--package", "-w", "--workspace"])
 
-function classifyRunnerPayload(tokens, vars, depth) {
+function classifyRunnerPayload(tokens, vars, depth, cwd) {
   let payload = tokens
   for (;;) {
     const t = payload[0]
@@ -1922,7 +1998,7 @@ function classifyRunnerPayload(tokens, vars, depth) {
       if (name === "-c" || name === "--call") {
         const str = eq >= 0 ? t.slice(eq + 1) : payload[1]
         if (str === undefined) return { kind: "ask", name: "runner-payload-unprovable" }
-        return classifyStringPayload(str, vars, depth, "runner-payload")
+        return classifyStringPayload(str, vars, depth, "runner-payload", cwd)
       }
       if (RUNNER_VALUE_FLAGS.has(name)) {
         payload = payload.slice(eq >= 0 ? 1 : 2)
@@ -1935,7 +2011,7 @@ function classifyRunnerPayload(tokens, vars, depth) {
   }
   if (payload.length === 0) return null
   if (depth >= 3) return { kind: "ask", name: "runner-depth" }
-  return classifyShell(payload.join(" "), vars, depth + 1)
+  return classifyShell(payload.join(" "), vars, depth + 1, cwd)
 }
 
 // Known git SUBCOMMANDS whose dashed-builtin spelling (git-<name>) classifies
@@ -2038,6 +2114,11 @@ const GIT_SERVER_PLUMBING = new Set([
   "upload-pack",
 ])
 
+// Remote-touching git verbs (round 9 B1c): their URL/refspec argument
+// positions are decision-carrying — an unprovable expansion there rides
+// the `git fetch *` allowlist rule under T3 (`git fetch ssh://$H/x`).
+const GIT_REMOTE_VERBS = new Set(["fetch", "pull", "clone", "ls-remote", "remote"])
+
 // git branch classifier inputs: dashed builtins are rewritten to their spaced
 // equivalent WITHOUT mutating n.tokens (the ops/exacts arrays must stay
 // aligned for the redirect scan that runs after classifyCommand).
@@ -2051,7 +2132,7 @@ function gitDashedFallback(dashedGitSub) {
 // Classify the COMMAND itself (no redirect-target generalization).
 // `vars` (optional): assignment map harvested across the event's resources,
 // used to resolve a bare `$NAME`/`${NAME}` command word.
-export function classifyCommand(n, vars, depth) {
+export function classifyCommand(n, vars, depth, cwd) {
   let cmd = n.tokens[0]
   let understood = n.understood
 
@@ -2176,13 +2257,13 @@ export function classifyCommand(n, vars, depth) {
     // The portable scanner SCANS eval (verified) — handle it here via the
     // string-payload classifier (deny/gated word scan, expansion → ask,
     // literal payload re-classified, bounded recursion).
-    return classifyStringPayload(n.tokens.slice(1).join(" "), vars, depth, "eval-payload")
+    return classifyStringPayload(n.tokens.slice(1).join(" "), vars, depth, "eval-payload", cwd)
   }
 
   if (RUNNER_SUBCOMMANDS.get(cmd)?.has(n.tokens[1])) {
     // npm exec/x, yarn dlx/exec, pnpm dlx/exec/x, bun x — payload position is
     // a command (round 4 B2)
-    return classifyRunnerPayload(n.tokens.slice(2), vars, depth)
+    return classifyRunnerPayload(n.tokens.slice(2), vars, depth, cwd)
   }
 
   // FLEET-DESTINATION CROSS-CUT (round 8 B1): fleet reach is about the
@@ -2197,8 +2278,25 @@ export function classifyCommand(n, vars, depth) {
   // SECRETS / SELF-PROTECT WRITE CROSS-CUT (round 8 B3+B4): the write-verb
   // canon with a protected path argument asks (total secrets write
   // protection; the gate protects its own enforcement surface).
-  const protectedHit = protectedPathWriteCheck(cmd, n.tokens)
+  const protectedHit = protectedPathWriteCheck(cmd, n.tokens, cwd)
   if (protectedHit !== null) return { kind: "ask", name: protectedHit }
+
+  // Write-canon verbs with EXEC flags (round 9 D3 — the exec-flag axis of
+  // the write canon): tar --to-command/--checkpoint-action[=exec=…]/
+  // --use-compress-program/-I and zip --unzip-command run a program per
+  // archive member (or as the compressor) → ask regardless of paths
+  // (adversarial-construction class in the R10 battery; gated because
+  // cheap, and named in the runbook).
+  if (cmd === "tar" || cmd === "zip") {
+    for (const t of n.tokens.slice(1)) {
+      if (/^--(?:to-command|checkpoint-action|unzip-command|(?:use-)?compress-program)(?:$|=)/.test(t)) {
+        return { kind: "ask", name: "write-verb-exec-flag" }
+      }
+      // tar -I <program> is the short --use-compress-program (separated or
+      // clustered); zip has no -I exec form.
+      if (cmd === "tar" && /^-[a-zA-Z]*I/.test(t)) return { kind: "ask", name: "write-verb-exec-flag" }
+    }
+  }
 
   // `gh-*` dashed twins (round 8 G1): gh ships no dashed subcommands — a
   // gh-<name> word is an unknown/synthetic spelling of a gated tool family
@@ -2277,6 +2375,18 @@ export function classifyCommand(n, vars, depth) {
       const d = DENY_WORD_RE.exec(payload.join(" "))
       if (d) return { kind: "deny", name: d[1] === "sudoedit" ? "sudo" : d[1] }
       return { kind: "ask", name: "git-submodule-helper" }
+    }
+    // REMOTE-TOUCHING VERBS with an unprovable expansion in ANY argument
+    // (round 9 B1c fold-in): `git fetch ssh://$H/x`, `git pull origin $BR`,
+    // `git remote set-url origin $URL` — the destination/refspec is
+    // decision-carrying, and under T3 the git-fetch allowlist rule rides
+    // these through. Extends the unprovable-expansion rule (seam 3a) from
+    // the subcommand slot to the URL-position args of the remote verbs.
+    if (
+      sub !== undefined && GIT_REMOTE_VERBS.has(sub) &&
+      rest.slice(1).some((t) => HAS_EXPANSION_RE.test(t))
+    ) {
+      return { kind: "ask", name: "git-unprovable-remote" }
     }
     if (sub === "clone" && rest.slice(1).some((t) => t === "-u" || /^-u.+/.test(t))) {
       return { kind: "ask", name: "git-exec-flag" } // clone -u = --upload-pack
@@ -2456,6 +2566,28 @@ export function classifyCommand(n, vars, depth) {
     return classifyNix(n.tokens)
   }
 
+  if (cmd === "nix-env") {
+    // nix-env mutates the user profile DIRECTLY (round 9 B2: `nix profile
+    // install` was the only gated spelling while the whole nix-env lane —
+    // with ZERO runbook occurrences at round 8 — was fluid; -iA is the
+    // classic documented install form). Mutation flags ask; QUERY forms
+    // (-q/-qa/--query/--list-generations, bare nix-env) stay fluid. Short
+    // clusters caught by char class (i=install, e=erase/uninstall,
+    // u=upgrade, r=rollback); long forms by name; an expanding argument is
+    // unprovable → ask.
+    if (n.tokens.slice(1).some((t) => HAS_EXPANSION_RE.test(t))) return { kind: "ask", name: "nix-env-unprovable" }
+    for (const t of n.tokens.slice(1)) {
+      if (
+        /^--(?:install|uninstall|upgrade|erase|rollback|switch-profile|switch-generation|delete-generations|set|set-flag)(?:$|=)/
+          .test(t)
+      ) {
+        return { kind: "ask", name: "nix-env-mutation" }
+      }
+      if (/^-[a-zA-Z]*[ieur]/.test(t)) return { kind: "ask", name: "nix-env-mutation" }
+    }
+    return null
+  }
+
   const joined = n.tokens.join(" ")
   for (const c of SHELL_ASK_CLASSES) if (c.re.test(joined)) return { kind: "ask", name: c.name }
   return null
@@ -2467,7 +2599,7 @@ export function classifyCommand(n, vars, depth) {
 // FLUID command carrying an uncontained write-redirect target asks
 // (`redirect-target`, round 3 seam 1 generalization — gated classes already
 // ask, deny already denies).
-export function classifyShell(resource, vars, depth = 0) {
+export function classifyShell(resource, vars, depth = 0, cwd) {
   const n = normalizeRich(resource)
   if (n.tokens.length === 0 && !n.broken) {
     // assignments/wrappers only — no command runs. But the assignment is
@@ -2476,7 +2608,7 @@ export function classifyShell(resource, vars, depth = 0) {
     // (round 5 A4 / RC2) — classify it.
     return classifyAssignments(n.assignments)
   }
-  const hit = classifyCommand(n, vars, depth)
+  const hit = classifyCommand(n, vars, depth, cwd)
   if (hit !== null) return hit
   for (const tg of collectWriteTargets(n)) {
     if (!redirectTargetContained(tg.v, tg.exact)) return { kind: "ask", name: "redirect-target" }
@@ -2515,7 +2647,30 @@ export function gatePermissionEvent(event) {
         if (eq > 0) vars.set(a.slice(0, eq), a.slice(eq + 1))
       }
     }
-    const hits = resources.map((resource) => classifyShell(resource, vars))
+    // ROUND 9 B1(b) CD TRACKING: a `cd`/`pushd` earlier in the SAME event
+    // changes the working directory later relative path arguments resolve
+    // against (the shell tool tells agents to prefer `workdir` over cd, but
+    // `cd X && cp f secrets/…` arrives as ordered resources — the cd was
+    // present-but-UNUSED at round 8). Lexical resolution only; an
+    // unresolvable cd (bare `cd`, `cd -`, `cd $X`, popd) resets the tracked
+    // cwd to UNKNOWN — segment-robust matching still covers bare-relative
+    // forms (belt-and-braces, per the reviewer prescription).
+    const cwds = []
+    let cwd
+    for (const resource of resources) {
+      cwds.push(cwd)
+      const n = normalizeRich(resource)
+      const head = n.tokens[0]
+      if (head === "cd" || head === "pushd") {
+        const arg = n.tokens[1]
+        cwd = arg === undefined || arg === "-" || !n.understood || HAS_EXPANSION_RE.test(arg)
+          ? undefined
+          : joinPaths(cwd, arg)
+      } else if (head === "popd") {
+        cwd = undefined
+      }
+    }
+    const hits = resources.map((resource, idx) => classifyShell(resource, vars, 0, cwds[idx]))
     for (const hit of hits) {
       if (hit?.kind === "deny") return { effect: "deny", message: `gated by homelab policy: ${hit.name}` }
     }

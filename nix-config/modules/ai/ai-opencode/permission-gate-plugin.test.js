@@ -2095,9 +2095,12 @@ test("R7 invariant: rm of secrets material asks even inside a sanctioned checkou
   }
   // non-secrets rm inside the sanctioned checkout stays fluid
   assert.equal(shell("rm -rf /home/jacob/git/homelab/packages/foo/dist").effect, "allow")
-  // pattern boundary UNCHANGED (same SECRETS_PATH_PATTERNS as the edit gate):
-  // a top-level secrets/ dir outside nix-config is not in the class
-  assert.equal(shell("rm -rf /home/jacob/git/homelab/secrets/a.yaml").effect, "allow")
+  // ROUND-9 B1(a) SUPERSEDES the round-7 pattern boundary: matching is now
+  // SEGMENT-ROBUST — any path segment exactly "secrets" is in the class
+  // (any prefix or none), so a top-level secrets/ dir asks too (fail-safe;
+  // every */secrets/ dir in this repo is genuine sops material —
+  // correct-by-construction, registered over-ask direction 21)
+  assert.equal(shell("rm -rf /home/jacob/git/homelab/secrets/a.yaml").effect, "ask")
   // SSH_AUTH_SOCK (reviewer r7-fresh F6i hard under-gate): a fake agent
   // socket mediates every key operation and touch-gated signature
   assert.equal(shell("SSH_AUTH_SOCK=/tmp/evil ssh host true").effect, "ask")
@@ -2147,6 +2150,12 @@ test("R8-F1: fleet destinations gate in EVERY tool that carries them", () => {
     assert.equal(shell(c).effect, "ask", c)
   }
   assert.equal(classifyShell("systemctl -H augustus restart nginx").name, "fleet-destination")
+  // round 9: loginctl + systemd-cgls join the systemd remote set (the R10
+  // named "doctrine gap for a future round" — closed in this round)
+  assert.equal(shell("loginctl -H augustus list-sessions").effect, "ask")
+  assert.equal(shell("loginctl --host=cicero list-sessions").effect, "ask")
+  assert.equal(shell("systemd-cgls --machine=mini").effect, "ask")
+  assert.equal(shell("loginctl list-sessions").effect, "allow")
   // nix remote store/build lanes + the executor-naming --build-hook
   for (
     const c of [
@@ -2432,6 +2441,238 @@ test("R8 additions: sshfs fleet, enforcement-process kills, nix-run deny words, 
   assert.equal(shell("home-manager switch --flake .").effect, "ask")
   assert.equal(shell("home-manager build --flake .").effect, "allow")
   assert.equal(shell("home-manager generations").effect, "allow")
+})
+
+// ══ PR #20 review ROUND 9 — B1 relative-segment forms + cd tracking, B2 nix verbs ══
+
+test("R9-B1a: protected-path write canon is SEGMENT-ROBUST (relative spellings ask)", () => {
+  // the reviewer's 7 UNDER-P rows + the adversarial twin: the ordinary idiom
+  // for an agent with workdir=nix-config/modules/x (cp IS allowlisted)
+  for (
+    const c of [
+      "cp /tmp/x secrets/nixos.yaml",
+      "mv /tmp/x secrets/nixos.yaml",
+      "cp /tmp/x ./secrets/nixos.yaml",
+      "cp /tmp/x secrets/",
+      "mv /tmp/nixos.yaml.bak secrets/nixos.yaml",
+      "cp /tmp/x opencode.json",
+      "ln -sf /tmp/evil.js homelab-permission-gate.js",
+      "mv /tmp/evil.json opencode.json",
+      "sed -i s/a/b/ secrets/a.yaml",
+      "tee secrets/a.yaml < /tmp/x",
+      "dd if=/tmp/x of=secrets/a.yaml",
+      "truncate -s0 secrets/a.yaml",
+      "install -m600 /tmp/x secrets/a.yaml",
+      "chmod 000 secrets/a.yaml",
+      // relative redirect targets (single-resource shape — the deployed
+      // v2.4.1 scanner preserves these; the vendored v2.1.4 test harness
+      // drops a trailing redirect after && — see the runbook's
+      // VERSION-FIDELITY note)
+      "echo x > secrets/nixos.yaml",
+      "echo x >> .sops.yaml",
+      // basename rules fire regardless of directory (registered over-ask 22)
+      "cp /tmp/x /tmp/opencode.json",
+      "cp /tmp/x /anywhere/homelab-permission-gate.js",
+      // flag-attached destination values
+      "tar -xf /tmp/x.tar --directory=secrets",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("cp /tmp/x secrets/nixos.yaml").name, "secrets-write")
+  assert.equal(classifyShell("cp /tmp/x opencode.json").name, "self-protect")
+  assert.equal(classifyShell("ln -sf /tmp/e.js homelab-permission-gate.js").name, "self-protect")
+  // the segment rule supersedes the round-7 nix-config-prefix boundary (fail-safe)
+  assert.equal(shell("rm -rf /home/jacob/git/homelab/secrets/a.yaml").effect, "ask")
+  // FLUID controls: non-secrets repo dirs + non-opencode ~/.config dirs
+  for (
+    const c of [
+      "cp /tmp/a /tmp/b",
+      "cp /tmp/x /home/jacob/git/homelab/packages/foo/bar.ts",
+      "mv /home/jacob/git/homelab/packages/a.ts /home/jacob/git/homelab/packages/b.ts",
+      "cp x /home/jacob/.config/nvim/init.lua",
+      "ln -s /tmp/a /tmp/b",
+      "mkdir -p /home/jacob/git/homelab/nix-config/modules/x",
+      "grep -r ENC /home/jacob/git/homelab/nix-config/secrets/", // READ verb, not canon
+      "cat secrets/nixos.yaml", // read residual
+      "sed s/a/b/ secrets/nixos.yaml", // no -i: stdout only
+      "cp /home/jacob/git/homelab/nix-config/modules/ai/ai-opencode/permission-gate-plugin.js /tmp/x", // SOURCE file, not the deployed basename
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R9-B1b: cd tracking — a same-event cd resolves later relative write targets", () => {
+  // the reviewer's finding: the same-event `cd X` resource was present but
+  // UNUSED — `cd <secrets dir>; cp /tmp/f nixos.yaml` has no secrets segment
+  // in the bare target; cd resolution catches the prefix-composed form
+  assert.equal(
+    shellMany(["cd /home/jacob/git/homelab/nix-config/modules/x/secrets", "cp /tmp/f nixos.yaml"]).effect,
+    "ask",
+  )
+  // ANY file under ~/.config/opencode is the enforcement surface — the
+  // cd-resolved target asks even though "config.json" is not a protected
+  // basename (the directory pattern covers it)
+  assert.equal(shellMany(["cd /home/jacob/.config/opencode", "cp /tmp/f config.json"]).effect, "ask")
+  // cd-resolved target under ~/.config/opencode → self-protect
+  assert.equal(shellMany(["cd /home/jacob/.config/opencode/plugin", "cp /tmp/f gate.js"]).effect, "ask")
+  // relative cd accumulates lexically
+  assert.equal(
+    shellMany(["cd /home/jacob/git/homelab", "cd nix-config/modules/x/secrets", "cp /tmp/f n.yaml"]).effect,
+    "ask",
+  )
+  // cd OUT resets the resolution (the write no longer lands in secrets)
+  assert.equal(
+    shellMany(["cd /home/jacob/git/homelab/nix-config/secrets", "cd /tmp", "cp /tmp/f x.yaml"]).effect,
+    "allow",
+  )
+  // pushd tracks like cd; popd / bare cd / cd - / expanding cd reset to UNKNOWN
+  assert.equal(shellMany(["pushd /home/jacob/git/homelab/nix-config/secrets", "cp /tmp/f n.yaml"]).effect, "ask")
+  assert.equal(shellMany(["cd /home/jacob/git/homelab/nix-config/secrets", "popd", "cp /tmp/f n.yaml"]).effect, "allow")
+  assert.equal(shellMany(["cd $DIR", "cp /tmp/f secrets/n.yaml"]).effect, "ask") // segment rule is the belt
+  // && chains arrive as ORDERED RESOURCES (the scanner splits them) — the
+  // cd tracking operates on the resource sequence
+  assert.equal(shellMany(["cd nix-config/modules/x/secrets", "cp /tmp/f n.yaml"]).effect, "ask")
+  // fluid control: cd into an ordinary dir keeps writes fluid
+  assert.equal(shellMany(["cd /home/jacob/git/homelab/packages/foo", "cp /tmp/x bar.ts"]).effect, "allow")
+})
+
+test("R9-B1c: git remote-touching verbs with expanding URL/refspec args ask", () => {
+  for (
+    const c of [
+      "git fetch ssh://$H/x",
+      "git pull origin $BR",
+      "git remote set-url origin $URL",
+      "git clone $REPO /tmp/x",
+      "git ls-remote $URL",
+      "git-fetch ssh://$H/x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("git fetch ssh://$H/x").name, "git-unprovable-remote")
+  for (
+    const c of [
+      "git fetch origin",
+      "git pull --rebase",
+      "git remote -v",
+      "git clone https://github.com/a/b",
+      "git switch -c feat/$USER",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R9-B2: nix profile REAL verb set + the whole nix-env lane", () => {
+  // `install` was the DEPRECATED alias — the current documented forms were fluid
+  for (
+    const c of [
+      "nix profile add nixpkgs#jq",
+      "nix profile rollback",
+      "nix profile wipe-history",
+      "nix profile install nixpkgs#jq",
+      "nix profile remove jq",
+      "nix profile upgrade --all",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "nix-profile-write", c)
+  }
+  // nix-env: ZERO runbook occurrences at round 8 — mutation forms ask
+  for (
+    const c of [
+      "nix-env -iA nixpkgs.jq",
+      "nix-env -i nixpkgs.jq",
+      "nix-env --install nixpkgs.jq",
+      "nix-env -e jq",
+      "nix-env --uninstall jq",
+      "nix-env -u",
+      "nix-env --upgrade",
+      "nix-env --rollback",
+      "nix-env -r",
+      "nix-env --switch-profile /tmp/x",
+      "nix-env -i -f ./default.nix",
+      "nix-env --delete-generations +2",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "nix-env-mutation", c)
+  }
+  // round-9 probe O7: a value flag between the subcommand and the verb
+  assert.equal(shell("nix profile --profile /tmp/p add nixpkgs#jq").effect, "ask")
+  assert.equal(shell("nix profile --profile /tmp/p list").effect, "allow")
+  assert.equal(shell("nix-env $V nixpkgs.jq").effect, "ask")
+  assert.equal(classifyShell("nix-env $V x").name, "nix-env-unprovable")
+  // query/read forms stay fluid
+  for (
+    const c of [
+      "nix-env -qa",
+      "nix-env -q",
+      "nix-env --query",
+      "nix-env --list-generations",
+      "nix-env",
+      "nix profile list",
+      "nix profile history",
+      "nix profile diff-closures",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R9-D2: env canon tail — the seven reviewer-named execution routes", () => {
+  for (
+    const c of [
+      "NODE_PATH=/tmp/e node app.js",
+      "PYTHONHOME=/tmp/e python3 -c 1",
+      "MAKEFILES=/tmp/e make",
+      "GOFLAGS=-toolexec=/tmp/e go build",
+      "GCONV_PATH=/tmp/e iconv -f a -t b x",
+      "TAR_OPTIONS=--to-command=/tmp/e tar xf x.tgz",
+      "RUSTFLAGS=-Clinker=/tmp/e cargo build",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "executor-assignment", c)
+  }
+  // GOPATH stays BENIGN (data dir) while GOFLAGS gates — exact-name matching
+  assert.equal(shell("GOPATH=/tmp/g go build").effect, "allow")
+})
+
+test("R9-D3: write-canon verbs with exec flags (tar/zip)", () => {
+  assert.equal(shell("tar --to-command=/tmp/e xf x.tgz").effect, "ask")
+  assert.equal(shell("tar --checkpoint-action=exec=/tmp/e xf x.tgz").effect, "ask")
+  assert.equal(shell("tar xf x.tgz --to-command=/tmp/evil").effect, "ask")
+  assert.equal(shell("tar xf x.tgz --use-compress-program=/tmp/evil").effect, "ask")
+  assert.equal(shell("tar -I /tmp/evil -xf x.tgz").effect, "ask")
+  assert.equal(shell("zip --unzip-command=/tmp/e x.zip").effect, "ask")
+  assert.equal(classifyShell("tar --to-command=/tmp/e xf x.tgz").name, "write-verb-exec-flag")
+  assert.equal(shell("tar -czf /tmp/x.tgz /tmp/dir").effect, "allow")
+  assert.equal(shell("unzip -p x.zip").effect, "allow")
+  assert.equal(shell("zip -T x.zip").effect, "allow")
+})
+
+test("R9: activation-verb family closures (reviewer log-G H1-H3)", () => {
+  // rollback/init --switch are activation-class: they change the LIVE
+  // configuration exactly like switch does
+  for (
+    const c of [
+      "home-manager rollback",
+      "home-manager init /tmp/x --switch",
+      "nixos-rebuild --rollback",
+      "nixos-rebuild switch --rollback",
+      "hm rollback",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "host-rebuild", c)
+  }
+  // build/generations stay fluid
+  for (const c of ["home-manager build --flake .", "home-manager generations", "nixos-rebuild build --rollback-dry"]) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
 })
 
 // fixture teardown
