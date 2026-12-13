@@ -2390,7 +2390,9 @@ function commandStringPayloadScan(cmd, tokens) {
   let payloadFlagRe = null
   if (SHELL_PRECOMMANDS.has(cmd)) payloadFlagRe = /^-[a-zA-Z]*c$/
   else if (cmd === "nix-shell") payloadFlagRe = /^(?:--command|-[a-zA-Z]*c)$/
-  else if (cmd === "nix" && (tokens.includes("develop") || tokens.includes("shell"))) payloadFlagRe = /^(?:--command|-[a-zA-Z]*c)$/
+  else if (cmd === "nix" && (tokens.includes("develop") || tokens.includes("shell"))) {
+    payloadFlagRe = /^(?:--command|-[a-zA-Z]*c)$/
+  }
   if (payloadFlagRe === null) return null
   for (let i = 1; i < tokens.length; i++) {
     if (!payloadFlagRe.test(tokens[i])) continue
