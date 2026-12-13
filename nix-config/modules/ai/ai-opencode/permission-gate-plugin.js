@@ -1599,6 +1599,42 @@ export function isSelfProtectPath(resource) {
   return SELF_PROTECT_BASENAMES.has(base)
 }
 
+// ── NIX-CONF (ROUND 16, FINDING-R16A): the daemon-forwarded USER conf.
+// The five-name executor family was gated on the --option/NIX_CONFIG ARGV
+// channel only — CHANNEL-SHAPED, not CAPABILITY-SHAPED (the fifth narrow-
+// surface occurrence). Nix ALSO reads $XDG_CONFIG_HOME/nix/nix.conf
+// (default ~/.config/nix/nix.conf) and FORWARDS it to the daemon (unlike
+// the root-owned system conf): a `post-build-hook = <path>` planted there
+// runs AS ROOT on ANY ordinary ambient-allowlisted `nix build`, zero
+// --option tokens — reviewer LIVE-PROVEN (uid 0, /etc/shadow read, fresh
+// derivation, default sandbox; control without the hook clean). BOTH steps
+// were plugin-allowed AND ambient-allowed (cp/mkdir allowlisted, "nix
+// build *" allowlisted, edit/write allowRepoEdit "*"), so production was
+// exposed too — with a stark INVERTED ASYMMETRY: the tilde spelling asked
+// (write-path-relative), the expansion asked (write-path-unprovable), and
+// the FULLY-PROVABLE ABSOLUTE spelling ALLOWED. Fix per the reviewer
+// prescription: gate the FILE, not just the argv token — basename rule
+// mirroring the SELF_PROTECT_BASENAMES/opencode.json precedent (direction
+// 22) PLUS the `.config/nix` tree pattern mirroring SELF_PROTECT_PATH_-
+// PATTERNS: the basename covers every XDG root, NIX_USER_CONF_FILES
+// targets named nix.conf and fail-safe strays (/tmp/nix.conf asks —
+// registered cost, direction 33); the pattern covers the tree generally
+// (any file under .config/nix/, directory-shaped arguments, the mv-into-
+// place spelling). The design gates the PLANTING, not the TRIGGER: an
+// ordinary `nix build` stays fluid (reviewer G4) because the chain now
+// asks at the write step. System conf (/etc/nix/*) is root-owned — EACCES
+// for jacob, permission-blocked (evidence-verified, NOT residual); the
+// NIX_USER_CONF_FILES/NIX_CONF_DIR env lanes were already env-canon gated.
+const NIX_CONF_PATH_PATTERNS = [/(?:^|\/)\.config\/nix(?:$|\/)/]
+const NIX_CONF_BASENAMES = new Set(["nix.conf"])
+
+export function isNixConfPath(resource) {
+  const r = norm(resource)
+  if (NIX_CONF_PATH_PATTERNS.some((re) => re.test(r))) return true
+  const base = r.slice(r.lastIndexOf("/") + 1)
+  return NIX_CONF_BASENAMES.has(base)
+}
+
 // A path argument hits the secrets globs (bare-directory forms included via
 // the trailing-slash variant) or the self-protect surface. Flag-ATTACHED
 // values are matched too — ROUND 11 (BLOCKER-1 fix): the candidate set now
@@ -1616,6 +1652,10 @@ function pathArgProtectionName(raw) {
   for (const c of candidates) {
     if (isSecretsPath(c)) return "secrets-write"
     if (isSelfProtectPath(c)) return "self-protect"
+    // ROUND 16 (FINDING-R16A): the daemon-forwarded nix USER conf — root
+    // class, gated as a FILE (basename + .config/nix tree pattern) on every
+    // write-canon surface this raw scan feeds.
+    if (isNixConfPath(c)) return "nix-conf-write"
   }
   return null
 }
@@ -2405,6 +2445,28 @@ function commandStringPayloadScan(cmd, tokens) {
     if (eb !== null) return { kind: "ask", name: eb }
     const pair2 = executorGate(pn.rawTokens)
     if (pair2 !== null) return { kind: "ask", name: pair2 }
+    // ROUND 16 (FINDING-R16A): the root-class FILE rule reaches into the
+    // payload too — a nix.conf path written by a write-canon verb or a
+    // write redirect INSIDE the string asks, so the wrapped planting form
+    // (`bash -c 'cp /tmp/e ~/.config/nix/nix.conf && nix build'`) closes at
+    // the file level exactly as the reviewer prescribed. The BROADER
+    // payload residual is untouched: bashrc/gitconfig/systemd-user/read
+    // payloads stay allow (same-user class; pinned).
+    const pt = pn.tokens
+    let confWrite = (pn.redirectTargets ?? []).some((tg) => isNixConfPath(tg.v))
+    if (!confWrite) {
+      for (let j = 0; j < pt.length; j++) {
+        // write-redirect operator immediately followed by the conf path
+        if (/^(?:\d*>>?|&>>?|>&)$/.test(pt[j]) && pt[j + 1] !== undefined && isNixConfPath(pt[j + 1])) {
+          confWrite = true
+          break
+        }
+      }
+    }
+    if (!confWrite && pt.some((t) => isNixConfPath(t)) && pt.some((t) => VERB_VALUE_FLAGS[t] !== undefined)) {
+      confWrite = true // write-canon verb + conf path anywhere in the payload (fail-safe)
+    }
+    if (confWrite) return { kind: "ask", name: "nix-conf-write" }
     return null // first command-string only; later args are $0/$1… positional
   }
   return null
@@ -3918,6 +3980,15 @@ export function gatePermissionEvent(event) {
     for (const resource of resources) {
       if (isSecretsPath(resource)) {
         return { effect: "ask", message: "gated by homelab policy: secrets-file" }
+      }
+      // ROUND 16 (FINDING-R16A): the structured edit/write lane twin —
+      // allowRepoEdit is `edit *` with only the secrets branch checking, so
+      // an edit/write action on the daemon-forwarded nix user conf was
+      // ambient- AND plugin-allowed while its cp twin (post-fix) asks.
+      // Root class → CODE (unlike the plugin-dir self-tamper lane, which
+      // stays a same-user doc-only bound — R16B ruling).
+      if (isNixConfPath(resource)) {
+        return { effect: "ask", message: "gated by homelab policy: nix-conf-write" }
       }
     }
   }

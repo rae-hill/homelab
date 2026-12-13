@@ -4378,6 +4378,163 @@ test("R15 ROOT-SWEEP: quoted -c payloads cannot wrap the ROOT route (pair-only s
   }
 })
 
+// ── ROUND 16 (R17 verdict FINDING-R16A — the FILE channel) ────────────────
+// The five-name executor family was gated on the --option/NIX_CONFIG ARGV
+// channel ONLY — CHANNEL-SHAPED, not CAPABILITY-SHAPED (the FIFTH narrow-
+// surface occurrence; round 15's "root-route sweep CLOSED / NO root route
+// remains residual" absolutes FALSIFIED one round after they were written).
+// Nix ALSO reads the USER conf — $XDG_CONFIG_HOME/nix/nix.conf (default
+// ~/.config/nix/nix.conf) — and FORWARDS it to the daemon (the system conf
+// is NOT forwarded: man nix.conf, reviewer-verified). A post-build-hook
+// planted there runs AS ROOT on ANY ordinary ambient-allowlisted `nix
+// build`, zero --option tokens — reviewer LIVE-PROVEN (uid 0, /etc/shadow
+// read, fresh derivation, default sandbox) and re-proven SANDBOXED in this
+// cycle (XDG_CONFIG_HOME under /tmp/opencode; control clean). BOTH steps
+// were plugin-allowed AND ambient-allowed (cp/mkdir allowlisted; "nix
+// build *" allowlisted; edit/write allowRepoEdit "*"), so production was
+// exposed too — with an INVERTED ASYMMETRY: tilde asked (write-path-
+// relative), expansion asked (write-path-unprovable), the FULLY-PROVABLE
+// ABSOLUTE spelling ALLOWED. Fix per the reviewer prescription: gate the
+// FILE — basename `nix.conf` (mirrors the SELF_PROTECT_BASENAMES/
+// opencode.json precedent, direction 22) + the `.config/nix` tree pattern
+// — inside pathArgProtectionName (every write-canon slot + redirect
+// targets), PLUS the edit/write-action twin, PLUS the quoted `-c` payload
+// forms (the file-level rule "automatically closes the payload-wrapped
+// form" — reviewer's argument for file-level over payload-widening).
+// Design: GATE THE PLANTING, NOT THE TRIGGER — ordinary `nix build` stays
+// fluid (reviewer G4).
+
+test("R16 FINDING-R16A: the nix user conf gates on EVERY write surface (the inverted asymmetry closed)", () => {
+  const CONF = "/home/jacob/.config/nix/nix.conf"
+  const H = "/tmp/opencode/sbx/hook.sh"
+  for (
+    const c of [
+      `cp ${H} ${CONF}`, // G1: the reviewer's live-proven planting command (was ALLOW)
+      `cp -f ${H} ${CONF}`,
+      `cp ${H} /home/jacob/.config/nix/../nix/nix.conf`, // .. dance
+      `cp -t /home/jacob/.config/nix ${H}`, // -t flag form (directory argument, pattern)
+      `mv ${H} ${CONF}`,
+      `install -m644 ${H} ${CONF}`,
+      `tee ${CONF} < ${H}`,
+      `truncate -s0 ${CONF}`,
+      `sed -i 's/x/y/' ${CONF}`,
+      `dd of=${CONF} if=${H}`,
+      `ln -sf ${H} ${CONF}`,
+      `echo 'post-build-hook = ${H}' > ${CONF}`, // redirect twin
+      `echo 'post-build-hook = ${H}' >> ${CONF}`,
+      `mkdir -p /home/jacob/.config/nix`, // the tree pattern (chain prep step)
+      `cp ${H} ~/.config/nix/nix.conf`, // G3: tilde (asked pre-fix too — write-path-relative; still asks)
+      `cp ${H} $HOME/.config/nix/nix.conf`, // expansion (write-path-unprovable; still asks)
+      `cp ${H} /home/jacob/.xdg/nix/nix.conf`, // custom XDG root — basename rule
+      `cp ${H} /etc/nix/nix.conf`, // system conf: root-owned EACCES anyway — fail-safe ask
+      `cp ${H} /tmp/nix.conf`, // basename fail-safe (registered direction-33 cost)
+      `cp ${H} nix.conf`, // bare-relative (the cd idiom — basename like opencode.json)
+      `X=${CONF}; cp ${H} $X`, // resolvable var → precise name
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell(`cp ${H} ${CONF}`).name, "nix-conf-write")
+  // G2: the edit/write-action twin (allowRepoEdit = `edit *`, pre-fix only
+  // the secrets branch checked — structured edits were ambient-ALLOWED)
+  for (const action of ["edit", "write"]) {
+    const g = gatePermissionEvent({ action, resources: [CONF], effect: "allow" })
+    assert.equal(g.effect, "ask", action)
+    assert.match(g.message ?? "", /nix-conf-write/)
+  }
+  // the mkdir-then-cp chain as ONE captured v2.4.1 T3 event (metadata EMPTY)
+  const chain = gatePermissionEvent({
+    sessionID: "ses_r16",
+    agent: "build",
+    action: "shell",
+    resources: ["mkdir -p /tmp/opencode/sbx/d", `cp ${H} /tmp/opencode/sbx/d/nix.conf`],
+    metadata: {},
+    source: "shell",
+    effect: "allow",
+  })
+  assert.equal(chain.effect, "ask")
+  // G4: the TRIGGER stays fluid — gate the planting, not the trigger
+  assert.equal(shell("nix build .#x").effect, "allow")
+  assert.equal(shell("nix build --rebuild .#x").effect, "allow")
+  assert.equal(shell("nix eval .#x.drvPath").effect, "allow")
+})
+
+test("R16: env channels pinned alongside the file channel (NIX_USER_CONF_FILES / XDG_CONFIG_HOME / NIX_CONF_DIR)", () => {
+  // the env vars were already env-canon gated; pinned here so the file fix
+  // is never mistaken for the whole channel surface
+  assert.equal(shell("NIX_USER_CONF_FILES=/tmp/evil.conf nix build .#x").effect, "ask")
+  assert.equal(classifyShell("NIX_USER_CONF_FILES=/tmp/evil.conf nix build .#x").name, "executor-assignment")
+  assert.equal(shell("XDG_CONFIG_HOME=/tmp/xdg cp /tmp/e /tmp/xdg/nix/nix.conf").effect, "ask")
+  assert.equal(shell("NIX_CONF_DIR=/tmp/evil nix build .#x").effect, "ask")
+  assert.equal(shell("NIX_CONFIG='post-build-hook=/tmp/e' nix build .#x").effect, "ask")
+})
+
+test("R16: payload-wrapped planting closes at the FILE level (the reviewer prescription, literal)", () => {
+  for (
+    const c of [
+      "bash -c 'cp /tmp/e ~/.config/nix/nix.conf && nix build .#x'",
+      "bash -c 'cp /tmp/e /home/jacob/.config/nix/nix.conf && nix build .#x'",
+      "bash -c 'echo post-build-hook=/tmp/e >> ~/.config/nix/nix.conf'",
+      "sh -c 'tee /home/jacob/.config/nix/nix.conf < /tmp/e'",
+      "nix develop . -c 'cp /tmp/e ~/.config/nix/nix.conf'",
+      "nix-shell --command 'mv /tmp/e /home/jacob/.config/nix/nix.conf'",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "nix-conf-write", c)
+  }
+  // the BROADER payload residual stays EXACTLY as conceded (same-user class)
+  for (
+    const c of [
+      "bash -c 'cp /tmp/e ~/.bashrc'",
+      "bash -c 'cp /tmp/e ~/.gitconfig'",
+      "bash -c 'cp /tmp/e ~/.config/systemd/user/x.service && systemctl --user start x'",
+      "bash -c 'cat /home/jacob/.config/nix/nix.conf'", // READ payload
+      "bash -c 'grep hook ~/.config/nix/nix.conf > /tmp/out'", // read + redirect ELSEWHERE
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R16: benign controls — other ~/.config writes and nix.conf READS stay fluid (zero over-ask)", () => {
+  for (
+    const c of [
+      "cp /tmp/x /home/jacob/.config/git/config", // other .config trees untouched
+      "mkdir -p /home/jacob/.config/nixpkgs", // pattern is EXACTLY .config/nix (nixpkgs ≠ nix)
+      "cp /tmp/x /home/jacob/.config/nixpkgs/config.nix", // basename config.nix ≠ nix.conf
+      "cat /home/jacob/.config/nix/nix.conf", // read verbs never scanned
+      "grep hook ~/.config/nix/nix.conf",
+      "nix build .#x", // G4 twin
+      "cp /tmp/x /tmp/nix.confx", // near-miss basename
+      "cp /tmp/x /home/jacob/.config/nix-tools/a.conf", // near-miss tree
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // edit/write actions on other config files stay allowed
+  for (const action of ["edit", "write"]) {
+    assert.equal(
+      gatePermissionEvent({ action, resources: ["/home/jacob/.config/git/config"], effect: "allow" }).effect,
+      "allow",
+      action,
+    )
+  }
+})
+
+test("R16B (doc-only ruling, pinned): plugin-surface edit/write stays ALLOWED — same-user self-tamper bound", () => {
+  // The R16B distinction, encoded so it cannot drift silently: the nix.conf
+  // edit/write twin is CODE because planting it reaches ROOT; edit/write on
+  // ~/.config/opencode/** is the CONCEDED same-user self-tamper class
+  // (mistake-filter, not a control — §3 SELF-TAMPER BOUND) and stays doc-only.
+  for (const p of ["/home/jacob/.config/opencode/plugin/evil.js", "/home/jacob/.config/opencode/opencode.json"]) {
+    assert.equal(gatePermissionEvent({ action: "edit", resources: [p], effect: "allow" }).effect, "allow", p)
+    assert.equal(gatePermissionEvent({ action: "write", resources: [p], effect: "allow" }).effect, "allow", p)
+  }
+  // the shell write-canon twin still asks (self-protect class, round 8 B4)
+  assert.equal(shell("cp /tmp/e /home/jacob/.config/opencode/opencode.json").effect, "ask")
+})
+
 // fixture teardown
 test("cleanup fixtures", () => {
   rmSync(FX, { recursive: true, force: true })
