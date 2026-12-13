@@ -891,7 +891,15 @@
   exactly equal to `secrets` matches the secrets class with ANY prefix or
   none; the BASENAMES `opencode.json`/`homelab-permission-gate.js` match
   the self-protect class anywhere; flag-ATTACHED destination values
-  (`--directory=…`, `of=…`) split at the first `=` and match. Accepted
+  (`--directory=…`, `of=…`) split at the first `=` and match. **[ROUND-11
+  CORRECTION: the `=`-only split was FALSE AS SHIPPED for the
+  attached-short family — the round-10 loop skipped every flag token
+  without `=`, so `-t<dir>`, `-e's/…/'`, `-C<dir>` were never examined
+  (R12 BLOCKER-1; plugin-plant and gate-config rewrites allowed under the
+  T3 wildcard). The PER-VERB VALUE-FLAG TABLE now resolves every
+  value-taking flag in separated/attached/cluster/`=` spellings, pinned
+  by a generated 1320-row table axis. See the round-11 amendment.]**
+  Accepted
   fail-safe over-asks registered (directions 21-22); repo check: every
   `*/secrets/` dir is genuine sops material — correct-by-construction
   here. **(b) CD TRACKING** — a same-event `cd <dir>` (present in
@@ -1042,12 +1050,22 @@
   reviewer's expected-test-run flips (popd + 2 relative-source controls) —
   the same fail-safe price rm already pays. `sed -i` SCRIPT tokens are
   scanned as path candidates too (a relative-looking script asks —
-  fail-safe, registered).
+  fail-safe, registered). **[ROUND-11 CORRECTION: this sentence
+  overstated the round-10 code — the skip slot consumed the script
+  UNscanned; with the value-flag table the script slot is
+  protection-scanned only (R9 parity), never relative-asked, and file
+  operands carry direction 24 in every spelling.]**
   **(cd-tracking disposition — KEPT GUARDED, inertness documented)**: the
   round-9 code fires only where a cd resource actually arrives — the
   `builtin cd` spelling survives the strip (reviewer-verified gated), the
   vendored harness keeps unit-test fidelity, and a future runtime that
-  passes cd/cwd through gets the resolution for free. Enforcement for
+  passes cd/cwd through gets the resolution for free. **[ROUND-11
+  MINOR-3 REWORD: "survives the strip" was imprecise — the deployed R0
+  rewrites `builtin cd X` to the token list ["cd","X"], which becomes a
+  DIRECTORY entry, not a command resource; nothing cd-shaped survives as
+  a command on v2.4.1. The guarded code serves the vendored harness,
+  multi-resource events whose cd the runtime delivers as a command, and
+  future runtimes.]** Enforcement for
   relative targets is direction 24, NOT cd tracking; both the plugin
   comments and the runbook cite the v2.4.1 channel split.
   **(Expansion lane — residual item 5 closed)**: a path argument of ANY
@@ -1123,3 +1141,135 @@
   disclosed 2 headerless exceptions in their own kit; the worker set has
   none). Deviation-register pins unchanged (E8/H4/K9, N4z, `$S -i`, F2,`git p`, Q33, r4-fresh 6 superseded, G4, r6-fresh1 P7). Canary §6
   untouched. NO push (worker lane).
+- **PR #20 review round 11 (2026-12-13, R12 ship-decision: REQUEST_CHANGES
+  / BLOCK against the round-10 blob d4dd3980…): fixed — UNSPUN RECORD.**
+  Direction 24 itself PASSED on the deployed runtime (the reviewer
+  independently reproduced the v2.4.1 `Cs` strip from the binary; PF1-47
+  production-faithful; preserved batteries byte-identical; criteria 1/2/5
+  green) — **but the round-10 `protectedPathWriteCheck` REWRITE REGRESSED
+  ROUND-9 COVERAGE in a spelling family no battery exercised, and added
+  unregistered over-asks.** The root cause is recorded honestly: the unit
+  suite had NO test for `-e'…'`, `--reference=`, `-t…`, or `chmod -x` —
+  green gates survived because the refactor was merged with the family
+  untested; the reviewer's fresh battery caught what the pinned suites
+  could not. **(BLOCKER-1)** the round-10 loop's `if (eq <= 0) continue`
+  skipped every flag token without `=`, so ATTACHED values were never
+  scanned: `sed -i -e's/ask/allow/' ~/.config/opencode/opencode.json`
+  (gate-config rewrite), `cp -t~/.config/opencode/plugin /tmp/e.js`
+  (plugin-plant into discover()), `cp/mv/ln -t<secrets>`, `tar -C<dir>`,
+  `unzip -d<dir>`, `patch -d<dir>`, `install -t<dir>` all ALLOWED under
+  the T3 wildcard — and `sed -i -e'…' <plugin-symlink>` displaced the
+  symlink with attacker content (reviewer disk-verified), FALSIFYING the
+  self-tamper EACCES-backstop sentence (sed renames a temp file OVER the
+  link; target permissions cannot stop it). **(BLOCKER-2)** the
+  "first non-flag token" skip-slot misaligned for tokenless flag modes:
+  `chmod -x <protected>`, `chmod -R -x ~/.config/opencode` (surface DoS),
+  `chmod/chown --reference=R <protected>` ALLOWED (the FILE landed in the
+  mode slot). **(BLOCKER-3)** six flag VALUES (`mkdir -m 700`, `touch
+  -d/-t`, `install -m`, `truncate -s`, `cp -S`, `cp --backup=numbered`)
+  were parsed as direction-24 relative paths — unregistered over-asks on
+  ordinary absolute-path commands.
+  **(ROOT FIX — the reviewer-prescribed general rule, round-8 precedent)**:
+  a PER-VERB VALUE-FLAG TABLE (exported `VERB_VALUE_FLAGS`), built
+  systematically from `--help`/man for EVERY canon verb (evidence:
+  value-flag-help-sweep.txt; tree/zip/unzip not installed here —
+  documented man semantics, disclosed). Every value-taking flag resolves
+  in separated / attached-short / cluster-with-attached-value / `=`-joined
+  spellings; values carry a KIND — w path-write (protected scan +
+  expansion + direction 24), r path-read (consumed, read residual),
+  v NON-path (mode/owner/date/size/suffix/enum/script — NEVER a path),
+  x executor (consumed; exec gates keep their names), vi optional-attached
+  (sed -i[SUFFIX] never eats the next token), vo/wo optional `=`-values,
+  wv two-token (find -fprintf FILE FMT). Positional slots resolve BY SHAPE
+  per verb: chmod/chown/chgrp consume slot 0 only when MODE/OWNER-shaped,
+  chattr when attr-shaped, sed takes a script slot only when no -e/-f is
+  present; sort/tree/find/nix-build positionals are READS (their write
+  destinations are flags); mknod's NAME-only; `--` honored; unknown flags
+  fail SAFE (raw protection scan incl. the rest-of-cluster candidate,
+  walk stops). **(MAJOR-1)** canon gaps closed: chgrp ("the least
+  defensible"), setfacl, chattr, mkfifo, mknod join the canon +
+  direction 24; read-allowlisted write-destination flags gate: `sort
+  -o/--output`, `tree -o`, `find -fprint/-fprint0/-fls/-fprintf` (family
+  swept), `nix build -o/--out-link` + dashed `nix-build` (out-link plant
+  into discover()); those flag values join direction 24 (flagRelative —
+  these verbs ARE ambient-allowlisted, unlike the round-10
+  archive/transfer exclusion). Seed rulings (de-minimis rule applied):
+  mv of a protected-tree ANCESTOR asks (`protected-tree-move`: roots
+  `~/.config/opencode`, `~/.config/sops*`, `<repo>/nix-config`, `~/.t3` +
+  any path ending in the `nix-config` segment; deep unknown-depth
+  umbrellas registered bound); `find … -delete` mirrors the rm
+  containment discipline (`find-delete`: absolute + sanctioned +
+  non-protected + non-ancestor + never a base itself); ln hardlink of a
+  protected source asks (any-path-arg rule, verified); `tee -a` relative
+  asks (deployed split shape); process-substitution write targets
+  verified gated by the pre-existing redirect-target lane; `git
+  clean/restore/stash-drop` REGISTERED residual (MINOR-2 ruling: they
+  destroy UNTRACKED material only — tracked secrets are safe, in-repo
+  untracked secrets material is regenerable fixtures, real key material
+  lives outside the repo; gating repo-wide `git clean` would over-ask a
+  common idiom); perl -pi / find -exec / xargs reconfirmed as the
+  documented executor-payload residual (reviewer's own reclassification).
+  **(MAJOR-2)** `POST /api/session/:id/shell` registered as a documented
+  bound in the runbook (alongside `bash -c`): the reviewer proved the
+  route executes with ZERO permission events on deployed v2.4.1 (hook
+  never fires — not a plugin defect); realistic exposure = same-server
+  authenticated callers on a localhost-bound API, who already hold
+  same-user shell; workaround-first per the owner's standing decision, NO
+  upstream issue; flagged material-if-ever-exposed-remotely.
+  **(MINOR-1)** classic `nix-store --delete/--gc/--repair-path` joins the
+  round-10 registered residual class (twin-spelling consistency with
+  `nix store`); the reviewer's r11b battery carries want=ask rows the
+  reviewer's OWN MINOR-1 ruling + the round-10 instruction supersede —
+  the 3 MISSes are disclosed miss-by-ruling. **(MINOR-3)** the
+  "`builtin cd` survives the strip" wording corrected everywhere: the
+  deployed R0 rewrites it to ["cd","X"] → a DIRECTORY entry, not a
+  command resource.
+  **(ENV-CANON round-11 completeness sweep — 98 names, EVERY ONE RULED)**:
+  +20 GATE (the `*OPTS` suffix family — MAVEN_OPTS/GRADLE_OPTS/ANT_OPTS/
+  SBT_OPTS/SCALA_OPTS/LEIN_JVM_OPTS/JAVA_OPTS feed the same JVM that
+  reads gated JAVA_TOOL_OPTIONS — CLASSPATH, PERL5DB, PYTHONUSERBASE,
+  GNUPGHOME, BUNDLE_GEMFILE, GOMODCACHE, CARGO_HOME, NIX_CONFIG
+  (build-hook twin), NIX_PATH (<nixpkgs> swap → arbitrary Nix eval),
+  NIX_PROFILES, LD_ORIGIN_PATH ($ORIGIN dlopen), SED (autoconf/libtool
+  executor selection), RUSTDOCFLAGS, SSH_ASKPASS_REQUIRE); the rest ruled
+  BENIGN (shell/behavior knobs, data dirs, no-reader names) or RESIDUAL
+  (shim managers, derived caches, trust-store/network, daemon addresses,
+  the GIT_DIR-family config-redirection C5 ruling) — three new ENV-CANON
+  table rows. Pin deltas: fx-lesclose NIX_PATH allow→ask; probeI K8
+  ask-NAME refined (effect unchanged).
+  **(The "impossible again" requirement)**: tests 98 → 108 — every
+  reviewer-named spelling (BLOCKER-1 ×7 + twins, BLOCKER-2 ×5 + controls,
+  BLOCKER-3 ×6 + attached variants, MAJOR-1 verbs + seeds + controls,
+  find-delete containment, exec-flag extensions incl. sort
+  --compress-program / install --strip-program / tar --rmt-command /
+  --rsh-command / scp -D, env tail gate+benign rows) PLUS the systematic
+  VALUE-FLAG-TABLE AXIS: **1320 GENERATED rows** (every verb × every
+  value flag × attached/separated/`=` × protected/benign values) — a
+  future refactor that skips any flag-value family fails the axis, not
+  production.
+  **(Acceptance at the final blob b7a42b59…)**: reviewer batteries
+  reproduce to under-gated=0 — r11d 45-row production battery **0 under**
+  (was 7); its 11 over-asks decompose precisely (r11d-classify): **7
+  MASKED PLUGIN-NOOP** (ambient asks anyway — the six BLOCKER-3 rows are
+  plugin-fluid again; perl/xargs/chmod/sed/git-status controls noop) +
+  **4 instructed MAJOR-1 gates** (chgrp/chattr/mkfifo/setfacl — the
+  battery's stale want=allow recorded the pre-fix gap the brief orders
+  gated); r11e T3 damage **0 under** (was 11); r11c fresh-40 **0 under**
+  (was 15); r11a dir24-variants **34/34** (direction 24 preserved); r11b
+  38 rows with the 3 disclosed miss-by-ruling. prod-fidelity **47 → 85
+  rows, 0 fail**; twin-audit **518 → 605 rows, 0 fail**; r9-fresh-final
+  T3=1 85 rows 0 mismatches, production model the same 10 ambient
+  artifacts; classify10 10/10 PLUGIN-NOOP; self-tamper backstop
+  RE-VERIFIED against a real symlink fixture (displacement reproduced
+  raw, then 13/13 displacement spellings ask — symfix-verify log).
+  Pin sweep vs round 10: **108/113 byte-identical (normalized) + 5
+  instructed deltas** (fx-lesclose, probeI, and the twin-audit /
+  prod-fidelity / unit-tests growths) + adversarial-nolink identical +
+  suite-copy flips unchanged (r8-copy 2, r9-copy 3, expected-test-run 2 —
+  all annotated in the log headers). Registry sequential: directions
+  **25-31** added (value-flag table; read-allowlisted write-destination
+  flags; protected-tree-move; find-delete; new mutators into direction
+  24; env sweep tail; exec-flag extensions) → 31 total. AGENTS.md →
+  ELEVEN review-battery rounds. 122 formal logs, EVERY line 1 = the
+  frozen blob sha (no headerless exceptions). Canary §6 untouched.
+  NO push (worker lane).

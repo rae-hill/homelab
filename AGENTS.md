@@ -272,8 +272,8 @@ expansions/globs, inexact escapes, symlink components, checkout roots, worktree 
 the bases themselves always ask; owner decision 2026-12-11b), ANY write-redirect target
 outside sinks/sanctioned dirs on ANY otherwise-fluid command (`cat x > ~/.bashrc` → ask;
 redirect-target containment), EXECUTOR ASSIGNMENTS (round-5 A5 + round-6 M1/M4 state-executor
-list — CLOSED CANON since round 8, extended rounds 9-10 (full gate/benign/residual rulings in the runbook ENV-CANON
-table — round-10 D2 tail: `VIMINIT`/`EXINIT`, `JAVA_TOOL_OPTIONS`/`_JAVA_OPTIONS`/`JDK_JAVA_OPTIONS`, `GEM_HOME`/`GEM_PATH`, `YARN_RC_FILENAME`, `CMAKE_PROJECT_INCLUDE`(+`_BEFORE`)/`CTEST_PROJECT_INCLUDE`; `CARGO_BUILD_RUSTFLAGS` via `*RUSTFLAGS`) — ask even for PLAIN-SCALAR values: `PATH` (command-name hijack, execution-proven),
+list — CLOSED CANON since round 8, extended rounds 9-11 (full gate/benign/residual rulings in the runbook ENV-CANON
+table — round-10 D2 tail: `VIMINIT`/`EXINIT`, `JAVA_TOOL_OPTIONS`/`_JAVA_OPTIONS`/`JDK_JAVA_OPTIONS`, `GEM_HOME`/`GEM_PATH`, `YARN_RC_FILENAME`, `CMAKE_PROJECT_INCLUDE`(+`_BEFORE`)/`CTEST_PROJECT_INCLUDE`; `CARGO_BUILD_RUSTFLAGS` via `*RUSTFLAGS`; round-11 completeness sweep (98 names, every one ruled): the `*OPTS` suffix family (`MAVEN_OPTS`/`GRADLE_OPTS`/`SBT_OPTS`/`LEIN_JVM_OPTS`/…), `CLASSPATH`, `PERL5DB`, `PYTHONUSERBASE`, `GNUPGHOME`, `BUNDLE_GEMFILE`, `GOMODCACHE`, `CARGO_HOME`, `NIX_CONFIG`/`NIX_PATH`/`NIX_PROFILES`, `LD_ORIGIN_PATH`, `SED`, `RUSTDOCFLAGS`, `SSH_ASKPASS_REQUIRE`) — ask even for PLAIN-SCALAR values: `PATH` (command-name hijack, execution-proven),
 `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH`, `PYTHONPATH`, `PERL5LIB`, `RUBYLIB`, `TCLLIBPATH`, `BASH_ENV`,
 `ENV`, `NODE_OPTIONS`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `SSH_ASKPASS`, `SSH_AUTH_SOCK`
 (round 7: fake-agent socket mediates every key op + touch-gated signature), `SUDO_ASKPASS`,
@@ -337,17 +337,34 @@ documented judgment: HTTP APIs are service-authenticated, ssh transport is shell
 `unzip`/compressors with ANY secrets path argument asks (`secrets-write`), plus `rm` and
 write-redirects even inside a sanctioned repo checkout; round 9 B1: matching is
 SEGMENT-ROBUST — a path segment exactly `secrets` asks with any prefix or none (`cp /tmp/x
-secrets/nixos.yaml` from a secrets-adjacent workdir was the ordinary-idiom hole), flag-attached
-values (`--directory=…`, `of=…`) are split and matched; round 10 DIRECTION 24: a RELATIVE (or
+secrets/nixos.yaml` from a secrets-adjacent workdir was the ordinary-idiom hole); round 11:
+flag values are resolved by a PER-VERB VALUE-FLAG TABLE — every value-taking flag in
+separated/attached-short/cluster/`=` spellings, values classified path-write (scanned +
+direction 24) / path-read (residual) / NON-path (mode/owner/date/suffix/script — never a
+path) / executor, and positional mode/owner/attr/script slots resolved BY SHAPE (round-10's
+`=`-only split skipped `-t<dir>`/`-e's/…/'` attachments and misaligned the skip slot —
+R12 BLOCKER-1/2/3, fixed); round 10 DIRECTION 24: a RELATIVE (or
 `~`-leading) path argument of the direct file-mutators ASKS (`write-path-relative`) — the event
 carries NO cwd: deployed v2.4.1 strips plain cd/pushd/popd into an invisible "directories"
 channel, so `cd …/secrets && cp /tmp/f n.yaml` arrives as the BARE relative write and gates at
 the write step (the round-9 cd-tracking code stays GUARDED for spellings where a cd resource
-does arrive — `builtin cd`, harness, future runtimes); unresolvable expansions in canon path
-args ask (`write-path-unprovable`);
+does arrive — harness, command-delivered cd, future runtimes; round-11 MINOR-3: even
+`builtin cd` is re-routed to the directories channel on the deployed runtime); unresolvable
+expansions in canon path args ask (`write-path-unprovable`); round 11 MAJOR-1: `chgrp`/
+`setfacl`/`chattr`/`mkfifo`/`mknod` join the canon + direction 24; the write-destination
+FLAGS of read-allowlisted tools gate (`sort -o/--output`, `tree -o`, `find -fprint*`/`-fls`,
+`nix build -o/--out-link` + dashed `nix-build` — protected paths, expansions AND relative
+values); `find … -delete` asks unless every start point is absolute + sanctioned +
+non-protected/non-ancestor (`find-delete`); `mv` of a protected-tree ANCESTOR asks
+(`protected-tree-move`);
 tar/zip exec flags (`--to-command`, `--checkpoint-action`, `--use-compress-program`/`-I`,
-`--unzip-command`) ask (`write-verb-exec-flag`); carve-outs documented: VCS worktree
-ops on tracked files, repo formatters, read verbs), the gate's OWN enforcement surface
+`--unzip-command`) ask (`write-verb-exec-flag`) — round 11 adds `sort --compress-program`,
+`install --strip-program`, `tar --rmt-command`/`--rsh-command`, `scp -D`; carve-outs
+documented: VCS worktree ops on tracked files + VCS hygiene on UNTRACKED material
+(`git clean/restore` — registered residual, round-11 MINOR-2), repo formatters, read verbs,
+executor payloads (perl -pi/find -exec/xargs), the same-server API route
+(`POST /api/session/:id/shell` emits NO permission events — registered bound, round-11
+MAJOR-2)), the gate's OWN enforcement surface
 (`self-protect`: the same write-verb canon targeting `~/.config/opencode/**` — deployed plugin
 file, plugin dir/symlink, opencode.json — asks; round 9: the BASENAMES `opencode.json` and
 `homelab-permission-gate.js` ask ANYWHERE (relative-cwd idiom `cp /tmp/x opencode.json`);
@@ -359,7 +376,7 @@ word OR decision-carrying argument (`$CMD`, `${x:-…}`, `{a,b}`, `git $A`, `ssh
 `git fetch ssh://$H/x` (round 9: remote-verb URL/refspec expansions — `git-unprovable-remote`),
 `nixos-rebuild $V` — never allow; `eval` and `-c`-style string payloads are word-scanned +
 re-classified); **DENY**: `sops`, `sudo`/`sudoedit`/`pkexec`/`doas` (never downgraded —
-detection covers every single-command spelling probed by TEN review-battery rounds —
+detection covers every single-command spelling probed by ELEVEN review-battery rounds —
 **bounded by the documented residual set, not unlimited**: quotes/escapes/byte-exact ANSI-C,
 the full precommand family incl. package runners with COMPLETE flag specs, clusters and
 `env -S` payload splicing — out-of-spec flags and GNU-escape payloads fail closed (the
