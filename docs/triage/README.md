@@ -1273,3 +1273,88 @@
   ELEVEN review-battery rounds. 122 formal logs, EVERY line 1 = the
   frozen blob sha (no headerless exceptions). Canary §6 untouched.
   NO push (worker lane).
+- **PR #20 review round 12 (2026-12-13, R13 ship-decision: REQUEST_CHANGES
+  / BLOCK on ONE verified plausible-mistake defect — every other part of
+  the seven-part criterion PASSED): fixed — UNSPUN RECORD.**
+  The round-11 cycle shipped an "enumerated exhaustively from --help"
+  claim for the read-positional verbs WITHOUT A VERIFICATION METRIC, and
+  the claim was false for nix. The root cause of why green gates survived
+  is stated plainly: the 1320-row value-flag axis DERIVED its rows from
+  `VERB_VALUE_FLAGS` itself — a table OMISSION is structurally invisible
+  to a battery generated from the data it verifies — and the axis
+  skipped nix/nix-build entirely. **(FINDING-1)**: `nix build --profile
+  PATH` and `--output-lock-file PATH` in the SEPARATED spelling were
+  absent from the table; their values landed in the unscanned
+  `pos:"read"` slot while the `=`-joined forms WERE caught by the generic
+  raw scan — the exact separated-vs-`=` spelling split round 10 shipped
+  and round 11 claimed to have closed, surviving in the lane round 11
+  called done (PARTIAL FAMILY CLOSURE; pre-existing — r9/r10/r11 all
+  allow, not a round-11 regression). The reviewer verified with REAL nix
+  in sandboxes: `--profile <plugin-symlink>` REPLACES the deployed gate
+  symlink with attacker content (store target untouched — file
+  permissions never enter the picture); `--output-lock-file` OVERWRITES
+  `opencode.json` and `nix-config/secrets/*`; `nix flake lock
+  --output-lock-file X` likewise; `--store`/`--eval-store` create a store
+  tree at the path (lower damage). `ambient("nix build *") = allow` → the
+  plugin was the ONLY gate. Two shipped claims falsified: the plugin
+  comment ("whose write-destination flags are enumerated exhaustively
+  from --help") and docs §3 ("as of round 11 every displacement/rewrite
+  spelling asks") — both rewritten to post-fix reality.
+  **(Fix — reviewer prescription, general rule)**: the nix lane tables
+  are now EXHAUSTIVE from the real --help on this machine (nix 2.34.9:
+  `nix build`, `nix flake lock/update`, `nix-build`; evidence log
+  nix-help-sweep.txt) — `--profile`, `--output-lock-file`, `--add-root`
+  join `-o/--out-link` as kind w; `--store`/`--eval-store` RULED w
+  (store-tree creation at the path: junk under a protected surface;
+  relative/URL specs unprovable; ZERO repo usage grep-verified; benign
+  absolute specs fluid), w-scanned in the pre-scan at EVERY position;
+  nix-level globals resolve through a merged lookup pre- AND
+  post-subcommand; and the lane FAILS CLOSED — any unlisted flag on
+  `nix build`/`nix flake lock|update`/`nix-build` asks
+  `nix-unknown-flag` (unknown GLOBALS keep the classifyNix lane's pinned
+  name). FLUIDITY GUARD measured, not assumed: r7-fluidity50 unchanged
+  at 77/80 + exactly the 3 registered direction-24 asks; the repo
+  daily-driver nix rows (`nix build .#checks.…`, `--no-link
+  --print-out-paths`, `-L`/`--keep-going`/`-j`, `nix flake check
+  --no-build`, `nix eval .#homeConfigurations.…`, `nix run nixpkgs#hello`,
+  `nix develop . --command fmt`) all pinned fluid by a dedicated test.
+  **(Companion root-cause fix — the metric)**: (a) the axis now covers
+  nix + nix-build (1320 → 1540 generated rows); (b) THREE checked-in
+  expectation tests break the self-reference: every WRITE-destination
+  flag of every canon verb must be tabled kind w/wo/wv (data transcribed
+  from the captured --help evidence, NOT from the table); every
+  value-taking flag of every READ-POSITIONAL verb must be tabled (the
+  FINDING-1 class; find's -exec family the sole documented
+  executor-residual exception); the reviewer's b4-table-audit 27-flag
+  omission list is ENCODED with damage classifications (now 25 — the
+  two nix write flags and tar --volno-file/--index-file are tabled), so
+  a future omission fails the suite structurally.
+  **(Acceptance at blob 0801430b…)**: reviewer batteries reproduce —
+  b1-blockers 36/0, b3-axis-audit 0 miss, b4 fail-safe probe 0 miss,
+  b7-completeness 0 under, b8-fresh 46 rows under-gated 0 (over-ask 1 =
+  the registered direction-24 row), b10-split 0 miss; b5-unlisted 1 miss
+  BY RULING (its find -exec row wants ask while the reviewer's OWN
+  verdict reclassifies find -exec as the documented executor-payload
+  residual and r11d C2 pins allow); b6-nix-flags 2 misses BY RULING (the
+  S-class --eval-store rows want allow; the duty text offers gate-as-w
+  OR register — gate chosen, reasoned above). r12-probe 33/0;
+  prod-fidelity 85 → 101 rows 0 fail (separated nix shapes are
+  single-command resources — deployed-faithful); twin-audit 605 → 624
+  rows 0 fail (VF88-VF106); symlink-fixture re-verify 13 → 16 spellings
+  0 fail INCLUDING `nix build --profile <symlink>` — the §3 sentence
+  returns only now that it is true against the fixture; tests 108 → 115;
+  r9-fresh-final T3=1 0 mismatches, production the same 10 ambient
+  artifacts; classify10 10/10 PLUGIN-NOOP; r6-fluid 48/50+2 unchanged.
+  Pin sweep vs round 11: **118/122 byte-identical (normalized) + the 4
+  instructed growths** (prod-fidelity, twin-audit, unit-tests, symfix).
+  Registry: direction 26 extended (the nix closure) + NEW direction 32
+  (fail-closed nix lane + store-spec asks) → **32 total**.
+  **(R13 pin-sweep reconciliation — recorded, not rewritten)**: the
+  reviewer ruled the round-11 worker REPORT's 108/113 + 5 ACCURATE and
+  the round-11 CODE-COMMIT body's "103/106 + 3" STALE/WRONG (it was the
+  informal pre-fix sweep, measured before the CHMOD_MODE_RE/find-delete
+  fixes and final fmt over a subset). Commit messages are never
+  rewritten; the correction is recorded in the deviation register and
+  here. AGENTS.md → TWELVE review-battery rounds. 132 formal logs,
+  EVERY line 1 = the frozen blob sha (no headerless exceptions).
+  Canary §6 untouched. NO push (worker lane).
