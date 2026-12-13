@@ -744,19 +744,63 @@ the shape-resolved skip-slot scans the file operand of tokenless-flag
 modes (`chmod -x <symlink>`), the nix lane tables `-o/--out-link`,
 `--profile`, `--output-lock-file`, `--add-root`, `--store/--eval-store`
 in separated AND `=` spellings and FAILS CLOSED on unlisted flags, and
-the basename rule matches the symlink name anywhere — ROUND-13 UPDATE:
-19/19 spellings ask (symfix-verify log, re-run at the round-13 blob),
-now INCLUDING the `nix --option a b build --profile <symlink>` shapes —
+the basename rule matches the symlink name anywhere — ROUND-14 UPDATE:
+21/21 spellings ask (symfix-verify log, re-run at the round-14 blob),
+now INCLUDING the `nix --option a b build --profile <symlink>` shapes
+and the `--option pre-build-hook/post-build-hook` family —
 at round 12 the two-argument `--option` global desynced every walk and
 the displacement sailed through (FINDING-R13B, reviewer disk-verified);
-the round-11 "13/13" and round-12 "16/16" fixture counts were each true
+the round-11 "13/13", round-12 "16/16" and round-13 "19/19" fixture
+counts were each true
 only for the ENUMERATED spellings of their moment, which is exactly the
-boundary this sentence now states. Honesty bound:
+boundary this sentence now states. ROUND-14 REWRITE OF THE BACKSTOP'S
+PRIVILEGE SCOPE (FINDING-R14A falsified it for the root class): the
+root-owned immutable store target stops SAME-USER writes (EACCES) — but
+the nix daemon runs `pre-build-hook`/`post-build-hook` AS ROOT when the
+calling user is a nix trusted-user (jacob is, on all five NixOS hosts),
+and the reviewer disk-verified the consequence end to end: a
+plugin-ALLOWED `nix build --option post-build-hook <script>` ran the
+script as uid 0, which wrote THROUGH the plugin symlink into the
+root-owned 0444 store target (`STORE-PAYLOAD-REPLACED-BY-ROOT`, symlink
+left intact), wrote into root's 0700 home, and overwrote a stand-in
+plugin file (`ORIGINAL-GATE-CODE` → `PWNED-ROOT`). FILE PERMISSIONS ARE
+NOT A BACKSTOP AGAINST A ROOT EXECUTION ROUTE — against that class the
+ONLY backstop is the gate itself, which is why the five program-naming
+nix.conf settings (build-hook, pre-build-hook, post-build-hook,
+diff-hook, plugin-files) are gated by NAME in every `--option` position
+(NIX_CONF_EXECUTOR_SETTINGS; the NIX_CONFIG env twin was already gated
+by name since round 8). Honesty bound:
 "every spelling" means every spelling the table + raw-scan backstops
 ENUMERATE; an unparseable payload (`bash -c '…'`) remains in the
-conceded executor residual below. Activation of a modified
+conceded executor residual below — and that residual is SAME-USER by
+definition: the hook family was the FIRST finding granting root, and
+root sits OUTSIDE the conceded bound entirely (every other root route —
+sudo/pkexec deny, nixos-rebuild/home-manager switch/deploy ask,
+`--option sandbox false` builders run unprivileged as nixbld — was
+already gated; see the THREAT-MODEL note below). Activation of a modified
 SOURCE tree rides the gated switch, and the plugin fires after ALL rule
 layers so T3 full-access cannot outvote it.
+
+**THREAT-MODEL NOTE — THE ROOT-ESCALATION CLASS (round 14, FINDING-R14A;
+the first finding granting root).** Every residual and bound in this
+runbook is scoped to the CONCEDED SAME-USER adversary: an agent that can
+already run code as `jacob` needs no gate bypass to read/modify
+jacob-owned files, so residuals like `bash -c` payloads are bounded
+losses. ROOT IS A DIFFERENT DOMAIN — it defeats file-permission backstops
+entirely (root-owned 0444 store targets, 0700 /root, the EACCES claims
+above) and converts a "mistake filter" bypass into full-machine
+compromise. Round 14 found the first root route: the nix daemon executes
+`pre-build-hook`/`post-build-hook` AS ROOT for trusted-users callers
+(jacob is one, on all five NixOS hosts — system-base.nix), reachable from
+an ambient-ALLOWLISTED verb (`nix build --option post-build-hook …`).
+It is now gated at the plugin layer by setting NAME (the five-name
+NIX_CONF_EXECUTOR_SETTINGS family). The standing rule this establishes:
+any future capability that executes code at elevated privilege (root,
+capabilities, another user) is NEVER residual-material by the same-user
+argument — it must be gated or denied regardless of how adversarial the
+spelling looks. Known non-routes, verified: `--option sandbox false`
+builders run unprivileged as nixbld (cannot write /root); sudo/pkexec
+DENY; nixos-rebuild/home-manager switch/deploy ASK (activation lanes).
 
 **SAME-SERVER API BOUND (round 11 MAJOR-2 — REGISTERED bound,
 workaround-first per the owner's standing decision: no upstream issue).**
@@ -1220,7 +1264,15 @@ never parsed, basename-only classification, `make -f FILE`, `find …
 shell … -c`, `nix run <REMOTE flake ref>` — `nixpkgs#…`, `github:…`;
 clarification R5b: a `deploy*`/`remote-build*` ATTR is gated on ANY ref
 including remote ones, local/unknown ref shapes ask; arbitrary runner
-packages `npx cowsay` — deny/gated payloads ARE caught); VCS bridges
+packages `npx cowsay` — deny/gated payloads ARE caught; ROUND-14
+RESIDUAL-MATERIAL registry entry per the R15 reviewer recommendation:
+`nix develop --profile PATH` / `--redirect` write-destination flags stay
+UNgated — strictly redundant, `nix develop -c cp … <plugin>` already
+allows under this conceded task-runner residual, so gating the flag would
+close NO capability: the exact PYTHONINSPECT precedent — "gating the
+mode flag alone would close no capability; documented not gated";
+real-nix-verified genuine flags, recorded so future rounds stop
+rediscovering them); VCS bridges
 (`git svn dcommit`, `git p4 submit` — publish-shaped but bridge-side,
 reviewer-cleared residual); `ssh <host> <cmd>` remote execution and ssh by
 raw IP or `~/.ssh/config` alias (no fleet hostname token to match);
@@ -1471,10 +1523,28 @@ targets ask (rm-lane consistency). SCOPE NOTE: archive/transfer verbs
   downgrading v2 fails the oracle too). Consequently the
   `--store`/`--eval-store` w-scan claim below is true in EVERY position
   again (it was false under a leading `--option` at round 12 —
-  b35 re-verified). Also in this direction: `--option build-hook <path>`
-  asks as nix-build-hook (twin closure of the gated --build-hook flag /
-  NIX_BUILD_HOOK / NIX_CONFIG envs — the same executor setting through
-  the generic 2-arg flag; benign --option settings stay fluid). Cost:
+  b35 re-verified). Also in this direction: `--option <setting> <path>`
+  asks as nix-build-hook when `<setting>` is any of the FIVE nix.conf
+  program-naming settings — build-hook, pre-build-hook, post-build-hook,
+  diff-hook, plugin-files (NIX_CONF_EXECUTOR_SETTINGS; twin closure of
+  the gated --build-hook flag / NIX_BUILD_HOOK / NIX_CONFIG envs — the
+  same executor settings through the generic 2-arg flag). ROUND-14
+  CORRECTION (FINDING-R14A): round 13 gated the LITERAL name build-hook
+  only — one member certified as the family, the presence-vs-correctness
+  lesson's THIRD occurrence; the other four allowed while their
+  NIX_CONFIG twin asked by name, and post-build-hook EXECUTES AS ROOT
+  for trusted-users callers (reviewer-verified PWNED-ROOT end to end;
+  root is outside the conceded same-user residual — see the §3
+  THREAT-MODEL NOTE). The five-name set is the COMPLETE program-naming
+  surface of the real nix 2.34.9 settings list (`nix show-config`, 125
+  settings swept; run-diff-hook is the BOOLEAN toggle that only enables
+  the gated diff-hook; builders names HOSTS and is gated by
+  fleet-destination; policy/read settings residual per ruling (h)) —
+  encoded in a checked-in expectation test derived from the real
+  settings surface, with per-entry reverse-mutation proofs (removing ANY
+  one of the five breaks the named family tests). Benign --option
+  settings stay fluid (substituters/sandbox/system-features idioms
+  pinned; near-miss names build-hookx/pre-build-hooky fluid). Cost:
   ~zero measured —
   the tables enumerate every documented option of nix
   2.34.9, the repo's daily-driver nix rows all stay fluid (measured:
@@ -1745,6 +1815,35 @@ env-tail deltas. Pin sweep vs round 12: **128/132 byte-identical
 ALL fluidity pins unchanged (r7-fluidity50 77/80 + the registered trio,
 r6-fluid 48/50 + 2) — the arity fix costs zero, as the reviewer
 measured on their patched copy.
+
+**Round 14 (R15 secondary rulings + reproduction classifications —
+recorded so future rounds stop rediscovering them; batteries NOT edited,
+path-retarget-only copies, and per the b24 lesson NEVER written into
+reviewer artifact dirs):**
+
+| Case                                                                        | Battery wants | Plugin does | Authority                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------------------------------------------- | ------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| fresh40 G3/G4 (`nix develop --profile/--redirect`)                          | ask           | allow       | MISS-BY-RULING: the R15 verdict's own ruling (g) classifies both as RESIDUAL-MATERIAL, not a finding — `nix develop -c <write>` already allows under the conceded task-runner residual, so gating the flag closes NO capability (the PYTHONINSPECT precedent); registry entry added; the battery's want=ask predates the ruling                                                                                                                     |
+| arity-sweep DIFF rows (`--expr`, `--mode`, `--redirect`, EXTRA `--fprintf`) | —             | —           | R15-ruled extraction artifacts: --expr is a prose line, --mode is `nix store add` deprecation text, --redirect is genuine but lives on out-of-scope `nix develop`; EXTRA --fprintf is THEIR parser missing find's genuine 2-arg form (the table's wv is correct per the captured find --help)                                                                                                                                                       |
+| claims3 4th row (`nix profile --bogus list`)                                | ask           | allow       | Out-of-scope verb — the R15 verdict itself records this as the known 4th row ("3/4 ask, the 4th being `nix profile --bogus list`, an out-of-scope verb"); the fail-closed lane covers build/flake-lock/nix-build, not every nix subcommand                                                                                                                                                                                                          |
+| b29/b34/b34b static columns (carried)                                       | —             | —           | Hardcoded against the round-12 shipped blob; superseded by the VALUE_KIND_ARITY oracle — re-disclosed for continuity                                                                                                                                                                                                                                                                                                                                |
+| R15 secondary rulings (carried as closed)                                   | —             | —           | (f) enumeration reliance: CLOSED for arity, "re-opened one level sideways" by R14A — now closed again by the settings-sweep oracle + per-entry mutation proofs; (h) other --option names NOT findings (builders gated fleet-destination — verified; secret-key-files/ssl-cert-file/flake-registry/substituters/sandbox-paths/trusted-public-keys/access-tokens = policy/read residual); (a)-(e) rulings unchanged                                   |
+| b24 artifact incident (reviewer-side, disclosed for the record)             | —             | —           | The reviewer's own b24 initially created its fixture under the read-only r13v dir before retargeting; the R15 verdict rules it a bounded, zero-contamination harness-hygiene defect AND rules `/tmp/opencode/r13v/` an UNTRUSTED BASELINE for future rounds — where r13v-sourced evidence matters, it is reconstructed from the verdict text; worker-side copies were retargeted pre-execution (round-13 record) and never write into reviewer dirs |
+
+Carried from rounds 9-13 (unchanged at the round-14 blob): the
+suite-copy expected flips (r8-copy/expected-test-run 2, r9-copy 3),
+r11b's 3 nix-store miss-by-ruling rows, b5's find -exec and b6's
+--eval-store miss-by-ruling rows, b21's B15 benign-absolute store row,
+b26's F1 miss-by-ruling, and the fx-lesclose/probeI round-11 env-tail
+deltas. Pin sweep vs round 13: **155/162 byte-identical (normalized) +
+7 instructed deltas** — the 4 growths (prod-fidelity 118→130,
+twin-audit 640→652, unit-tests 119→122, symfix-verify 19→21) and the
+3 carry-over reverse-mutation logs whose PASS counts shifted with the
+suite growth (fail counts unchanged at exactly 2/3/9 — the mutations
+still break precisely the named tests). ALL fluidity pins unchanged
+(r7-fluidity50 77/80 + the registered trio, r6-fluid 48/50 + 2,
+overask 0/20 daily-driver) — the family closure costs zero, matching
+the reviewer's own patched-copy measurement.
 
 ## 4. Deployment mechanism
 

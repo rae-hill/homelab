@@ -1462,3 +1462,102 @@
     THIRTEEN review-battery rounds. 162 formal logs, EVERY line 1 = the
     frozen blob sha (no headerless exceptions). Canary §6 untouched.
     NO push (worker lane).
+- **PR #20 review round 14 (2026-12-13, R15 ship-decision:
+  REQUEST_CHANGES / BLOCK on ONE new finding — FINDING-R13B CLOSED, the
+  reviewer reproduced the entire 15-row damage table independently and
+  could not break it; pins, fluidity, gates, hygiene, and all three
+  round-13 corrected claims PASSED): fixed — UNSPUN RECORD.** Round 13
+  shipped a LITERAL-NAME test where a FAMILY SET was required: the
+  `--option build-hook` twin gate covered exactly one of the FIVE
+  nix.conf settings whose value names a program the daemon executes,
+  while the docs claimed the family closed and the NIX_CONFIG env twin
+  already gated all five BY NAME (the executor-assignment regex is
+  value-insensitive). This is the presence-vs-correctness lesson's
+  THIRD occurrence — round 12 certified table PRESENCE and missed
+  ARITY; round 13 tested one MEMBER and certified the FAMILY; the suite
+  mentioned none of pre-build-hook/post-build-hook/diff-hook/
+  plugin-files at all. **(FINDING-R14A, reviewer real-nix verified)**:
+  `nix build --option post-build-hook <script>` — the post-subcommand
+  shape is ambient-ALLOWLISTED ("nix build _"), so the plugin was the
+  ONLY gate BY CONSTRUCTION (unlike R13B's luck-based 1/9) — allowed,
+  and the hook EXECUTES AS ROOT: uid 0 from an unprivileged jacob shell
+  (jacob is a nix trusted-user on all five hosts, so the daemon runs
+  hooks at privilege; control without --option: the hook never fires).
+  Root then wrote THROUGH the plugin symlink into the root-owned 0444
+  store target (the §3 EACCES backstop is SAME-USER ONLY — falsified
+  for the root class), wrote into root's 0700 home, and overwrote a
+  stand-in plugin file end to end (plugin allow → root exec →
+  PWNED-ROOT). NOT DE MINIMIS: root is OUTSIDE the conceded same-user
+  residual — every other root route is gated (sudo/pkexec deny;
+  nixos-rebuild/home-manager switch/deploy ask; --option sandbox false
+  builders run unprivileged as nixbld). Pre-existing r11-r13; no prior
+  round ruled on these names.
+  **(Fix)**: the reviewer's measured 3-line patch applied VERBATIM —
+  NIX_CONF_EXECUTOR_SETTINGS = {build-hook, pre-build-hook,
+  post-build-hook, diff-hook, plugin-files} replaces the literal test
+  in the existing twin gate, firing in EVERY position the twin gates
+  (pre-/post-subcommand, flake-lock walk, classic nix-build, = form).
+  GENERALIZED per duty: the COMPLETE real settings surface swept (nix
+  2.34.9 `nix show-config`, 125 settings; evidence log): the five are
+  EXACTLY the program-naming set (hook|plugin grep yields only these +
+  run-diff-hook — a BOOLEAN toggle, show-config value false, that only
+  enables the ADMIN-configured diff-hook — + nix-shell-_ shebang
+  booleans); `builders` names HOSTS not programs and is corporately
+  gated (fleet-destination, verified); policy/trust settings
+  (substituters, trusted-public-keys, sandbox-paths, system-features)
+  and read/data settings (secret-key-files, ssl-cert-file,
+  flake-registry, access-tokens) stay registered residual per ruling
+  (h). The classification is encoded in a CHECKED-IN expectation test
+  derived from the real settings surface (deepEqual BOTH directions —
+  complete AND no over-gate; near-miss names build-hookx/
+  pre-build-hooky/my-plugin-files pinned fluid). MUTATION PROOFS
+  EXTENDED per duty: removing ANY ONE of the five entries breaks the
+  named tests — all five single-entry mutations logged (build-hook: 3
+  fails incl. the R13 twin test; each other: exactly the family
+  regression anchor + the all-FIVE test); the round-13 arity mutations
+  re-run at the round-14 blob still fail exactly 2/3/9.
+  **(Docs)**: §3 backstop REWRITTEN — file permissions are not a
+  backstop against a root execution route; against that class the ONLY
+  backstop is the gate itself (PWNED-ROOT demonstration recorded
+  honestly; fixture count 21/21 incl. the hook shapes, with the
+  13/13→16/16→19/19→21/21 history kept visible as the enumerated-
+  spellings bound). NEW §3 THREAT-MODEL NOTE: the root-escalation class
+  stated explicitly — the FIRST finding granting root, outside the
+  conceded same-user adversary bound, with the standing rule that
+  elevated-privilege capabilities are NEVER residual-material by the
+  same-user argument. Direction 32 reworded to the five-name family
+  (registry stays 32 — no new direction, zero cost). Reviewer-
+  recommended registry entry added: `nix develop --profile/--redirect`
+  = RESIDUAL-MATERIAL (gating closes no capability — `nix develop -c
+  <write>` already allows; the PYTHONINSPECT precedent). AGENTS.md →
+  FOURTEEN rounds + the root-class note.
+  **(Acceptance at blob 33357104…)**: probe14 reproduction 41/41
+  (15/15 attacks ask — 5 settings × 3 positions, 8/8 reviewer
+  fluidity rows allow, eq forms, all-five NIX_CONFIG twins, builders
+  fleet, policy fluid); reviewer batteries reproduce: fam/hook/nixcfg/
+  sett/rootroute/trusted/prod/prod2/amb2/final-check clean, d1-damage
+  fluid 5/5, d2-15row 44/44, d3-edges 25/25, claims3 ALL THREE
+  round-13 claims TRUE (7/7 store positions, 4/4 unknown globals,
+  fail-closed 3/4 with the 4th the R15-recorded out-of-scope `nix
+  profile --bogus`), overask 0/20 daily-driver, writeflag-sweep 0
+  ungated, fresh40 46/48 with the 2 FAILs = G3/G4 MISS-BY-RULING per
+  the reviewer's own ruling (g) residual-material, arity-sweep DIFFs =
+  the R15-ruled extraction artifacts. Tests 119 → 122 (family
+  regression anchor + all-FIVE × five positions + settings-sweep
+  classification). prod-fidelity 118 → 130 rows 0 fail; twin-audit
+  640 → 652 rows 0 fail (VF123-VF134); symfix-verify 19 → 21
+  spellings 0 fail; r9-fresh-final T3=1 0 mismatches, production the
+  same 10 ambient artifacts; classify10 10/10 PLUGIN-NOOP. FLUIDITY
+  UNCHANGED (zero cost, matching the reviewer's patched-copy
+  measurement): r7-fluidity50 77/80 + the registered trio, r6-fluid
+  48/50 + 2. Pin sweep vs round 13: **155/162 byte-identical
+  (normalized) + 7 instructed deltas** (the 4 growths + the 3
+  carry-over mutation logs' pass-count shifts; fail counts unchanged
+  2/3/9). Deviation register: round-14 block records the R15 secondary
+  rulings ((g) develop flags residual-material; (h) other --option
+  names not findings; (f) closed-for-arity/reopened-sideways/closed-
+  again) and the b24 UNTRUSTED-BASELINE note (r13v is not a trustworthy
+  untouched baseline for future rounds; worker copies were retargeted
+  pre-execution and never write into reviewer dirs). 191 formal logs,
+  EVERY line 1 = the frozen blob sha (no headerless exceptions).
+  Canary §6 untouched. NO push (worker lane).
