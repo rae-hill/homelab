@@ -14,6 +14,7 @@ import {
   classifyShell,
   gatePermissionEvent,
   isSecretsPath,
+  NIX_CONF_EXECUTOR_SETTINGS,
   NIX_GLOBAL_BOOL_OPTS,
   NIX_GLOBAL_TWO_VALUE_OPTS,
   NIX_GLOBAL_VALUE_OPTS,
@@ -3960,6 +3961,136 @@ test("R13: checked-in ARITY oracle — help-derived arity == table arity (presen
   assert.equal(shell("find . -fprintf nix-config/secrets/x %p").effect, "ask")
   assert.equal(shell("find . -fprintf /tmp/out %p").effect, "allow")
   assert.equal(shell("find . -fprintf /tmp/out \"secrets/x\"").effect, "allow", "FORMAT slot is never a path")
+})
+
+// ── ROUND 14 (R15 verdict FINDING-R14A — the hook-family closure) ─────────
+// Round 13 gated `--option build-hook` with a LITERAL name test. nix.conf
+// has FIVE settings whose value names a program the daemon executes; the
+// other four (pre-build-hook, post-build-hook, diff-hook, plugin-files)
+// allowed via --option while their NIX_CONFIG env twin asked for ALL of
+// them by name — an incomplete family closure of exactly the kind
+// checklist item 8 forbids. The reviewer verified with real nix 2.34.9:
+// post-build-hook EXECUTES AS ROOT (uid 0 from an unprivileged jacob shell
+// — jacob is a nix trusted-user, so the daemon runs hooks at privilege),
+// root wrote THROUGH the plugin symlink into the root-owned 0444 store
+// target (the §3 EACCES backstop is same-user-only), and a stand-in
+// plugin file was overwritten end to end (plugin allow → root exec →
+// PWNED-ROOT). "nix build *" is ambient-allowlisted → the plugin was the
+// ONLY gate (production-reachable by construction, unlike R13B's 1/9).
+// ROOT IS OUTSIDE THE CONCEDED SAME-USER RESIDUAL — every other root
+// route (sudo/pkexec deny; nixos-rebuild/home-manager switch/deploy ask;
+// --option sandbox false builders run as nixbld) is gated.
+
+test("R14 FINDING-R14A: all FIVE nix.conf executor settings gate via --option in every position", () => {
+  const SETTINGS = ["build-hook", "pre-build-hook", "post-build-hook", "diff-hook", "plugin-files"]
+  for (const s of SETTINGS) {
+    for (
+      const c of [
+        `nix --option ${s} /tmp/evil build .#x`, // pre-subcommand
+        `nix build --option ${s} /tmp/evil .#x`, // post-subcommand (ambient-allowlisted shape)
+        `nix-build --option ${s} /tmp/evil x.nix`, // classic dashed twin
+        `nix build --option=${s} /tmp/evil .#x`, // = form (real nix rejects; fail-safe anyway)
+        `nix flake lock --option ${s} /tmp/evil .`, // flake-lock walk
+      ]
+    ) {
+      assert.equal(shell(c).effect, "ask", c)
+      assert.equal(classifyShell(c).name, "nix-build-hook", c)
+    }
+  }
+  // the hook VALUE is never scanned (v2 consumption) — the NAME gate fires
+  // regardless of value, including a plugin-dir path as the value
+  assert.equal(shell("nix build --option post-build-hook /home/jacob/.config/opencode/plugin/x .#x").effect, "ask")
+})
+
+test("R14: FAMILY REGRESSION — removing ANY one of the five settings breaks THIS test (mutation anchor)", () => {
+  // The checked-in expectation source is the real settings surface
+  // (`nix show-config`, nix 2.34.9 — 125 settings; the hook|plugin grep
+  // yields exactly these five program-valuED settings plus run-diff-hook,
+  // a BOOLEAN toggle that only enables the gated diff-hook). NOT derived
+  // from the plugin's own set — presence-vs-correctness, third axis:
+  // round 13 tested one MEMBER of a family and called the family closed.
+  const EXECUTOR_SETTINGS_FROM_REAL_NIX = [
+    "build-hook",
+    "diff-hook",
+    "plugin-files",
+    "post-build-hook",
+    "pre-build-hook",
+  ]
+  assert.deepEqual([...NIX_CONF_EXECUTOR_SETTINGS].sort(), EXECUTOR_SETTINGS_FROM_REAL_NIX)
+  for (const s of EXECUTOR_SETTINGS_FROM_REAL_NIX) {
+    assert.equal(shell(`nix build --option ${s} /tmp/evil .#x`).effect, "ask", `family member ${s} must gate`)
+  }
+  // run-diff-hook is the BOOLEAN toggle (show-config value: false) — it
+  // names no program; enabling the ADMIN-configured diff-hook is policy,
+  // and setting diff-hook itself is gated above → stays fluid
+  assert.equal(shell("nix build --option run-diff-hook true .#x").effect, "allow")
+  // the NIX_CONFIG env twin gates all five by NAME (executor-assignment,
+  // value-insensitive) — pin the parity the CLI twin now matches
+  for (const s of EXECUTOR_SETTINGS_FROM_REAL_NIX) {
+    assert.equal(shell(`NIX_CONFIG='${s}=/tmp/evil' nix build .#x`).effect, "ask", s)
+    assert.equal(classifyShell(`NIX_CONFIG='${s}=/tmp/evil' nix build .#x`).name, "executor-assignment", s)
+  }
+  // builders names HOSTS, not programs — corporately gated by the
+  // fleet-destination cross-cut (reviewer-verified, R14 ruling (h))
+  assert.equal(shell("nix build --option builders ssh-ng://augustus .#x").effect, "ask")
+  assert.equal(classifyShell("nix build --option builders ssh-ng://augustus .#x").name, "fleet-destination")
+})
+
+test("R14: checked-in settings-classification sweep — policy/read settings stay residual, executors gate", () => {
+  // Classification of every path/file/program-valued setting in the real
+  // `nix show-config` surface (evidence: nix-settings-surface.txt), per the
+  // R14 ruling (h) — checked-in data, NOT the plugin's set:
+  //   executor (gate, nix-build-hook):   build-hook, pre-build-hook,
+  //                                      post-build-hook, diff-hook, plugin-files
+  //   fleet (gate, fleet-destination):   builders
+  //   boolean toggle (fluid):            run-diff-hook, sandbox, substitute,
+  //                                      allow-import-from-derivation, impure…
+  //   policy/trust residual (fluid):     substituters, trusted-public-keys,
+  //                                      sandbox-paths, extra-sandbox-paths,
+  //                                      system-features, allowed-users,
+  //                                      trusted-users, allowed-uris
+  //   read/data residual (fluid):        secret-key-files, ssl-cert-file,
+  //                                      flake-registry, access-tokens,
+  //                                      log-format, nix-shell-* knobs
+  const fluidPolicy = [
+    "nix build --option substituters https://cache.example .#x",
+    "nix build --option trusted-public-keys cache.nixos.org-1:abc .#x",
+    "nix build --option sandbox-paths /tmp .#x",
+    "nix build --option secret-key-files /tmp/k .#x",
+    "nix build --option ssl-cert-file /tmp/ca.pem .#x",
+    "nix build --option system-features kvm .#x",
+    "nix build --option allow-import-from-derivation false .#x",
+    "nix build --option substitute false .#x",
+    "nix build --option sandbox false .#x",
+  ]
+  for (const c of fluidPolicy) assert.equal(shell(c).effect, "allow", c)
+  // near-miss names stay fluid (the set is exact, not prefix-matched)
+  for (
+    const c of [
+      "nix build --option build-hookx /tmp/e .#x",
+      "nix build --option pre-build-hooky /tmp/e .#x",
+      "nix build --option my-plugin-files /tmp/e .#x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // the fluidity guard: the reviewer's 8 measured rows + repo daily drivers
+  for (
+    const c of [
+      "nix --option substituters https://cache.example build .#x",
+      "nix --option substitute false build .#x",
+      "nix build --option sandbox false .#x",
+      "nix build .#x",
+      "nix build .#checks.x86_64-linux.shellcheck",
+      "nix build --no-link --print-out-paths .#x",
+      "nix flake check --no-build",
+      "nix eval .#x",
+      "nix run nixpkgs#hello",
+      "nix develop . --command fmt",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
 })
 
 // fixture teardown

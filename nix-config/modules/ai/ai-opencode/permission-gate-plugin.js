@@ -2353,10 +2353,25 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
   // nix family (covers pre-/post-subcommand positions and the classic
   // nix-build pass-through alike); benign --option settings (substituters,
   // sandbox, system-features, …) stay fluid — the fluidity row is pinned.
+  // ROUND-14 CORRECTION (FINDING-R14A): round 13 gated the LITERAL name
+  // `build-hook` — but nix.conf has FIVE program-naming settings, and the
+  // NIX_CONFIG env twin already gated ALL of them by name-match (the regex
+  // fires on NIX_CONFIG regardless of value), so the CLI twin gated one
+  // member of a family the docs called closed. The reviewer verified with
+  // real nix 2.34.9 that `--option post-build-hook <script>` EXECUTES AS
+  // ROOT (uid 0 from an unprivileged shell — jacob is in nix trusted-users,
+  // so the daemon runs hooks at privilege), wrote THROUGH the plugin
+  // symlink into the root-owned 0444 store target (§3's EACCES backstop
+  // holds only same-user), and overwrote a stand-in plugin file end to
+  // end — and `"nix build *"` is ambient-allowlisted, so the plugin was
+  // the ONLY gate (production-reachable, not T3-only). ROOT IS OUTSIDE THE
+  // CONCEDED SAME-USER RESIDUAL: every other root route (sudo/pkexec
+  // deny; nixos-rebuild/home-manager switch/deploy ask; --option sandbox
+  // false builders run as nixbld) is gated. The gate is the 5-entry SET.
   if (spec.nixBuildOnly === true || cmd === "nix-build") {
     for (let k = 1; k < tokens.length; k++) {
-      if (tokens[k] === "--option" && tokens[k + 1] === "build-hook") return "nix-build-hook"
-      if (/^--option=build-hook$/.test(tokens[k])) return "nix-build-hook" // real nix rejects =; fail-safe anyway
+      if (tokens[k] === "--option" && NIX_CONF_EXECUTOR_SETTINGS.has(tokens[k + 1])) return "nix-build-hook"
+      if (/^--option=/.test(tokens[k]) && NIX_CONF_EXECUTOR_SETTINGS.has(tokens[k].slice(9))) return "nix-build-hook" // real nix rejects =; fail-safe anyway
     }
   }
   // cd-tracking resolution (round 9 B1(b), KEPT GUARDED round 10): on the
@@ -2900,6 +2915,31 @@ export const NIX_GLOBAL_VALUE_OPTS = new Set([
 // verified 2.34.9: "flag '--option' requires 2 argument(s)"). Consuming it
 // as one desynchronises every global walk below and HIDES the subcommand.
 export const NIX_GLOBAL_TWO_VALUE_OPTS = new Set(["--option"])
+// ROUND 14 (FINDING-R14A): the COMPLETE set of nix.conf settings whose
+// value NAMES A PROGRAM the nix daemon/build executes — swept against the
+// real settings surface (nix 2.34.9 `nix show-config`, 125 settings;
+// evidence: nix-settings-surface.txt in the run dir). The hook|plugin
+// name-grep yields exactly these five plus `run-diff-hook` (a BOOLEAN
+// toggle — show-config value `false` — that only enables the gated
+// diff-hook) and the nix-shell-* shebang booleans (compat knobs, no
+// program values). The NIX_CONFIG env twin gates all five by NAME (the
+// executor-assignment regex fires regardless of value); this set makes
+// the `--option` CLI twin family-complete. `builders` is NOT here: it
+// names hosts, not programs, and is corporately gated by the
+// fleet-destination cross-cut (`--option builders ssh-ng://augustus`
+// asks — reviewer-verified). The remaining path/file-valued settings
+// (secret-key-files, ssl-cert-file, flake-registry, substituters,
+// sandbox-paths, trusted-public-keys, access-tokens) are store/trust
+// POLICY or READS — registered residual per the R14 ruling (h).
+// post-build-hook/pre-build-hook EXECUTE AS ROOT on this fleet (jacob is
+// a nix trusted-user) — root is OUTSIDE the conceded same-user residual.
+export const NIX_CONF_EXECUTOR_SETTINGS = new Set([
+  "build-hook",
+  "pre-build-hook",
+  "post-build-hook",
+  "diff-hook",
+  "plugin-files",
+])
 export const NIX_GLOBAL_BOOL_OPTS = new Set([
   "--impure",
   "--debug",
