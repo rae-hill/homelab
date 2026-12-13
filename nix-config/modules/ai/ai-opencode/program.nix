@@ -7,6 +7,7 @@
         opencode-formatter
         opencode-mcp
         opencode-permissions
+        opencode-permission-gate
         opencode-theme
         opencode-web
         opencode-providers
