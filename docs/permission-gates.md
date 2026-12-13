@@ -125,6 +125,10 @@ batteries (production composition + T3 model) reproduce inside the same
 run dir against the frozen blob. Round-12 extension (85 → 101 rows):
 the separated nix write-destination flags (FINDING-1), the fail-closed
 unknown-flag rows, and the repo daily-driver nix fluidity guards.
+Round-13 extension (101 → 118 rows): the `--option` (2-arg global)
+desync family across all four walk sites, the deploy/deny/profile lanes
+behind the prefix, a hand-coded deny row (PF-D1, both models), and the
+benign `--option` fluidity guards.
 ROUND-12 LESSON (the axis self-reference blind spot, stated plainly):
 the 1320-row value-flag axis derived its rows from `VERB_VALUE_FLAGS`
 ITSELF, so a table OMISSION was structurally invisible to it — and it
@@ -134,6 +138,20 @@ expectation source INDEPENDENT of the data it verifies: the checked-in
 kind w; read-positional verbs must be tabled EXHAUSTIVELY; the
 reviewer's b4 omission classifications encoded) now provide it, and the
 axis covers nix/nix-build (1540 rows).
+ROUND-13 LESSON (PRESENCE IS NOT CORRECTNESS — the same blind spot one
+level deeper): the round-12 exhaustive test asserted `--option` was
+PRESENT in the table, never its ARITY — the reviewer proved the shipped
+buggy blob and the fixed blob BOTH scored 115/115, so no checked-in
+metric could see the defect. The expectation source must model the
+CONSUMPTION CONTRACT, not just membership: the checked-in ARITY ORACLE
+test (help-derived + real-nix-error-oracle arities vs the exported
+VALUE_KIND_ARITY × table kinds) plus explicit `nix --option a b build …`
+regression rows now fail under every reverse mutation of the fix
+(mut1 walk-revert: the 2 behavioral tests fail while the oracle passes —
+behavior rows are the true oracle; mut2 emptied TWO set: oracle + 2
+behavioral; mut3 v2→v downgrade = the round-12 table state: 9 tests).
+Evidence: real-nix arity oracle log (9 two-arg confirmations == exactly
+the tabled v2/TWO sets; 7 one-arg).
 
 One HM-managed plugin gates the **Controller + all delegates + scheduled
 tasks** through the single shared opencode server, mode-independently
@@ -391,7 +409,14 @@ proven executing by a review battery round).
   sign`, `nix-collect-garbage`, and `nix-channel` mutate store state but
   are OWNER-MAINTENANCE verbs with no code-execution route (no
   executor-naming flags; `--store`/remote forms are already caught by the
-  fleet-destination cross-cut when they name a fleet host). They stay
+  fleet-destination cross-cut when they name a fleet host — ROUND-13
+  caveat, stated honestly: the classic `nix-store` bin passes unlisted
+  options through to `nix-store --realise`, so `nix-store --option
+  build-hook <path>` is theoretically an executor route INSIDE this
+  registered residual; it stays residual by the same owner-maintenance
+  ruling — the gated lanes (nix/nix-build) carry the `--option
+  build-hook` twin gate — and nix-store mutations require the operator
+  to already be deliberately invoking store maintenance). They stay
   fluid as an informed ruling, not an oversight — same disposition as the
   `nix store gc` read/maintenance carve-out in `nix-profile-write`.
   ROUND-11 MINOR-1 ADDITION (twin-spelling consistency): the CLASSIC
@@ -719,8 +744,14 @@ the shape-resolved skip-slot scans the file operand of tokenless-flag
 modes (`chmod -x <symlink>`), the nix lane tables `-o/--out-link`,
 `--profile`, `--output-lock-file`, `--add-root`, `--store/--eval-store`
 in separated AND `=` spellings and FAILS CLOSED on unlisted flags, and
-the basename rule matches the symlink name anywhere — 16/16 spellings
-ask (symfix-verify log, re-run at the round-12 blob). Honesty bound:
+the basename rule matches the symlink name anywhere — ROUND-13 UPDATE:
+19/19 spellings ask (symfix-verify log, re-run at the round-13 blob),
+now INCLUDING the `nix --option a b build --profile <symlink>` shapes —
+at round 12 the two-argument `--option` global desynced every walk and
+the displacement sailed through (FINDING-R13B, reviewer disk-verified);
+the round-11 "13/13" and round-12 "16/16" fixture counts were each true
+only for the ENUMERATED spellings of their moment, which is exactly the
+boundary this sentence now states. Honesty bound:
 "every spelling" means every spelling the table + raw-scan backstops
 ENUMERATE; an unparseable payload (`bash -c '…'`) remains in the
 conceded executor residual below. Activation of a modified
@@ -1410,23 +1441,56 @@ targets ask (rm-lane consistency). SCOPE NOTE: archive/transfer verbs
   --rmt-command`/`--rsh-command` join write-verb-exec-flag; `scp -D`
   (sftp_server_path) joins scp-executor — adversarial-construction class,
   gated because cheap (round-9 D3 precedent); (32) FAIL-CLOSED NIX LANE
-  (round 12 — the structural half of the FINDING-1 fix): `nix build`,
-  `nix flake lock|update` and dashed `nix-build` ask `nix-unknown-flag`
-  on ANY flag absent from their exhaustive help-derived tables (long or
-  short) — a read-positional verb must never let an unlisted value
-  flag's separated value fall into an unscanned slot; unknown GLOBAL
-  flags keep the classifyNix lane (same name). Also in this direction:
-  `--store`/`--eval-store` values are w-scanned in EVERY position (pre-
-  and post-subcommand), so relative or URL-shaped store specs
-  (`--store localstore`, `--store daemon://…`) ask as unprovable. Cost:
-  ~zero measured — the tables enumerate every documented option of nix
+  (round 12 — the structural half of the FINDING-1 fix; ROUND-13
+  CORRECTION — FINDING-R13B): `nix build`, `nix flake lock|update` and
+  dashed `nix-build` ask `nix-unknown-flag` on ANY flag absent from
+  their exhaustive help-derived tables (long or short) — a
+  read-positional verb must never let an unlisted value flag's separated
+  value fall into an unscanned slot. ROUND 12 STATED PRESENCE BUT NOT
+  ARITY, and arity is what failed: `nix --option name value` is a
+  TWO-argument global (real nix 2.34.9: "flag '--option' requires 2
+  argument(s)"), consumed as one, so the pre-subcommand walk stopped on
+  the setting's value, never located the subcommand, and returned null —
+  SKIPPING THE ENTIRE write/classify scan (15/15 gated rows flipped to
+  allow, reviewer-verified with real nix: the deployed plugin symlink
+  displaced via `--profile`, secrets + opencode.json overwritten via
+  `--output-lock-file`, the DEPLOY gate, the remote-build lane, nix
+  profile mutations and the `nix run nixpkgs#sudo` DENY all defeated).
+  The asymmetry, stated precisely: UNKNOWN global flags always failed
+  closed (classifyNix's nix-unknown-flag); a KNOWN global with the WRONG
+  ARITY silently desynced instead — fail-closed-on-unlisted is only as
+  good as the consume counts. Round 13: NIX_GLOBAL_TWO_VALUE_OPTS =
+  {--option} consumed 2-ahead-of-1 at all THREE walk sites (outer
+  pre-walk, flake inner walk, classifyNix), every 2-arg flag in the
+  captured helps tabled kind "v2" (nix --option/--arg/--argstr/
+  --arg-from-file/--override-flake/--override-input; nix-build
+  --arg/--argstr/--option), arity made EXPLICIT table structure
+  (exported VALUE_KIND_ARITY) and pinned by a checked-in help/real-nix-
+  oracle expectation test + reverse-mutation proofs (reverting the walk
+  fix fails exactly the behavioral tests; emptying the TWO set or
+  downgrading v2 fails the oracle too). Consequently the
+  `--store`/`--eval-store` w-scan claim below is true in EVERY position
+  again (it was false under a leading `--option` at round 12 —
+  b35 re-verified). Also in this direction: `--option build-hook <path>`
+  asks as nix-build-hook (twin closure of the gated --build-hook flag /
+  NIX_BUILD_HOOK / NIX_CONFIG envs — the same executor setting through
+  the generic 2-arg flag; benign --option settings stay fluid). Cost:
+  ~zero measured —
+  the tables enumerate every documented option of nix
   2.34.9, the repo's daily-driver nix rows all stay fluid (measured:
-  r7-fluidity50 unchanged 77/80 + the registered trio; fluidity-guard
+  r7-fluidity50 unchanged 77/80 + the registered trio at BOTH rounds;
+  fluidity-guard
   unit test pins `nix build .#checks.…`, `--no-link --print-out-paths`,
   `-L`/`--keep-going`/`-j`, `nix flake check --no-build`, `nix eval`,
-  `nix run nixpkgs#hello`, `nix develop . --command fmt`); exotic
+  `nix run nixpkgs#hello`, `nix develop . --command fmt`, and the benign
+  `--option substituters …` idiom); exotic
   nix-store --realise pass-through flags on classic `nix-build` fail
-  closed (ZERO repo usage of nix-build — grep-verified).
+  closed (ZERO repo usage of nix-build — grep-verified). HONESTY NOTE
+  (reviewer observation, recorded): OUTSIDE T3 the permissions.nix list
+  asked on the pre-subcommand `--option` shape only by LUCK — `"nix
+  build *"` does not match `nix --option … build`, and just 1/9 damage
+  rows was ambient-reachable; under T3's documented full-access wildcard
+  the plugin was the ONLY gate, which is its stated reason to exist.
   A bare `$CMD`command word is NOT an allow residual:
   unprovable command words always ASK (fail-closed; deny in unattended
   contexts). All residuals sit inside the conceded same-user trust model
@@ -1654,6 +1718,33 @@ byte-identical (normalized) + the 4 instructed growths**
 (prod-fidelity 85→101, twin-audit 605→624, unit-tests 108→115,
 symfix-verify 13→16 spellings); r7-fluidity50 unchanged at 77/80 + the
 3 registered direction-24 asks; adversarial-nolink identical.
+
+**Round 13 (ruled rows — recorded so future rounds stop rediscovering
+them; the reviewer's OWN eight self-corrections in b26 first, then the
+reproduction classifications; batteries NOT edited, path-retarget-only
+copies):**
+
+| Case                                                              | Battery wants | Plugin does | Authority                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------- | ------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| b26 reviewer self-corrections (8 rows, incl. the 4 named classes) | ask (initial) | allow       | The reviewer's OWN corrected expectations, recorded as ruled rows per the R14 verdict: `diff --to-file` is a READ (file verified unmodified); `nix profile history` is fluid BY DESIGN (reads stay fluid); `--impure`/`--log-format` are KNOWN globals (correctly consumed); `rg --pre` is the conceded executor-payload class. Full list in the b26 log annotations                                                                                                        |
+| b26 F1 `nix --option name value build .#x`                        | ask           | allow       | MISS-BY-RULING: a BENIGN command (option name=value, harmless installable) — the reviewer's OWN patched plugin (`plugin-fixed3.mjs`) ALSO allows it, measured side-by-side (R13-f1-check log). The damage rows are what must gate, and they do: b36 15/15, b38 7/7, b39 0/7, b40 0 holes                                                                                                                                                                                    |
+| b21 B15 `nix build --store /tmp/… .#x`                            | ask (battery) | allow       | Benign ABSOLUTE store path stays fluid by the w-kind contract (protected/relative ask) — ruled "correctly fluid ordinary absolute write" by the R14 verdict itself                                                                                                                                                                                                                                                                                                          |
+| b29/b34/b34b "plugin-assumes"/mismatch columns                    | —             | —           | STATIC-COLUMN ARTIFACTS: the "plugin-assumes 1" column is hardcoded text against the shipped buggy blob (b29), b34's 6 "w-flag mismatches" are man-page grammar artifacts on conservatively tabled nix-build flags, b34b's section C computes from NIX_GLOBAL_VALUE_OPTS membership without TWO-set awareness. The real-nix ARITY DATA in these logs is the evidence (matches the checked-in oracle exactly); the fixed-blob equivalent is the VALUE_KIND_ARITY oracle test |
+| b31 "HOLE allow allow" × 3                                        | (label)       | allow       | BENIGN CONTROLS of a bug-hunt battery — allow is the correct post-fix outcome; the HOLE label is the battery's inverted control marker. All 7 attack rows gate                                                                                                                                                                                                                                                                                                              |
+| b32 develop -c / shell -c × 4                                     | gated (label) | allow       | The CONCEDED executor-payload residual per the R14 verdict's own ruling (a) and b36's R1-R3 "CONCEDED residual" controls — the IDENTICAL command without `--option` also allows, so the prefix changes nothing; b32's own control row contradicts b36's classification and b36 (the verdict-cited battery) governs                                                                                                                                                          |
+| b22b/b23 nix-build untabled options (6)                           | tabled        | ask         | Fail closed to nix-unknown-flag — "conservative subset, not a hole" (R14 verdict, criterion 5)                                                                                                                                                                                                                                                                                                                                                                              |
+| b33 "sops-ish path" rows                                          | (label)       | allow       | READ-residual parity: `nix build nix-config/secrets/a.yaml` treats the path as an installable (a READ); the control without `--option` behaves identically — the parity itself is the fix's proof                                                                                                                                                                                                                                                                           |
+
+Carried from rounds 9-12 (unchanged at the round-13 blob): the
+suite-copy expected flips (r8-copy/expected-test-run 2, r9-copy 3),
+r11b's 3 nix-store miss-by-ruling rows, b5's find -exec and b6's
+--eval-store miss-by-ruling rows, and the fx-lesclose/probeI round-11
+env-tail deltas. Pin sweep vs round 12: **128/132 byte-identical
+(normalized) + exactly the 4 instructed growths** (prod-fidelity
+101→118, twin-audit 624→640, unit-tests 115→119, symfix-verify 16→19);
+ALL fluidity pins unchanged (r7-fluidity50 77/80 + the registered trio,
+r6-fluid 48/50 + 2) — the arity fix costs zero, as the reviewer
+measured on their patched copy.
 
 ## 4. Deployment mechanism
 

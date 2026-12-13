@@ -1358,3 +1358,107 @@
   here. AGENTS.md → TWELVE review-battery rounds. 132 formal logs,
   EVERY line 1 = the frozen blob sha (no headerless exceptions).
   Canary §6 untouched. NO push (worker lane).
+- **PR #20 review round 13 (2026-12-13, R14 ship-decision: REQUEST_CHANGES
+  / BLOCK on ONE fully-diagnosed defect — every other criterion PASSED,
+  incl. the round-12 FINDING-1 closure re-verified complete): fixed —
+  UNSPUN RECORD.** Round 12 closed the nix write-flag FAMILY and shipped
+  an "exhaustive" claim — and the claim certified PRESENCE in the table,
+  never ARITY. `nix --option name value` is a TWO-argument global (real
+  nix 2.34.9: "flag '--option' requires 2 argument(s)"); every walk
+  consumed it as one, so the pre-subcommand walk stopped on the setting's
+  VALUE, never located the subcommand, returned null, and SKIPPED THE
+  ENTIRE write/classify scan. Reviewer-verified with real nix: 15/15
+  gated rows flipped to allow — the deployed plugin symlink displaced via
+  `--profile`, secrets + opencode.json overwritten via
+  `--output-lock-file`, and beyond writes the DEPLOY GATE
+  (owner/Controller-only lane, local AND remote refs), the remote-build
+  lane, nix profile mutations, and even the `nix run nixpkgs#sudo` DENY
+  were defeated. Pre-existing at r10/r11/r12 — the THIRD CONSECUTIVE
+  partial family closure in this lane. **(The metric failure, stated
+  plainly)**: the reviewer proved the shipped buggy blob and the fixed
+  blob BOTH score 115/115 — the round-12 exhaustive test asserted
+  `--option` was PRESENT, the axis derived its rows from the table
+  itself, and NO checked-in test mentioned `--option` at all. Presence
+  is not correctness: the same self-reference lesson round 12 recorded,
+  one level deeper. The falsified claims: direction 32's
+  "--store/--eval-store w-scanned in EVERY position" (false under a
+  leading --option), the fail-closed lane's completeness wording
+  (presence stated, arity not), and the plugin comment's implicit
+  arity-1 assumption — all corrected; the asymmetry is now stated
+  precisely (UNKNOWN globals always failed closed; a KNOWN global with
+  WRONG ARITY silently desynced — fail-closed-on-unlisted is only as
+  good as the consume counts).
+  **(Fix)**: the reviewer-prescribed patch applied VERBATIM at all three
+  walk sites (`NIX_GLOBAL_TWO_VALUE_OPTS = {"--option"}`, consumed
+  2-ahead-of-1 in the outer pre-walk, the flake inner walk, and
+  classifyNix). GENERALIZED per duty (not just the one flag): new table
+  kind "v2" (two-argument non-path) for EVERY 2-arg flag in the captured
+  helps — nix `--option/--arg/--argstr/--arg-from-file/--override-flake/
+  --override-input`, classic nix-build `--arg/--argstr/--option` —
+  handled in separated, `=`-attached and cluster-attached spellings;
+  find's pre-existing "wv" (fprintf FILE FORMAT) consume logic verified +
+  pinned. ARITY IS NOW EXPLICIT TABLE STRUCTURE: exported
+  `VALUE_KIND_ARITY` maps every kind to its consume count. Real-nix
+  error-oracle evidence captured (nix-arity-oracle.txt): 9 two-arg
+  confirmations == EXACTLY the tabled v2/TWO sets; 7 one-arg. TWIN
+  CLOSURE (own systematic sweep): `--option build-hook <path>` sets the
+  same executor setting as the gated `--build-hook`/`NIX_BUILD_HOOK`/
+  `NIX_CONFIG` family → gated as nix-build-hook in every position;
+  benign `--option` settings (substituters/sandbox idioms) stay fluid,
+  pinned.
+  **(Companion metric fix — the acceptance round 12 lacked)**: three
+  checked-in expectation tests with data transcribed from the real
+  --help captures + real-nix oracle, NEVER from the table: the 15
+  damage rows (control and --option attack must AGREE, incl. the deny
+  row + named gates), all four walk-site shapes (incl. stacked --option
+  and 2-arg+w-global mixes), and the ARITY ORACLE (global sets: exactly
+  one 2-arg global, sets disjoint; per-verb: every help-documented 2-arg
+  flag tabled with a 2-arity kind and NOTHING else claims arity 2).
+  REVERSE-MUTATION PROVEN: mut1 (walk branches reverted, metadata kept)
+  fails exactly the 2 behavioral tests while the oracle PASSES — the
+  behavior rows are the true oracle; mut2 (TWO set emptied) fails oracle
+  - both behavioral; mut3 (all v2 downgraded to v = the round-12 table
+    state) fails 9 tests. All three mutation logs are in the formal set.
+    **(Acceptance at blob 83b65a2f…)**: b36-consolidated 15/15 gated
+    (0 flips, was 15), b38-symfix-option 0/7 miss (was 5/7), b40-walks
+    0 holes / 3 source sites, b39-deploy-bypass 0/7, b28-option-reach
+    0/10 plugin holes + 0/10 production-reachable + 0/10 under T3,
+    b21-f1-closure 89 rows miss=1 (B15 benign-absolute --store,
+    reviewer-ruled correctly fluid), b22-helptable NOT-TABLED 0 across the
+    nix lane, b22b/b23 nix-build untabled options fail closed
+    (conservative subset, R14-ruled), b24-symfix 37/0, b25/b42 axis 0
+    real gaps, b26-fresh 98 rows under=1 (F1 miss-BY-RULING: the
+    reviewer's OWN patched plugin also allows that benign row — measured
+    side-by-side, f1-check log), b27 bool-prefix rows all gated, b29/b34b
+    real-nix arity data captured (their "plugin-assumes" columns are
+    hardcoded against the shipped blob — superseded by the checked-in
+    oracle), b31 7/7 attacks gated (3 benign-control labels), b32 4/18
+    "holes" = develop -c/shell -c conceded executor-payload residual (the
+    verdict's own ruling (a) + b36 R1 CONCEDED control govern), b33
+    deny/deploy lanes survive the prefix (sops-ish rows = read-residual
+    parity, controls identical), b35 direction-32 store rows ask in EVERY
+    position now, b37 bool arity 0/14. probe13 47/0. Tests 115 → 119;
+    axis unchanged 1540 (v2 entries axis-exercised). prod-fidelity
+    101 → 118 rows 0 fail (incl. hand-coded PF-D1: `nix --option
+  substitute false run nixpkgs#sudo` DENIES in both models). twin-audit
+    624 → 640 rows 0 fail (VF107-VF122). symlink fixture 16 → 19
+    spellings 0 fail — the §3 sentence now fixture-true INCLUDING the
+    --option displacement shapes. r9-fresh-final T3=1 0 mismatches,
+    production the same 10 ambient artifacts; classify10 10/10
+    PLUGIN-NOOP. FLUIDITY UNCHANGED (zero-cost fix, as the reviewer
+    measured): r7-fluidity50 77/80 + the registered trio, r6-fluid
+    48/50+2. Pin sweep vs round 12: **128/132 byte-identical + exactly
+    the 4 instructed growths** (PF, twin, unit-tests, symfix). Registry
+    stays **32 sequential** — direction 32 wording corrected + extended
+    (arity + the build-hook twin); NO new direction (zero measured cost).
+    Deviation register: the reviewer's OWN 8 b26 self-corrections recorded
+    as ruled rows (diff --to-file READ; nix profile history fluid by
+    design; --impure/--log-format known globals; rg --pre conceded
+    residual; + the 4 in the b26 log) so future rounds stop rediscovering
+    them. Honesty note recorded (reviewer observation): outside T3 the
+    permissions.nix list asked on the pre-subcommand --option shape only
+    by LUCK (1/9 damage rows ambient-reachable) — under T3's documented
+    full-access wildcard the plugin was the only gate. AGENTS.md →
+    THIRTEEN review-battery rounds. 162 formal logs, EVERY line 1 = the
+    frozen blob sha (no headerless exceptions). Canary §6 untouched.
+    NO push (worker lane).

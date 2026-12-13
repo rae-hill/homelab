@@ -358,7 +358,12 @@ values; round 12 FINDING-1: the nix write set is EXHAUSTIVE from the real --help
 `--output-lock-file`, `--add-root`, `--store`/`--eval-store` join `-o/--out-link` across
 `nix build`/`nix flake lock|update`/`nix-build`, and the nix lane FAILS CLOSED on unlisted
 flags — `nix-unknown-flag`; exhaustiveness pinned by checked-in --help-diff expectation tests,
-not the self-referential axis); `find … -delete` asks unless every start point is absolute +
+not the self-referential axis; round 13 FINDING-R13B: fail-closed is only as good as the
+CONSUME ARITY — `nix --option name value` is a TWO-arg global and consuming it as one desynced
+every walk past the subcommand (deploy gate + deny word defeated); NIX_GLOBAL_TWO_VALUE_OPTS +
+the `v2` kind + the exported VALUE_KIND_ARITY + a checked-in real-nix/help ARITY ORACLE test +
+reverse-mutation proofs close the presence-vs-arity blind spot; `--option build-hook` asks as
+the --build-hook twin); `find … -delete` asks unless every start point is absolute +
 sanctioned +
 non-protected/non-ancestor (`find-delete`); `mv` of a protected-tree ANCESTOR asks
 (`protected-tree-move`);
@@ -381,7 +386,7 @@ word OR decision-carrying argument (`$CMD`, `${x:-…}`, `{a,b}`, `git $A`, `ssh
 `git fetch ssh://$H/x` (round 9: remote-verb URL/refspec expansions — `git-unprovable-remote`),
 `nixos-rebuild $V` — never allow; `eval` and `-c`-style string payloads are word-scanned +
 re-classified); **DENY**: `sops`, `sudo`/`sudoedit`/`pkexec`/`doas` (never downgraded —
-detection covers every single-command spelling probed by TWELVE review-battery rounds —
+detection covers every single-command spelling probed by THIRTEEN review-battery rounds —
 **bounded by the documented residual set, not unlimited**: quotes/escapes/byte-exact ANSI-C,
 the full precommand family incl. package runners with COMPLETE flag specs, clusters and
 `env -S` payload splicing — out-of-spec flags and GNU-escape payloads fail closed (the
