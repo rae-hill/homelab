@@ -867,3 +867,122 @@
     states, r7 kit 24/24); fluidity 38/38 + 80/80 over-ask=0. Reviewer-kit
     scripts run UNMODIFIED except import-path-only copies (r7-gh-delta
     pattern; diffs disclosed). Canary §6 untouched. NO push (worker lane).
+- **PR #20 review round 9 (2026-12-12, R10 ship-decision pass WITH
+  DE-MINIMIS CLAUSE against the round-8 blob 2c5bf271…): DO NOT SHIP but
+  NARROW — "one focused round-10 cycle, not a rebuild" → fixed.**
+  Criteria 1/2/4/5 PASSED (preserved batteries pinned, all four round-8
+  general rules verifiably closed under 130+ probe rows, fluidity
+  80/80+38/38+65/65 over-ask 0, hygiene clean, merge-tree clean vs
+  3f76b88b0c, trailer-gap disclosure verified accurate). The de-minimis
+  clause worked as designed: 8 adversarial-construction rows classified
+  NON-blocking; 13 plausible-mistake rows BLOCKED in two findings —
+  three of the four families being per-tool enumerations of a general
+  principle. Round-9 principle (task text): "GENERAL RULES, NOT PER-TOOL
+  PATCHES — implement the principle; the instances follow."
+  **(B1) PROTECTED-PATH WRITE CANON SPELLING-FRAGILE — relative segment
+  forms failed OPEN** (execution-context-proven plausible mistakes:
+  `cp /tmp/x secrets/nixos.yaml`, `mv … secrets/`, `cp /tmp/x
+  opencode.json` (cwd ~/.config/opencode), `ln -sf /tmp/evil.js
+  homelab-permission-gate.js` — cp IS allowlisted and the shell tool
+  tells agents to prefer workdir over cd, so this is the ORDINARY IDIOM;
+  meanwhile the SAME relative target asked via rm (direction 18) and via
+  redirect (direction 2) — textbook half-closed family). Fixes per
+  prescription: **(a) SEGMENT-ROBUST predicates** — a path segment
+  exactly equal to `secrets` matches the secrets class with ANY prefix or
+  none; the BASENAMES `opencode.json`/`homelab-permission-gate.js` match
+  the self-protect class anywhere; flag-ATTACHED destination values
+  (`--directory=…`, `of=…`) split at the first `=` and match. Accepted
+  fail-safe over-asks registered (directions 21-22); repo check: every
+  `*/secrets/` dir is genuine sops material — correct-by-construction
+  here. **(b) CD TRACKING** — a same-event `cd <dir>` (present in
+  resources but UNUSED at round 8) now resolves subsequent relative
+  write-canon targets lexically (cd/pushd accumulate; popd/bare cd/`cd -`/
+  expanding cd reset to unknown); belt-and-braces with (a): segments
+  catch bare-relative forms, cd resolution catches prefix-composed forms
+  (`cd …/secrets && cp /tmp/f n.yaml`). Lexical only, no filesystem
+  access — mirrors the rm containment discipline. **(c) FOLD-IN**:
+  remote-touching git verbs (fetch/pull/clone/ls-remote/remote) with an
+  unresolvable expansion in ANY argument ask (`git-unprovable-remote`) —
+  `git fetch ssh://$H/x` rode the `git fetch *` allowlist rule under T3;
+  extends seam-3a from the subcommand slot to URL/refspec positions.
+  **(B2) NIX PROFILE GATED ONLY THE DEPRECATED ALIAS** — nix 2.34.9
+  `install` is an alias for `add`, so copy-paste from the nix docs hit
+  the ungated side; `rollback`/`wipe-history` (destroy restore points)
+  and the ENTIRE `nix-env` lane (zero runbook occurrences) were fluid.
+  Fixed: `nix profile {add,install,remove,upgrade,rollback,
+  wipe-history}` asks via a flag-skipping verb scan (probe O7:
+  `nix profile --profile /tmp/p add …` asks too); `nix-env` mutation
+  forms ask (`nix-env-mutation`: long forms + short clusters containing
+  i/e/u/r — `-iA`, `-e`, `-u`, `-r`), expanding args ask
+  (`nix-env-unprovable`), QUERY forms stay fluid (-q/-qa/--query/
+  --list-generations, bare nix-env). Doc closed-set claims (runbook
+  family bullet + class row) corrected to the actual sets.
+  **(D1) VERSION-FIDELITY NOTE added to the runbook** (criterion-3
+  honesty): the vendored scanner SOURCE is v2.1.4 while the fleet runs
+  v2.4.1; scanner-behavior evidence must come from the DEPLOYED binary.
+  Worked example RECORDED — the record honors corrections on BOTH sides:
+  the reviewer initially measured an `&&`-trailing-redirect total bypass
+  on the v2.1.4 harness and WITHDREW it after proving deployed v2.4.1
+  preserves the redirect target (runtime permission message + executed
+  bash confirmed the write). The vendored harness STILL drops the target
+  (probeN CC1 arrives as `["cd …", "echo x"]`) — CC1-shaped rows in
+  harness runs are artifacts, not plugin behavior; unit tests pin the
+  single-resource form (`echo x > secrets/nixos.yaml` → ask).
+  **(D2) ENV CANON swept again**: the R10-named tail — NODE_PATH,
+  PYTHONHOME, MAKEFILES, GOFLAGS (`-toolexec=`), GCONV_PATH (glibc iconv
+  dlopen), TAR_OPTIONS (carries `--to-command`), RUSTFLAGS (`-Clinker=`)
+  — all ruled GATE (cheap, fail-safe) and added to the ENV-CANON table;
+  the "CLOSED list" wording softened to "closed FOR THE NAMES RULED IN
+  THIS TABLE" with the honesty note recording that R10 found seven
+  routes outside the round-8 table (VALUE rule is the unruled-name
+  backstop).
+  **(D3) named gaps closed EARLY instead of residual**: `loginctl` +
+  `systemd-cgls` join the systemd remote set (now 14 tools — R10 named
+  them "a doctrine gap for a future round"; this IS that round, and the
+  fleet rule makes them one-line additions); `tar --to-command/
+  --checkpoint-action/--use-compress-program/-I` + `zip
+  --unzip-command` gate as `write-verb-exec-flag` (exec-flag axis of the
+  write canon). Also closed from the reviewer's probe logs: ACTIVATION
+  verbs `home-manager rollback`, `home-manager init … --switch`,
+  `nixos-rebuild --rollback`, `hm rollback` join host-rebuild (log-G
+  H1-H3 — rollback changes the LIVE config exactly like switch).
+  **(D4)** AGENTS.md refreshed: NINE review-battery rounds; round-9 gates
+  summarized (segment-robust secrets + basenames + cd tracking, nix
+  profile/env full sets, activation rollback verbs, git-unprovable-
+  remote, write-verb-exec-flag, 14-tool fleet set, canon tail).
+  **(D5) over-ask registry 20 → 23 directions**: (21) segment-robust
+  secrets matching — ANY dir literally named `secrets` asks on write
+  lanes incl. top-level `<repo>/secrets/` (the round-7 nix-config-prefix
+  boundary is SUPERSEDED — the single disclosed pin delta: shed row
+  `rm -rf …/homelab/secrets/a.yaml` allow→ask, and the reviewer's
+  expected-test-run copy shows exactly the matching instructed flip,
+  84/85); (22) self-protect basenames ask anywhere (`/tmp/opencode.json`);
+  (23) git remote-verb expansions ask (`git fetch origin $BRANCH`).
+  Fluidity verified per the task watch-list: cp/mv/ln in NON-secrets
+  repo dirs and non-opencode ~/.config dirs stay fluid (twin-audit
+  SW30-32/PT42-44, probeCtrl, fluid batteries byte-identical).
+  **(Twin-spelling self-audit EXTENDED again)**: 428 → 485 rows — WRITE
+  axis grows relative-segment rows (SW33-50: every canon verb × relative
+  secrets target, bare-dir form, `.sops.yaml` relative, tar
+  --directory= attached, read-verb controls), PROTECT axis grows
+  basename + cd-tracking rows (PT37-44), RUN axis grows nix-verb rows
+  (X8-19: profile add/rollback/wipe-history, nix-env full mutation/query
+  split), plus git-remote expansions (X20-26), loginctl/cgls fleet
+  (X27-29), activation rollback + tar exec-flag forms (X30-38).
+  **485/485, 0 fail.**
+  Tests 85 → 92 (R9 blocks: every B1/B2 form as a regression case incl.
+  cd-tracking cases and segment forms). Acceptance at the final blob:
+  **r9-fresh-final (reviewer's 85-row battery) T3=1: 0 mismatches** —
+  all 13 UNDER-P rows GATED, all 8 UNDER-A adversarial rows gated too
+  (cheap), all 64 OK rows hold; production model: 10 ambient-config
+  artifacts IDENTICAL to the reviewer's own R9FRESH2 ambient set (config-
+  layer asks on non-allowlisted commands — zero plugin over-ask).
+  probeJ 0 FLAG (O7 fixed); probeG H1-H16/I1-I2 all ok (judgment rows
+  I5/I7/I8 ask per prescription); ALL preserved batteries byte-identical
+  to round-8 pins (46/47 + adversarial-nolink; the 1 shed delta is the
+  instructed direction-21 supersession). Fluidity 38/38 + 80/80 + probe
+  controls, over-ask 0 outside the 23 registered directions. Bookkeeping
+  verified: .husky/_ in place before committing — round-9 commits carry
+  all four Agent-* trailers (round-7 commits 8e8adbcb26/d9b57905a6 remain
+  trailer-gapped per the no-history-rewrite rule; Controller quotes the
+  gap in the merge body). Canary §6 untouched. NO push (worker lane).

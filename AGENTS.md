@@ -310,8 +310,10 @@ PACKAGE-RUNNER payloads
 asks), `deploy`/`morph`/`deploy.sh`/`manual-release.sh`/`nix run <ANY-ref>#deploy*|
 #remote-build*` (+ unknown `nix` flags and local/unknown `nix run` ref shapes ask; remote
 non-deploy refs stay residual BUT attr/argv deny words DENY; `--build-hook[=]` and
-`nix profile install|remove|upgrade` ask), `npm|yarn|pnpm|cargo publish`, `nixos-rebuild … switch|test|boot`,
-`darwin-rebuild`, `home-manager switch|activate` + `sd-switch` (round 8 B4: HM switch
+`nix profile` mutations ask — round 9 B2: the FULL verb set add/install/remove/upgrade/
+rollback/wipe-history, `install` being the deprecated alias — plus the whole `nix-env`
+mutation lane `-iA`/`-e`/`-u`/`--rollback`/`--switch-profile`/…, queries fluid), `npm|yarn|pnpm|cargo publish`, `nixos-rebuild … switch|test|boot|--rollback`,
+`darwin-rebuild`, `home-manager switch|activate|rollback`/`init … --switch` + `sd-switch` + `hm switch|rollback` (round 8 B4 + round 9: HM switch
 reconfigures the machine INCLUDING the permission-gate plugin — activation coherence;
 build/generations fluid), `remote-build-*`, `systemctl` ANY-unit mutation verbs
 (start/stop/restart/reload/kill/enable/disable/mask/unmask/isolate/… — round 8 S5-S8;
@@ -329,20 +331,29 @@ ssh://augustus/…` RAN git-upload-pack ON the host — incl. flag-attached `--r
 `machinectl`/`busctl` et al. `-H`/`-M`/`--host[=]`/`--machine[=]` `<fleet>` ask;
 `NIX_REMOTE`/`NIX_SSHOPTS` are executor-env gated; curl/wget to fleet hosts NOT gated —
 documented judgment: HTTP APIs are service-authenticated, ssh transport is shell), `webfetch`, edits to `nix-config/**/secrets/**` + `.sops.yaml` + `~/.config/sops*`
-(rounds 7-8: on EVERY write surface — the WRITE-VERB CANON `cp`/`mv`/`install`/`tee`/`dd of=`/
+(rounds 7-9: on EVERY write surface — the WRITE-VERB CANON `cp`/`mv`/`install`/`tee`/`dd of=`/
 `sed -i`/`truncate`/`ln`/`unlink`/`shred`/`patch`/`chmod`/`chown`/`rsync`/`scp`/`tar`/`zip`/
 `unzip`/compressors with ANY secrets path argument asks (`secrets-write`), plus `rm` and
-write-redirects even inside a sanctioned repo checkout; carve-outs documented: VCS worktree
+write-redirects even inside a sanctioned repo checkout; round 9 B1: matching is
+SEGMENT-ROBUST — a path segment exactly `secrets` asks with any prefix or none (`cp /tmp/x
+secrets/nixos.yaml` from a secrets-adjacent workdir was the ordinary-idiom hole), flag-attached
+values (`--directory=…`, `of=…`) are split and matched, and a same-event `cd`/`pushd` RESOLVES
+later relative targets lexically (cd tracking; popd/bare cd/expanding cd reset tracking);
+tar/zip exec flags (`--to-command`, `--checkpoint-action`, `--use-compress-program`/`-I`,
+`--unzip-command`) ask (`write-verb-exec-flag`); carve-outs documented: VCS worktree
 ops on tracked files, repo formatters, read verbs), the gate's OWN enforcement surface
 (`self-protect`: the same write-verb canon targeting `~/.config/opencode/**` — deployed plugin
-file, plugin dir/symlink, opencode.json — asks; `kill`/`pkill`/`killall` naming
+file, plugin dir/symlink, opencode.json — asks; round 9: the BASENAMES `opencode.json` and
+`homelab-permission-gate.js` ask ANYWHERE (relative-cwd idiom `cp /tmp/x opencode.json`);
+`kill`/`pkill`/`killall` naming
 t3code/opencode/t3 asks (`enforcement-process`), expanding kill targets ask; BOUND:
 mistake-filter for parsed direct spellings — `bash -c` payload tampering stays in the
 conceded executor residual; /nix/store targets are root-owned+immutable backstop), ANY unprovable command
 word OR decision-carrying argument (`$CMD`, `${x:-…}`, `{a,b}`, `git $A`, `ssh $H`,
+`git fetch ssh://$H/x` (round 9: remote-verb URL/refspec expansions — `git-unprovable-remote`),
 `nixos-rebuild $V` — never allow; `eval` and `-c`-style string payloads are word-scanned +
 re-classified); **DENY**: `sops`, `sudo`/`sudoedit`/`pkexec`/`doas` (never downgraded —
-detection covers every single-command spelling probed by EIGHT review-battery rounds —
+detection covers every single-command spelling probed by NINE review-battery rounds —
 **bounded by the documented residual set, not unlimited**: quotes/escapes/byte-exact ANSI-C,
 the full precommand family incl. package runners with COMPLETE flag specs, clusters and
 `env -S` payload splicing — out-of-spec flags and GNU-escape payloads fail closed (the
