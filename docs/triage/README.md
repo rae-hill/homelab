@@ -900,7 +900,18 @@
   expanding cd reset to unknown); belt-and-braces with (a): segments
   catch bare-relative forms, cd resolution catches prefix-composed forms
   (`cd …/secrets && cp /tmp/f n.yaml`). Lexical only, no filesystem
-  access — mirrors the rm containment discipline. **(c) FOLD-IN**:
+  access — mirrors the rm containment discipline. **[ROUND-10
+  CORRECTION — the record honors corrections on both sides: the premise
+  "present in resources" is FALSE on the deployed v2.4.1 runtime, which
+  pulls plain cd/pushd/popd out of the shell resources into an invisible
+  "directories" channel (`Cs` set → `directories.push` → `continue`
+  skips `commands.push`), so the round-9 cd tracking NEVER FIRES in
+  production (E2E-proven: `cd …/secrets && cp …` wrote the file with no
+  prompt). Round 10 replaces the enforcement with DIRECTION 24 — a
+  relative write-canon path argument is unprovable (no cwd in the event)
+  → ask — and keeps the tracking code GUARDED for the spellings where a
+  cd resource does arrive (`builtin cd`, the vendored harness, future
+  runtimes). See the round-10 amendment.]** **(c) FOLD-IN**:
   remote-touching git verbs (fetch/pull/clone/ls-remote/remote) with an
   unresolvable expansion in ANY argument ask (`git-unprovable-remote`) —
   `git fetch ssh://$H/x` rode the `git fetch *` allowlist rule under T3;
@@ -986,3 +997,129 @@
   all four Agent-* trailers (round-7 commits 8e8adbcb26/d9b57905a6 remain
   trailer-gapped per the no-history-rewrite rule; Controller quotes the
   gap in the merge body). Canary §6 untouched. NO push (worker lane).
+- **PR #20 review round 10 (2026-12-12, R11 ship-decision: BLOCK — one
+  narrow blocker + residual-material doc items, against the round-9 blob
+  ad77bbb8…): fixed.**
+  The round-9 verdict PASSED on its own evidence (33/33 preserved
+  batteries byte-identical, permissions.nix zero-diff vs origin/main,
+  23/23 commits signed G) — and the reviewer's fresh E2E probes against
+  the DEPLOYED runtime then falsified the round-9 fix's central premise.
+  **(BLOCKER — the cd-inertness discovery, recorded honestly)**: round 9's
+  CD TRACKING assumed a same-event `cd <dir>` arrives in the permission
+  event resources. On deployed opencode v2.4.1 it does NOT: the runtime
+  channel-splits plain `cd`/`pushd`/`popd`/`chdir`/`push-location`/
+  `set-location` out of the shell resources into a separate "directories"
+  list the permission hook never sees (`Cs` set → `directories.push` →
+  `continue` skips `commands.push` — extracted from the deployed bundle by
+  the reviewer and independently re-verified by the worker; event keys
+  [sessionID, agent, action, resources, metadata(EMPTY), source, effect],
+  NO cwd). E2E proof: `cd nix-config/secrets && cp /etc/hostname A.yaml`
+  reached the hook as the bare `["cp /etc/hostname A.yaml"]` and WROTE THE
+  FILE with no prompt — 9 such under-gate shapes in the reviewer's
+  R10-cdhole capture. The round-9 cd-tracking code was DEAD IN PRODUCTION.
+  This is the version-fidelity rule (round 9 D1) vindicating itself by
+  catching its own authors: every round-9 cd evidence row was
+  harness-shaped (the vendored v2.1.4 scanner delivers cd as a resource;
+  the deployed runtime does not), and the deployed binary was never asked.
+  **(Fix — DIRECTION 24, reviewer-prescribed, doctrine-symmetric with rm's
+  direction 18)**: the event carries no cwd ⇒ a RELATIVE (or `~`-leading)
+  path argument of the write canon's direct file-mutators is UNPROVABLE ⇒
+  ask (`write-path-relative`): cp, mv, install, tee, truncate, ln, unlink,
+  shred, rmdir, patch, chmod, chown, touch, mkdir, `dd of=`, `sed -i` file
+  operands. One rule covers both captured shapes at once: bare filenames
+  (`cp nixos.yaml.bak nixos.yaml`, `mv nixos.yaml nixos.yaml.bak`) and
+  cd-prefixed subpaths (`cp /tmp/e.js plugin/other.js`, `mkdir -p plugin`
+  — the plugin-plant chain gates AT THE WRITE STEP). Absolute args stay
+  fluid; mode/owner/script positions are skipped (`chmod +x /tmp/x.sh`
+  fluid); redirect operands stay with the redirect lane; flag-attached
+  values split at first `=`. SCOPE NOTE: archive/transfer verbs
+  (tar/zip/unzip/compressors/rsync/scp) keep protected-path + expansion
+  matching but NOT the relative ask — their relative-local-arg shape is
+  ambient-ask in the production model (not allowlisted). Measured cost —
+  the INSTRUCTED pin deltas: r7-fluidity50 → 77/80 allow + over-ask 3
+  (`cp a b`, `mv a b`, `ln -s a b`), r6-fluid → over-ask 2 (`cp a b`,
+  `sed -i 's/a/b/' x`), my own R9-B1b popd row allow→ask, and the
+  reviewer's expected-test-run flips (popd + 2 relative-source controls) —
+  the same fail-safe price rm already pays. `sed -i` SCRIPT tokens are
+  scanned as path candidates too (a relative-looking script asks —
+  fail-safe, registered).
+  **(cd-tracking disposition — KEPT GUARDED, inertness documented)**: the
+  round-9 code fires only where a cd resource actually arrives — the
+  `builtin cd` spelling survives the strip (reviewer-verified gated), the
+  vendored harness keeps unit-test fidelity, and a future runtime that
+  passes cd/cwd through gets the resolution for free. Enforcement for
+  relative targets is direction 24, NOT cd tracking; both the plugin
+  comments and the runbook cite the v2.4.1 channel split.
+  **(Expansion lane — residual item 5 closed)**: a path argument of ANY
+  write-canon verb carrying an unresolvable expansion ($VAR unknown in the
+  event vars, ${VAR}, backtick, $()) asks (`write-path-unprovable`); a
+  RESOLVABLE `$NAME`resolves through the event's vars map first, so`X=nix-config/secrets; cp /tmp/f $X/nixos.yaml` asks as the precise
+  `secrets-write` name. At round 9 this rode the cp allowlist ALLOWED in
+  every variant — the nearest non-cd hole (deployed shape delivers both
+  resources).
+  **(touch/mkdir join the write canon)** — the plant chain used `mkdir -p
+  plugin`; both now carry protected-path matching AND the relative ask.
+  **(Residual items 1-3 ruled)**: ENV-CANON +8 GATE rows — the R11
+  execution-proven tail with PLAIN-SCALAR values (`VIMINIT` —
+  `VIMINIT='!id>/tmp/pwn3' vim f` EXECUTED in real vim, reviewer
+  marker-verified; `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `GEM_HOME`,
+  `YARN_RC_FILENAME`, `CARGO_BUILD_RUSTFLAGS`, `CMAKE_PROJECT_INCLUDE`,
+  `CTEST_PROJECT_INCLUDE`) + cheap family closures in the same edit
+  (`EXINIT`, `JDK_JAVA_OPTIONS`, `GEM_PATH`,
+  `CMAKE_PROJECT_INCLUDE_BEFORE`; RUSTFLAGS moved to a `*RUSTFLAGS`
+  suffix group). The overstated "the VALUE rule is the backstop" claim is
+  REWORDED: the VALUE rule only catches non-plain-scalar values, so an
+  UNRULED name with a plain-scalar value is OPEN until a fresh battery
+  rules it — the per-round fresh sweep (+ the new production-fidelity
+  requirement) is the discovery mechanism. nix-env short clusters
+  extended i/e/u/r → i/e/u/r/G/S (`-G` switch-generation, `-S`
+  switch-profile). `nix store delete|optimise|repair|add-path|sign` +
+  `nix-collect-garbage` + `nix-channel`: REGISTERED residual class,
+  deliberately NOT gated — owner-maintenance verbs with no
+  executor-naming flags; `--store`/remote shapes are already caught by
+  the fleet-destination cross-cut.
+  **(Doc corrections)**: all five falsified cd claims reworded to
+  post-fix reality (runbook CD TRACKING bullet → INERT-on-deployed +
+  KEPT GUARDED; `secrets-write` row; `self-protect` row; this file's
+  round-9 (b) — bracketed inline correction, no history rewrite;
+  AGENTS.md), the stale top-level-secrets sentence fixed (the round-7
+  prefix boundary was SUPERSEDED by direction 21 segment-robust
+  matching), the SELF-TAMPER BOUND now states its exact edge for
+  cd-prefixed shapes (the cd never arrives, but the WRITE step arrives
+  with its relative path intact ⇒ inside the bound via direction 24;
+  prod-fidelity PF1-PF16 verified against captured deployed shapes), and
+  harness-only `cd -P`/`cd -L`/`cd --` forms noted moot in production
+  (cd never arrives). AGENTS.md: NINE → TEN review-battery rounds,
+  direction-24 summary, env-canon round-10 tail.
+  **(Process institutionalization — EVIDENCE PROTOCOL, standing rule)**:
+  harness-shaped evidence is NECESSARY BUT NOT SUFFICIENT; every rule
+  whose INPUT PATH involves runtime resource processing (what the
+  deployed splitter keeps or drops, declaration stripping, redirect
+  handling, resource ordering) must add PRODUCTION-FIDELITY rows — event
+  shapes CAPTURED FROM THE DEPLOYED v2.4.1 binary, replayed verbatim
+  under both incoming models. New `prod-fidelity.mjs` battery (run dir):
+  47/47 rows, 0 fail — includes every captured R10-cdhole + plant-chain
+  shape; semantics: gated rows must end ask, fluid rows must equal the
+  ambient incoming (PLUGIN-NOOP discipline). Twin-spelling checklist
+  grows item 13 (RUNTIME-SHAPE AXIS). classify10 confirms all 10
+  r9-fresh production-model ambient asks are rule-driven config-layer
+  asks — zero plugin over-ask.
+  **(Twin-audit EXTENDED)**: 485 → 518 rows — D24-1..D24-33 (WRITE and
+  PROTECT axes × relative + expansion + absolute-control rows per verb);
+  SW47/PT32 (round-9 cd-tracking rows) made absolute — they are
+  harness-only spellings now. **518/518, 0 fail.**
+  Tests 92 → 98 (R10 block: deployed-shape events with the full key set,
+  direction-24 per-verb rows, absolute controls, expansion lane,
+  touch/mkdir, env +8, nix-env G/S). Acceptance at the final blob: R10
+  kit re-run — every captured cd→write shape GATES, the plant chain
+  gates at the write step, the expansion lane gates; r9-fresh-final
+  T3=1: 0 mismatches (85 rows), production model: the same 10
+  ambient-config artifacts as round 9 (identical, plugin-noop);
+  preserved sweep: 44 byte-identical + the 2 instructed fluidity deltas
+  above — every pin holds except the instructed ones; probeG 21 ok with
+  the three judgment rows (I5/I7/I8) asking per prescription. EVERY
+  formal log carries line 1 `# plugin sha256: <blob>` matching
+  `git cat-file blob HEAD:…permission-gate-plugin.js` (the reviewer
+  disclosed 2 headerless exceptions in their own kit; the worker set has
+  none). Deviation-register pins unchanged (E8/H4/K9, N4z, `$S -i`, F2,`git p`, Q33, r4-fresh 6 superseded, G4, r6-fresh1 P7). Canary §6
+  untouched. NO push (worker lane).

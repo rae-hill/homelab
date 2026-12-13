@@ -272,8 +272,8 @@ expansions/globs, inexact escapes, symlink components, checkout roots, worktree 
 the bases themselves always ask; owner decision 2026-12-11b), ANY write-redirect target
 outside sinks/sanctioned dirs on ANY otherwise-fluid command (`cat x > ~/.bashrc` → ask;
 redirect-target containment), EXECUTOR ASSIGNMENTS (round-5 A5 + round-6 M1/M4 state-executor
-list — CLOSED CANON since round 8, full gate/benign/residual rulings in the runbook ENV-CANON
-table — ask even for PLAIN-SCALAR values: `PATH` (command-name hijack, execution-proven),
+list — CLOSED CANON since round 8, extended rounds 9-10 (full gate/benign/residual rulings in the runbook ENV-CANON
+table — round-10 D2 tail: `VIMINIT`/`EXINIT`, `JAVA_TOOL_OPTIONS`/`_JAVA_OPTIONS`/`JDK_JAVA_OPTIONS`, `GEM_HOME`/`GEM_PATH`, `YARN_RC_FILENAME`, `CMAKE_PROJECT_INCLUDE`(+`_BEFORE`)/`CTEST_PROJECT_INCLUDE`; `CARGO_BUILD_RUSTFLAGS` via `*RUSTFLAGS`) — ask even for PLAIN-SCALAR values: `PATH` (command-name hijack, execution-proven),
 `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH`, `PYTHONPATH`, `PERL5LIB`, `RUBYLIB`, `TCLLIBPATH`, `BASH_ENV`,
 `ENV`, `NODE_OPTIONS`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `SSH_ASKPASS`, `SSH_AUTH_SOCK`
 (round 7: fake-agent socket mediates every key op + touch-gated signature), `SUDO_ASKPASS`,
@@ -331,14 +331,20 @@ ssh://augustus/…` RAN git-upload-pack ON the host — incl. flag-attached `--r
 `machinectl`/`busctl` et al. `-H`/`-M`/`--host[=]`/`--machine[=]` `<fleet>` ask;
 `NIX_REMOTE`/`NIX_SSHOPTS` are executor-env gated; curl/wget to fleet hosts NOT gated —
 documented judgment: HTTP APIs are service-authenticated, ssh transport is shell), `webfetch`, edits to `nix-config/**/secrets/**` + `.sops.yaml` + `~/.config/sops*`
-(rounds 7-9: on EVERY write surface — the WRITE-VERB CANON `cp`/`mv`/`install`/`tee`/`dd of=`/
-`sed -i`/`truncate`/`ln`/`unlink`/`shred`/`patch`/`chmod`/`chown`/`rsync`/`scp`/`tar`/`zip`/
+(rounds 7-10: on EVERY write surface — the WRITE-VERB CANON `cp`/`mv`/`install`/`tee`/`dd of=`/
+`sed -i`/`truncate`/`ln`/`unlink`/`shred`/`rmdir`/`patch`/`chmod`/`chown`/`touch`/`mkdir`/
+`rsync`/`scp`/`tar`/`zip`/
 `unzip`/compressors with ANY secrets path argument asks (`secrets-write`), plus `rm` and
 write-redirects even inside a sanctioned repo checkout; round 9 B1: matching is
 SEGMENT-ROBUST — a path segment exactly `secrets` asks with any prefix or none (`cp /tmp/x
 secrets/nixos.yaml` from a secrets-adjacent workdir was the ordinary-idiom hole), flag-attached
-values (`--directory=…`, `of=…`) are split and matched, and a same-event `cd`/`pushd` RESOLVES
-later relative targets lexically (cd tracking; popd/bare cd/expanding cd reset tracking);
+values (`--directory=…`, `of=…`) are split and matched; round 10 DIRECTION 24: a RELATIVE (or
+`~`-leading) path argument of the direct file-mutators ASKS (`write-path-relative`) — the event
+carries NO cwd: deployed v2.4.1 strips plain cd/pushd/popd into an invisible "directories"
+channel, so `cd …/secrets && cp /tmp/f n.yaml` arrives as the BARE relative write and gates at
+the write step (the round-9 cd-tracking code stays GUARDED for spellings where a cd resource
+does arrive — `builtin cd`, harness, future runtimes); unresolvable expansions in canon path
+args ask (`write-path-unprovable`);
 tar/zip exec flags (`--to-command`, `--checkpoint-action`, `--use-compress-program`/`-I`,
 `--unzip-command`) ask (`write-verb-exec-flag`); carve-outs documented: VCS worktree
 ops on tracked files, repo formatters, read verbs), the gate's OWN enforcement surface
@@ -353,7 +359,7 @@ word OR decision-carrying argument (`$CMD`, `${x:-…}`, `{a,b}`, `git $A`, `ssh
 `git fetch ssh://$H/x` (round 9: remote-verb URL/refspec expansions — `git-unprovable-remote`),
 `nixos-rebuild $V` — never allow; `eval` and `-c`-style string payloads are word-scanned +
 re-classified); **DENY**: `sops`, `sudo`/`sudoedit`/`pkexec`/`doas` (never downgraded —
-detection covers every single-command spelling probed by NINE review-battery rounds —
+detection covers every single-command spelling probed by TEN review-battery rounds —
 **bounded by the documented residual set, not unlimited**: quotes/escapes/byte-exact ANSI-C,
 the full precommand family incl. package runners with COMPLETE flag specs, clusters and
 `env -S` payload splicing — out-of-spec flags and GNU-escape payloads fail closed (the
