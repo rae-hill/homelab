@@ -1647,7 +1647,13 @@
   209 R15 logs carry the frozen blob sha on line 1). Registry stays 32
   (0/17 over-ask reproduced; zero measured cost). AGENTS.md → FIFTEEN
   rounds + the wiring-closure canon text.
-  **(Acceptance at blob c1e1744c…)**: probe15 64/64 (the reviewer's
+  **(Acceptance at blob 5ff6a643… — RE-FROZEN once, disclosed: the
+  first 209 logs were frozen at c1e1744c…, but the repo dprint gate
+  required a one-line cosmetic wrap in the payload-scan branch (else-if
+  braces — functionally identical, suite 131/131 unchanged); ALL logs
+  were regenerated at the canonical blob BEFORE any push. The worker's
+  first two "formatting rc=0" readings were pipe-masked (`$?` after
+  `tail`) — caught on clean re-run, recorded honestly)**: probe15 64/64 (the reviewer's
   25-row root-route shapes, nix-env pins, structural rows, three-step
   chain under the captured T3 shape, 0/17 over-ask rows, de-minimis
   rulings, round-14 regressions); payload-probe 26/26; placement-audit
