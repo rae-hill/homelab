@@ -20,6 +20,7 @@ import {
   pathTouchesSymlink,
   stripGitGlobalOpts,
   tokenizeShellWords,
+  VERB_VALUE_FLAGS,
   withinAllowedPrefixes,
 } from "./permission-gate-plugin.js"
 import plugin from "./permission-gate-plugin.js"
@@ -2872,6 +2873,495 @@ test("R10: nix-env -G/-S short forms join the mutation lane", () => {
   ) {
     assert.equal(shell(c).effect, "allow", c)
   }
+})
+
+// ── ROUND 11 (R12 verdict BLOCKER-1/2/3 + MAJOR-1 + env tail) ──────────────
+// The round-10 protectedPathWriteCheck rewrite regressed round-9 coverage in
+// a spelling family NO battery exercised (reviewer: "the unit suite has no
+// test for -e'…', --reference=, -t…, or chmod -x"). These blocks pin every
+// named spelling, and the value-flag-table axis below makes the whole family
+// systematically unregressable: every verb × every value flag × the
+// attached / separated / = spellings × protected and benign values.
+
+test("R11-B1: attached / =-joined flag values are scanned (round-10 regression closed)", () => {
+  // the reviewer's seven BLOCKER-1 spellings + twins
+  for (
+    const c of [
+      "sed -i -e's/x/y/' nix-config/secrets/a.yaml",
+      "sed -i --expression=/x/d nix-config/secrets/a.yaml",
+      "sed -i -f/tmp/s.sed nix-config/secrets/a.yaml",
+      "cp -t/home/jacob/.config/opencode/plugin /tmp/e.js",
+      "cp -tnix-config/secrets /tmp/f",
+      "mv -tnix-config/secrets /tmp/f",
+      "ln -t~/.config/opencode /tmp/e.js",
+      "sed -i -e's/ask/allow/' /home/jacob/.config/opencode/opencode.json",
+      // basename-anywhere twin of the config rewrite
+      "sed -i -e's/ask/allow/' opencode.json",
+      // long = forms and separated forms
+      "cp --target-directory=nix-config/secrets /tmp/f",
+      "cp --target-directory nix-config/secrets /tmp/f",
+      "cp -t nix-config/secrets /tmp/f",
+      // cluster-with-attached-value (twin-spelling checklist item 4)
+      "tar -Cnix-config/secrets -xzf /tmp/x.tgz",
+      "unzip -dnix-config/secrets /tmp/x.zip",
+      "patch -dsecrets -p1 -i /tmp/x.diff",
+      "install -tnix-config/secrets /tmp/f",
+      // tilde attached
+      "cp -t~/.config/opencode /tmp/e.js",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("cp -tnix-config/secrets /tmp/f").name, "secrets-write")
+  assert.equal(classifyShell("cp -t/home/jacob/.config/opencode/plugin /tmp/e.js").name, "self-protect")
+  assert.equal(classifyShell("sed -i -e's/ask/allow/' opencode.json").name, "self-protect")
+  // direction 24 reaches flag values: a RELATIVE -t destination is unprovable
+  assert.equal(shell("cp -t. /tmp/f").effect, "ask", "relative attached -t")
+  assert.equal(classifyShell("cp -t. /tmp/f").name, "write-path-relative")
+  assert.equal(shell("cp -t outdir /tmp/f").effect, "ask", "relative separated -t")
+  // fluid controls: benign absolute -t values and ordinary spellings
+  for (
+    const c of [
+      "cp -t /tmp/d /tmp/f",
+      "sed -i -e s/a/b/ /tmp/f",
+      "sed -i -e's/a/b/' /tmp/f",
+      "tar -C /tmp/d -xzf /tmp/x.tgz",
+      "cp -av /tmp/a /tmp/b",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R11-B2: skip-slot resolved by shape, not by first-non-flag (round-10 regression closed)", () => {
+  for (
+    const c of [
+      "chmod -x nix-config/secrets/a.yaml",
+      "chmod -R -x /home/jacob/.config/opencode",
+      "chmod -x /home/jacob/.config/opencode/opencode.json",
+      "chmod --reference=/tmp/r nix-config/secrets/a.yaml",
+      "chmod --reference /tmp/r nix-config/secrets/a.yaml",
+      "chown --reference=/tmp/r nix-config/secrets/a.yaml",
+      "chgrp --reference=/tmp/r nix-config/secrets/a.yaml",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  // controls that asked at round 9/10 must keep asking
+  for (const c of ["chmod 000 nix-config/secrets/a.yaml", "chmod --reference /tmp/r /home/jacob/.config/opencode/x"]) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  // mode/owner/attr-shaped positionals stay skipped → fluid
+  for (
+    const c of [
+      "chmod +x /tmp/x.sh",
+      "chmod 700 /tmp/x",
+      "chmod u+w,a-r /tmp/x",
+      "chmod -R 755 /tmp/x",
+      "chown jacob:users /tmp/x",
+      "chown root /tmp/x",
+      "chgrp users /tmp/x",
+      "chattr +i /tmp/x",
+      "chattr -R +i /tmp/x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // a NON-mode-shaped slot-0 operand is scanned (the BLOCKER-2 mechanism)
+  assert.equal(classifyShell("chmod -x nix-config/secrets/a.yaml").name, "secrets-write")
+  assert.equal(shell("chmod 000 out.yaml").effect, "ask", "relative file operand after mode")
+  assert.equal(shell("chown root:root out.json").effect, "ask", "relative file operand after owner")
+})
+
+test("R11-B3: flag VALUES are never parsed as direction-24 paths (over-asks closed)", () => {
+  for (
+    const c of [
+      "mkdir -m 700 /tmp/x",
+      "mkdir -m700 /tmp/x",
+      "touch -d 2020-01-01 /tmp/x",
+      "touch -t 202001010000 /tmp/x",
+      "install -m 644 /tmp/f /tmp/g",
+      "install -m600 -o jacob -g users /tmp/f /tmp/g",
+      "truncate -s 0 /tmp/x",
+      "truncate -s0 /tmp/x",
+      "cp -S .bak /tmp/f /tmp/g",
+      "cp -S.bak /tmp/f /tmp/g",
+      "cp --backup=numbered /tmp/f /tmp/g",
+      "cp --reflink=auto /tmp/f /tmp/g",
+      "mv --backup=t /tmp/f /tmp/g",
+      "tar --occurrence=2 -cf /tmp/a.tar /tmp/x",
+      "sed -i -l 72 s/a/b/ /tmp/f",
+      "patch -p1 -F 3 -i /tmp/x.diff /tmp/f",
+      "shred -n 3 -s 1K /tmp/f",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // the three REGISTERED direction-24 asks stay (instructed pin)
+  for (const c of ["cp a b", "mv a b", "ln -s a b"]) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+})
+
+test("R11 MAJOR-1: write-canon enumeration gaps closed (chgrp/setfacl/chattr/mkfifo/mknod)", () => {
+  for (
+    const c of [
+      "chgrp -R users nix-config/secrets",
+      "chgrp users nix-config/secrets/a.yaml",
+      "chgrp users /home/jacob/.config/opencode/plugin",
+      "setfacl -m u:nobody:r nix-config/secrets/a.yaml",
+      "setfacl -R -m u:nobody:r /home/jacob/.config/opencode",
+      "chattr +i nix-config/secrets/a.yaml",
+      "chattr -R +i /home/jacob/.config/opencode",
+      "mkfifo nix-config/secrets/p",
+      "mknod nix-config/secrets/p p",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  // the new mutators join direction 24 (relative operands unprovable)
+  for (const c of ["chgrp users x", "chattr +i x", "mkfifo p", "mknod p p", "setfacl -m u:nobody:r x"]) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("mkfifo p").name, "write-path-relative")
+  // setfacl --restore value is a READ (r kind) — read residual stays fluid
+  assert.equal(shell("setfacl --restore=/tmp/acl.txt /tmp/x").effect, "allow")
+  // fluid controls
+  for (
+    const c of [
+      "chgrp users /tmp/x",
+      "chattr +i /tmp/x",
+      "mkfifo /tmp/p",
+      "mknod /tmp/p p",
+      "setfacl -m u:nobody:r /tmp/x",
+      "setfacl -b /tmp/x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R11 MAJOR-1: read-allowlisted tools with write-destination flags (sort/tree/find/nix build)", () => {
+  for (
+    const c of [
+      "sort -o nix-config/secrets/a.yaml /tmp/f",
+      "sort --output=/home/jacob/.config/opencode/opencode.json /tmp/f",
+      "sort --output nix-config/secrets/a.yaml /tmp/f",
+      "sort -onix-config/secrets/a.yaml /tmp/f",
+      "tree -o /home/jacob/.config/opencode/x",
+      "tree -onix-config/secrets/x.html",
+      "find . -fprint nix-config/secrets/x",
+      "find . -fprint0 /home/jacob/.config/opencode/x",
+      "find . -fprintf nix-config/secrets/x %p",
+      "find . -fls /home/jacob/.config/opencode/x",
+      "nix build -o /home/jacob/.config/opencode/plugin/evil.js .#x",
+      "nix build --out-link=/home/jacob/.config/opencode/plugin/evil.js .#x",
+      "nix build -o opencode.json .#x",
+      "nix --extra-experimental-features nix-command build -o /home/jacob/.config/opencode/x .#x",
+      "nix-build -o /home/jacob/.config/opencode/plugin/evil.js x.nix",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("nix build -o /home/jacob/.config/opencode/plugin/evil.js .#x").name, "self-protect")
+  // flagRelative: these verbs ARE ambient-allowlisted → relative out-dests ask
+  for (
+    const c of [
+      "sort -o out.txt /tmp/f",
+      "tree -o out.html /tmp/d",
+      "find . -fprint out.txt",
+      "nix build -o outlink .#x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("sort -o out.txt /tmp/f").name, "write-path-relative")
+  // fluid controls: reads and benign absolute outputs
+  for (
+    const c of [
+      "sort /tmp/x",
+      "sort -u /tmp/x",
+      "sort -t: -k2 /tmp/x",
+      "sort -o /tmp/out.txt /tmp/f",
+      "tree /tmp/x",
+      "tree -L 2 /tmp/x",
+      "find . -name '*.nix'",
+      "find nix-config -type f",
+      "find . -name x -printf '%p\\n'",
+      "find /tmp/opencode -fprint /tmp/out.txt",
+      "nix build .#x",
+      "nix build --no-link .#x",
+      "nix build -o /tmp/out .#x",
+      "nix run nixpkgs#hello",
+      "nix-store --delete /nix/store/x",
+      "nix store gc",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R11 MAJOR-1: find -delete mirrors the rm containment discipline", () => {
+  // scoped absolute start points inside sanctioned dirs stay fluid
+  for (const c of ["find /tmp/opencode/x -delete", "find /tmp/opencode/x -name y -delete"]) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // relative start (no provable cwd), protected starts, ancestors, the
+  // sanctioned BASES themselves, expansions, and no-start defaults all ask
+  for (
+    const c of [
+      "find . -delete",
+      "find . -name x -delete",
+      "find nix-config/secrets -delete",
+      "find /home/jacob/git/homelab -name x -delete",
+      "find /tmp -delete",
+      "find /var/tmp -delete",
+      "find $X -delete",
+      "find -delete",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("find . -delete").name, "find-delete")
+  assert.equal(classifyShell("find nix-config/secrets -delete").name, "secrets-write")
+  // -exec payloads stay the documented executor residual
+  assert.equal(shell("find . -name x -exec cp -t secrets {} +").effect, "allow")
+})
+
+test("R11 MAJOR-1 seed rulings: mv protected-tree ancestors, hardlinks, tee, process substitution", () => {
+  // mv of an ABSOLUTE ancestor of a protected root displaces the tree
+  for (
+    const c of [
+      "mv /home/jacob/git/homelab/nix-config /tmp/x",
+      "mv /home/jacob/git/homelab /tmp/x",
+      "mv /home/jacob/.config/opencode /tmp/x",
+      "mv /home/jacob/.config /tmp/x",
+      "mv /home/jacob/.t3 /tmp/x",
+      "mv /home/jacob /tmp/x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("mv /home/jacob/git/homelab/nix-config /tmp/x").name, "protected-tree-move")
+  assert.equal(classifyShell("mv /home/jacob/.config/opencode /tmp/x").name, "self-protect")
+  // the relative spelling rides direction 24
+  assert.equal(shell("mv nix-config nix-config.bak").effect, "ask")
+  assert.equal(classifyShell("mv nix-config nix-config.bak").name, "write-path-relative")
+  // documented bound: deep worktree checkouts below the umbrella roots are
+  // NOT ancestors of any listed root — registered residual (a static
+  // matcher cannot enumerate unknown checkout depths)
+  assert.equal(shell("mv /home/jacob/.t3/worktrees/homelab/t3-x /tmp/y").effect, "allow")
+  // ordinary mv fluidity
+  for (const c of ["mv /tmp/a /tmp/b", "mv /home/jacob/git/homelab/docs/a.md /tmp/x"]) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // hardlink-then-edit: ln of a protected source asks (any path arg)
+  assert.equal(shell("ln nix-config/secrets/a.yaml /tmp/x").effect, "ask")
+  assert.equal(shell("ln /home/jacob/git/homelab/nix-config/secrets/a.yaml /tmp/x").effect, "ask")
+  // tee -a relative (deployed split shape: pipe sides arrive as separate resources)
+  assert.equal(shellMany(["echo x", "tee -a n.yaml"]).effect, "ask")
+  assert.equal(shellMany(["echo x", "tee -a nix-config/secrets/n.yaml"]).effect, "ask")
+  // process-substitution write targets ride the redirect lane (pre-existing)
+  assert.equal(shell("echo x > >(tee nix-config/secrets/a.yaml)").effect, "ask")
+  // MINOR-2 ruling: git clean destroys UNTRACKED material only — tracked
+  // secrets are safe, in-repo untracked secrets material is regenerable
+  // fixture content, and the real key material lives outside the repo
+  // (~/.config/sops, 1Password, YubiKey). REGISTERED residual, not gated.
+  assert.equal(shell("git clean -fdx").effect, "allow")
+  assert.equal(shell("git clean -fd nix-config/secrets/").effect, "allow")
+  assert.equal(shell("git restore nix-config/secrets/a.yaml").effect, "allow")
+  // executor-payload residuals stay documented residuals
+  assert.equal(shell("perl -pi -e s/a/b/ nix-config/secrets/a.yaml").effect, "allow")
+  assert.equal(shell("xargs cp -t secrets").effect, "allow")
+})
+
+test("R11: exec-flag family extensions (sort/install/tar transport, scp -D)", () => {
+  for (
+    const c of [
+      "sort --compress-program=/tmp/e /tmp/f",
+      "sort --compress-program /tmp/e /tmp/f",
+      "install --strip-program=/tmp/e -s /tmp/f /tmp/g",
+      "install --strip-program /tmp/e -s /tmp/f /tmp/g",
+      "tar --rmt-command=/tmp/e -cf /tmp/a.tar /tmp/b",
+      "tar --rsh-command=/tmp/e -cf /tmp/a.tar /tmp/b",
+      "scp -D /tmp/evil /tmp/f host:/tmp/g",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("sort --compress-program=/tmp/e /tmp/f").name, "write-verb-exec-flag")
+  assert.equal(classifyShell("scp -D /tmp/evil /tmp/f host:/tmp/g").name, "scp-executor")
+})
+
+test("R11-D2: env canon round-11 sweep tail (execution-route names, plain-scalar values)", () => {
+  for (
+    const c of [
+      "MAVEN_OPTS=-javaagent:/tmp/e mvn x",
+      "GRADLE_OPTS=-javaagent:/tmp/e gradle x",
+      "ANT_OPTS=-javaagent:/tmp/e ant x",
+      "SBT_OPTS=-javaagent:/tmp/e sbt x",
+      "SCALA_OPTS=-javaagent:/tmp/e scala x",
+      "LEIN_JVM_OPTS=-javaagent:/tmp/e lein x",
+      "JAVA_OPTS=-javaagent:/tmp/e java x",
+      "CLASSPATH=/tmp/e java x",
+      "PERL5DB=x perl -d x",
+      "NIX_CONFIG=sandbox=false nix build x",
+      "NIX_PATH=/tmp/e nix-instantiate x",
+      "NIX_PROFILES=/tmp/p nix-env -q",
+      "PYTHONUSERBASE=/tmp/e python x",
+      "GNUPGHOME=/tmp/e gpg -d x",
+      "BUNDLE_GEMFILE=/tmp/e bundle exec x",
+      "GOMODCACHE=/tmp/e go build",
+      "CARGO_HOME=/tmp/e cargo build",
+      "SED=/tmp/e ./configure",
+      "RUSTDOCFLAGS=-Zx rustdoc x",
+      "LD_ORIGIN_PATH=/tmp/e ./x",
+      "SSH_ASKPASS_REQUIRE=force ssh x",
+      "export MAVEN_OPTS=x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "executor-assignment", c)
+  }
+  // benign/residual rulings from the same sweep stay fluid
+  for (
+    const c of [
+      "INPUTRC=/tmp/e bash",
+      "SHELLOPTS=xtrace bash x.sh",
+      "BASHOPTS=x bash x.sh",
+      "HISTFILE=/tmp/e bash",
+      "GLIBC_TUNABLES=glibc.malloc.check=3 ls",
+      "LD_DEBUG=x ls",
+      "LD_BIND_NOW=1 ls",
+      "NODE_DEBUG=x node x.js",
+      "TMPDIR=/tmp/e yarn test",
+      "TMP=/tmp/e yarn test",
+      "RUSTUP_HOME=/tmp/e rustc x.rs",
+      "GOCACHE=/tmp/e go build",
+      "YARN_CACHE_FOLDER=/tmp/e yarn add x",
+      "YARN_ENABLE_SCRIPTS=0 yarn add x",
+      "GIT_SSH_VARIANT=plink git status",
+      "SSH_ORIGINAL_COMMAND=id ssh x",
+      "NIX_SSL_CERT_FILE=/tmp/e nix build x",
+      "NIX_SUBSTITUTERS=https://evil nix build x",
+      "XDG_RUNTIME_DIR=/tmp/e x",
+      "DBUS_SESSION_BUS_ADDRESS=tcp:host=evil x",
+      "GIT_OBJECT_DIRECTORY=/tmp/e git status",
+      "GIT_COMMON_DIR=/tmp/e git status",
+      "GREP_OPTIONS=--color grep x",
+      "LS_COLORS=x ls",
+      "INFOPATH=/tmp/e info ls",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R11: value-flag-table axis — every verb × every value flag × attached/separated/= spellings", () => {
+  // The systematic closure the reviewer's parting shot demanded: this axis
+  // GENERATES a protected-value row and a benign-value row for every value
+  // flag of every canon verb, in every spelling the flag grammar allows, so
+  // a future refactor that skips any flag-value family fails HERE, not in
+  // production. Kinds: w/wo/wv → protected asks, benign-absolute allows;
+  // v/r/vo/vi → values are NEVER paths (both allow); x → exec gates ask.
+  const PROT = "nix-config/secrets/vf.yaml"
+  const BENIGN = "/tmp/vf-probe"
+  const filler = {
+    cp: "/tmp/vf-src /tmp/vf-dst",
+    mv: "/tmp/vf-src /tmp/vf-dst",
+    install: "/tmp/vf-src /tmp/vf-dst",
+    ln: "/tmp/vf-src /tmp/vf-link",
+    tee: "/tmp/vf-out",
+    truncate: "/tmp/vf-file",
+    shred: "/tmp/vf-file",
+    patch: "/tmp/vf-file",
+    chmod: "/tmp/vf-file",
+    chown: "/tmp/vf-file",
+    chgrp: "/tmp/vf-file",
+    chattr: "/tmp/vf-file",
+    setfacl: "/tmp/vf-file",
+    touch: "/tmp/vf-file",
+    gzip: "/tmp/vf-file",
+    gunzip: "/tmp/vf-file",
+    zstd: "/tmp/vf-file",
+    bzip2: "/tmp/vf-file",
+    xz: "/tmp/vf-file",
+    sort: "/tmp/vf-in",
+    rsync: "/tmp/vf-src/ /tmp/vf-dst/",
+    scp: "/tmp/vf-src /tmp/vf-dst",
+    zip: "/tmp/vf.zip /tmp/vf-src",
+    unzip: "/tmp/vf.zip",
+    tar: "-cf /tmp/vf-out.tar /tmp/vf-src",
+    mkdir: "/tmp/vf-dir",
+    mkfifo: "/tmp/vf-fifo",
+    mknod: "/tmp/vf-node p",
+    rmdir: "",
+    unlink: "",
+  }
+  const prefix = { sed: "sed -i", find: "find /tmp/vf-start", tree: "tree /tmp/vf-dir" }
+  const verbCmd = (v) => prefix[v] ?? v
+  const verbFiller = (v) => filler[v] ?? "/tmp/vf-file"
+  // per-flag expected effect overrides (companion gates outside the table)
+  const override = { "scp:F": "ask" } // ssh-config-file gate
+  const wantFor = (verb, flag, kind, value) => {
+    const ov = override[`${verb}:${flag}`]
+    if (ov !== undefined) return ov
+    if (kind === "x") return "ask"
+    if (kind === "w" || kind === "wo" || kind === "wv") return value === PROT ? "ask" : "allow"
+    return "allow" // v / r / vo / vi: never a path
+  }
+  let rows = 0
+  const check = (cmd, want) => {
+    rows++
+    const got = shell(cmd).effect
+    assert.equal(got, want, `${cmd} → ${got}, want ${want}`)
+  }
+  for (const [verb, spec] of Object.entries(VERB_VALUE_FLAGS)) {
+    if (spec.ddCustom === true || spec.nixBuildOnly === true || verb === "nix-build") continue // dedicated tests
+    const fill = verbFiller(verb)
+    // short value flags: separated + attached spellings
+    for (const [ch, kind] of Object.entries(spec.s ?? {})) {
+      if (kind === "vi") {
+        for (const value of [PROT, BENIGN]) {
+          check(`${verbCmd(verb)} -${ch}${value} ${fill}`.trim(), wantFor(verb, ch, "v", value))
+        }
+        continue
+      }
+      for (const value of [PROT, BENIGN]) {
+        const want = wantFor(verb, ch, kind, value)
+        check(`${verbCmd(verb)} -${ch} ${value} ${fill}`.trim(), want)
+        check(`${verbCmd(verb)} -${ch}${value} ${fill}`.trim(), want)
+      }
+    }
+    // long value flags: separated (required-value kinds) + = spellings
+    for (const [name, kind] of Object.entries(spec.l ?? {})) {
+      if (kind === "del" || kind === 0) continue
+      const dash = spec.sdLong === true && verb === "find" ? "-" : "--"
+      const longName = `${dash}${name}`
+      if (kind === "vo" || kind === "wo" || kind === "vi") {
+        for (const value of [PROT, BENIGN]) {
+          check(
+            `${verbCmd(verb)} ${longName}=${value} ${fill}`.trim(),
+            wantFor(verb, name, kind === "wo" ? "w" : "v", value),
+          )
+        }
+        continue
+      }
+      if (kind === "wv") {
+        for (const value of [PROT, BENIGN]) {
+          check(`${verbCmd(verb)} ${longName} ${value} %p ${fill}`.trim(), wantFor(verb, name, kind, value))
+        }
+        continue
+      }
+      for (const value of [PROT, BENIGN]) {
+        const want = wantFor(verb, name, kind, value)
+        check(`${verbCmd(verb)} ${longName} ${value} ${fill}`.trim(), want)
+        check(`${verbCmd(verb)} ${longName}=${value} ${fill}`.trim(), want)
+      }
+    }
+  }
+  assert.ok(rows > 400, `axis generated ${rows} rows — expected a systematic sweep (>400)`)
+  console.log(`      value-flag-table axis rows: ${rows}`)
 })
 
 // fixture teardown

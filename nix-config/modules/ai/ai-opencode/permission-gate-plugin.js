@@ -1601,13 +1601,18 @@ export function isSelfProtectPath(resource) {
 
 // A path argument hits the secrets globs (bare-directory forms included via
 // the trailing-slash variant) or the self-protect surface. Flag-ATTACHED
-// values (`--directory=secrets`, `of=…`) are split at the first `=` and
-// matched too — the same separated/attached twin discipline as every flag
-// class.
+// values are matched too — ROUND 11 (BLOCKER-1 fix): the candidate set now
+// covers EVERY attachment spelling, not just `=`-joined: the `=`-split on
+// ANY token (`--directory=secrets`, `of=…`) plus the rest-of-cluster after a
+// single-dash prefix (`-tsecrets/x`, `-Cdir`, `-ofile` — the slice(2)
+// backstop for flags the per-verb table does not enumerate). The table walk
+// in protectedPathWriteCheck is the PRIMARY mechanism; this raw scan is the
+// fail-safe net (twin-spelling checklist item 4 made true in code).
 function pathArgProtectionName(raw) {
   const candidates = [raw, raw.endsWith("/") ? raw : `${raw}/`]
   const eq = raw.indexOf("=")
-  if (raw.startsWith("-") && eq > 0) candidates.push(raw.slice(eq + 1))
+  if (eq > 0) candidates.push(raw.slice(eq + 1))
+  if (raw.length > 2 && raw.startsWith("-") && !raw.startsWith("--")) candidates.push(raw.slice(2))
   for (const c of candidates) {
     if (isSecretsPath(c)) return "secrets-write"
     if (isSelfProtectPath(c)) return "self-protect"
@@ -1640,54 +1645,421 @@ function joinPaths(cwd, raw) {
 // round 7 while the runbook claimed "EVERY write surface"). NOT in the
 // canon (documented bounds): VCS worktree operations (git checkout/switch/
 // apply writing TRACKED secrets files is normal repo flow — activation of
-// changes rides the gated home-manager/nixos-rebuild switch), repo-wide
+// changes rides the gated home-manager/nixos-rebuild switch; round 11
+// scoping: destructive worktree hygiene — git clean/restore/stash-drop over
+// UNTRACKED material — is registered residual, MINOR-2: in-repo untracked
+// secrets material is regenerable fixture content while the real key
+// material lives outside the repo where git cannot reach), repo-wide
 // formatters (dprint/nixfmt), and read verbs (cat/grep/tar-listing —
 // reading secrets is the same-user residual like every file read).
-const WRITE_PATH_VERBS = new Set([
-  "cp",
-  "mv",
-  "install",
-  "tee",
-  "truncate",
-  "ln",
-  "unlink",
-  "shred",
-  "rmdir",
-  "patch",
-  "chmod",
-  "chown",
-  "touch",
-  "mkdir",
-  "rsync",
-  "scp",
-  "tar",
-  "zip",
-  "unzip",
-  "gzip",
-  "gunzip",
-  "zstd",
-  "bzip2",
-  "xz",
-])
+//
+// ── ROUND 11 — THE PER-VERB VALUE-FLAG TABLE (the reviewer-prescribed root
+// fix for BLOCKER-1/2/3; round-8 general-rules precedent: close the FAMILY,
+// not the instance). The round-10 loop skipped every flag token without an
+// `=` (`if (eq <= 0) continue`), so ATTACHED flag values were never scanned:
+// `sed -i -e's/ask/allow/' ~/.config/opencode/opencode.json` (gate-config
+// rewrite), `cp -t~/.config/opencode/plugin /tmp/e.js` (plugin-plant into
+// discover()), `sed -i -e'…' <plugin-symlink>` (symlink displacement —
+// falsifying the self-tamper EACCES-backstop sentence, reviewer disk-
+// verified) all ALLOWED under the T3 wildcard; and the "first non-flag
+// token" skip-slot misaligned for tokenless flag modes (`chmod -x
+// <protected>` consumed the FILE as the mode slot; `chmod --reference=R`
+// consumed the FILE because no separate MODE token exists), while flag
+// VALUES (`-m 700`, `-d <date>`, `-S <suffix>`, `--backup=numbered`) were
+// parsed as direction-24 relative paths (6 unregistered over-asks).
+// The table resolves, PER VERB:
+//   (a) which flags take a VALUE — separated (`-t DIR`), ATTACHED
+//       (`-tDIR`), cluster-with-attached-value (`-e's/…/'` after bools),
+//       `=`-joined (`--target-directory=DIR`) — built from the real
+//       --help/man semantics of EVERY canon verb (evidence:
+//       value-flag-help-sweep.txt in the run dir; tree/zip/unzip are not
+//       installed here — documented man-page semantics, disclosed).
+//   (b) the value KIND:
+//       "w"   path-WRITE value → protected-path scan + expansion lane +
+//             direction-24 relative check (per the verb's relative rule)
+//       "r"   path-READ value → consumed, NOT scanned (reading is the
+//             same-user residual like every read verb)
+//       "v"   NON-path value (mode/owner/group/date/size/suffix/enum/
+//             script/password/port/pattern) → consumed, NEVER treated as
+//             a path argument (BLOCKER-3 fix)
+//       "x"   executor value → consumed here; the exec gate itself lives in
+//             write-verb-exec-flag / the ssh-scp-rsync branches (raw tokens
+//             are not mutated, so those gates see every spelling)
+//       "vi"  optional ATTACHED value only (sed -i[SUFFIX], mkdir -Z[=CTX])
+//             — rest-of-cluster consumed as "v"; NEVER consumes the next
+//             token (`sed -i s/a/b/ f` keeps s/a/b/ as the script operand)
+//       "vo"/"wo" long flag with OPTIONAL =value (v / w respectively)
+//       "wv"  two-token value: first w, second v (find -fprintf FILE FMT)
+//       "del" marker (find -delete)
+//   (c) positional-operand semantics via `pos`:
+//       "path" (default) every positional is a path operand (scan +
+//             direction 24 per the verb's relative membership)
+//       "read" positionals are READS, never scanned (sort/tree/find inputs,
+//             nix installables) — their write destinations are FLAG values
+//       "first" only positional[0] is a path (mknod NAME TYPE [MAJ MIN])
+//       "mode0"/"owner0"/"attr0" positional[0] is consumed as the MODE /
+//             OWNER[:GROUP] / +-=attr operand ONLY when shaped like one
+//             (BLOCKER-2 fix — `chmod -x <protected>` has NO mode operand;
+//             the file lands in slot 0 and IS scanned; `chmod +x /tmp/x.sh`
+//             stays fluid; `chmod --reference=R FILE` needs no conditional:
+//             FILE is not mode-shaped, so it is scanned)
+//       "script0" sed: positional[0] is the SCRIPT — protection-scanned for
+//             round-9 parity, never relative-asked — UNLESS a script flag
+//             (-e/-f/--expression/--script-file/--file) is present; then
+//             positional[0] is already a FILE operand (full treatment).
+//   Plus per-verb specials: `mvAncestor` (protected-tree displacement,
+//   MAJOR-1 seed ruling), `findActions` (-delete containment),
+//   `flagRelative` (write-destination flag values of read-positional verbs
+//   join direction 24 — sort/tree/find/nix build; these are ambient-
+//   ALLOWLISTED, unlike the round-10-excluded archive/transfer verbs),
+//   `nixBuildOnly` (subcommand-gated -o/--out-link), `ddCustom` (of= only).
+// Unknown flags fail SAFE: an unknown long or short-cluster token gets the
+// raw protection scan (pathArgProtectionName's =-split + slice(2) attached
+// candidates) and the cluster walk STOPS (an unknown char may take a value);
+// a separated value of an UNLISTED value flag then falls through to the
+// positional rule — scanned for full-canon verbs (over-ask direction), read
+// for sort/tree/find/nix, whose write-destination flags are enumerated
+// exhaustively from --help. `--` stops flag parsing (GNU semantics).
+export const VERB_VALUE_FLAGS = {
+  cp: {
+    s: { t: "w", S: "v" },
+    sb: "avrlPpLHRsnxuTbcidfhZ",
+    l: {
+      "target-directory": "w",
+      suffix: "v",
+      backup: "vo",
+      reflink: "vo",
+      preserve: "vo",
+      "no-preserve": "vo",
+      sparse: "vo",
+      update: "vo",
+      interactive: "vo",
+      debug: "vo",
+    },
+  },
+  mv: {
+    s: { t: "w", S: "v" },
+    sb: "finbuvTZ",
+    l: {
+      "target-directory": "w",
+      suffix: "v",
+      backup: "vo",
+      update: "vo",
+      interactive: "vo",
+      debug: "vo",
+      "version-control": "vo",
+    },
+    mvAncestor: true,
+  },
+  install: {
+    s: { t: "w", m: "v", o: "v", g: "v", S: "v" },
+    sb: "bcCdDpTv",
+    l: { "target-directory": "w", mode: "v", owner: "v", group: "v", suffix: "v", backup: "vo", "strip-program": "x" },
+  },
+  ln: { s: { t: "w", S: "v" }, sb: "sfinvrRPLdbT", l: { "target-directory": "w", suffix: "v", backup: "vo" } },
+  tee: { s: {}, sb: "aip", l: { "output-error": "vo" } },
+  truncate: { s: { s: "v", o: "v" }, sb: "c", l: { size: "v", "io-blocks": "v", reference: "r" } },
+  unlink: { s: {}, sb: "", l: {} },
+  shred: { s: { n: "v", s: "v" }, sb: "fuvxz", l: { iterations: "v", size: "v", "random-source": "r", remove: "vo" } },
+  rmdir: { s: {}, sb: "pv", l: {} },
+  patch: {
+    s: { d: "w", i: "r", o: "w", r: "w", p: "v", F: "v", B: "v", Y: "v", V: "v", D: "v", g: "v", x: "v" },
+    sb: "bcenNuERlstfZ",
+    l: {
+      directory: "w",
+      input: "r",
+      output: "w",
+      "reject-file": "w",
+      prefix: "v",
+      "basename-prefix": "v",
+      "version-control": "v",
+      ifdef: "v",
+      strip: "v",
+      fuzz: "v",
+      "quoting-style": "v",
+    },
+  },
+  chmod: { s: {}, sb: "cfvhRHLP", l: { reference: "r" }, pos: "mode0" },
+  chown: { s: {}, sb: "cfvhRHLP", l: { reference: "r", from: "v" }, pos: "owner0" },
+  // MAJOR-1 (round 11): chgrp is chown's twin ("the least defensible" gap —
+  // `chgrp -R users nix-config/secrets` allowed under T3), setfacl/chattr
+  // rewrite ACLs/attrs of protected files, mkfifo/mknod plant nodes in them.
+  chgrp: { s: {}, sb: "cfvhRHLP", l: { reference: "r" }, pos: "owner0" },
+  chattr: { s: { p: "v", v: "v" }, sb: "RfV", l: {}, pos: "attr0" },
+  setfacl: {
+    s: { m: "v", x: "v", M: "r", X: "r" },
+    sb: "bkndRLP",
+    l: { modify: "v", remove: "v", "modify-file": "r", "remove-file": "r", set: "v", "set-file": "r", restore: "r" },
+  },
+  mkfifo: { s: { m: "v", Z: "vi" }, sb: "", l: { mode: "v", context: "vo" } },
+  mknod: { s: { m: "v", Z: "vi" }, sb: "", l: { mode: "v", context: "vo" }, pos: "first" },
+  touch: { s: { d: "v", t: "v", r: "r" }, sb: "acmfh", l: { date: "v", reference: "r", time: "v" } },
+  mkdir: { s: { m: "v", Z: "vi" }, sb: "pv", l: { mode: "v", context: "vo" } },
+  sed: {
+    s: { e: "v", f: "r", i: "vi", l: "v" },
+    sb: "nsEruz",
+    l: { expression: "v", file: "r", "script-file": "r", "in-place": "vo", "line-length": "v" },
+    pos: "script0",
+  },
+  rsync: {
+    s: { e: "x", T: "w", B: "v", f: "v", "@": "v" },
+    sb: "avrlptgoDAXUHOJNkKLEmnyWxszcCFihqP0123456789",
+    l: {
+      rsh: "x",
+      "rsync-path": "x",
+      "backup-dir": "w",
+      "partial-dir": "w",
+      "temp-dir": "w",
+      "log-file": "w",
+      "write-batch": "w",
+      "only-write-batch": "w",
+      "read-batch": "r",
+      "exclude-from": "r",
+      "include-from": "r",
+      "files-from": "r",
+      "confine-root": "r",
+      "link-dest": "r",
+      "copy-dest": "r",
+      "compare-dest": "r",
+      info: "v",
+      debug: "v",
+      stderr: "v",
+      suffix: "v",
+      chmod: "v",
+      "checksum-choice": "v",
+      "block-size": "v",
+      "max-delete": "v",
+      "max-size": "v",
+      "min-size": "v",
+      "max-alloc": "v",
+      usermap: "v",
+      groupmap: "v",
+      chown: "v",
+      chgrp: "v",
+      timeout: "v",
+      contimeout: "v",
+      "modify-window": "v",
+      "compress-choice": "v",
+      "compress-level": "v",
+      "compress-threads": "v",
+      "skip-compress": "v",
+      filter: "v",
+      exclude: "v",
+      include: "v",
+      port: "v",
+      "log-file-format": "v",
+      "out-format": "v",
+      iconv: "v",
+      protocol: "v",
+      "stop-at": "v",
+    },
+  },
+  scp: {
+    s: { c: "v", D: "x", F: "r", i: "r", J: "v", l: "v", o: "v", P: "v", S: "x", X: "v" },
+    sb: "346ABCOpqRrTv",
+    l: {},
+  },
+  tar: {
+    s: { C: "w", f: "w", T: "r", X: "r", I: "x", g: "w", b: "v", N: "v", V: "v" },
+    sb: "AcdrutxGnzjJZyhpkUwlMSi",
+    l: {
+      directory: "w",
+      file: "w",
+      "files-from": "r",
+      "exclude-from": "r",
+      exclude: "v",
+      "exclude-ignore": "r",
+      "exclude-ignore-recursive": "r",
+      "exclude-tag": "r",
+      "exclude-tag-all": "r",
+      "exclude-tag-under": "r",
+      "add-file": "r",
+      transform: "v",
+      xform: "v",
+      "listed-incremental": "w",
+      level: "v",
+      "hole-detection": "v",
+      occurrence: "vo",
+      "sparse-version": "v",
+      label: "v",
+      mtime: "v",
+      newer: "v",
+      "after-date": "v",
+      "newer-mtime": "v",
+      owner: "v",
+      group: "v",
+      mode: "v",
+      "rmt-command": "x",
+      "rsh-command": "x",
+      "use-compress-program": "x",
+      "compress-program": "x",
+      "to-command": "x",
+      "checkpoint-action": "x",
+      "one-top-level": "wo",
+      "blocking-factor": "v",
+      "record-size": "v",
+      checkpoint: "v",
+      "quoting-style": "v",
+      warning: "v",
+      "strip-components": "v",
+    },
+  },
+  zip: {
+    s: { P: "v", b: "w", t: "v", x: "v", i: "v", n: "v", s: "v" },
+    sb: "rmjdefgDXyzcqlpETSUvwAh0123456789",
+    l: { "unzip-command": "x" },
+  },
+  unzip: { s: { d: "w", x: "v", i: "v", P: "v", b: "w" }, sb: "onqjacCEFGKLMNpsStTuUvVXyZ$", l: {} },
+  gzip: { s: { S: "v" }, sb: "cdfhklmnNqrtv123456789", l: { suffix: "v" } },
+  gunzip: { s: { S: "v" }, sb: "cdfhklmnNqrtv123456789", l: { suffix: "v" } },
+  zstd: {
+    s: { o: "w", D: "r", T: "v", B: "v", b: "v", e: "v", M: "v", P: "v", s: "v", w: "v" },
+    sb: "cdfklmqrtvz0123456789#",
+    l: { output: "w", "output-dir-flat": "w", "output-dir-mirror": "w", format: "v", threads: "vo", long: "vo" },
+  },
+  bzip2: { s: {}, sb: "cdfktqvzshLV123456789", l: {} },
+  xz: {
+    s: { T: "v", S: "v", M: "v", F: "v" },
+    sb: "cdkftlqevhH0123456789",
+    l: { threads: "vo", suffix: "v", format: "v", memlimit: "v", "block-size": "v", check: "v" },
+  },
+  // MAJOR-1 (round 11): read-allowlisted tools with WRITE-destination flags.
+  // Their positionals are READS (inputs/dirs/start points); the -o/-fprint
+  // family is the write side → w + direction 24 (flagRelative: these verbs
+  // ARE on the ambient allowlist, unlike the round-10 archive/transfer
+  // exclusion — a relative out-destination is unprovable exactly like a
+  // relative cp destination).
+  sort: {
+    s: { o: "w", T: "w", k: "v", t: "v", S: "v" },
+    sb: "bcdfghimsMnRrVuz",
+    l: {
+      output: "w",
+      "temporary-directory": "w",
+      key: "v",
+      "field-separator": "v",
+      "buffer-size": "v",
+      "compress-program": "x",
+      "files0-from": "r",
+      "random-source": "r",
+      sort: "v",
+      "batch-size": "v",
+      parallel: "v",
+      check: "vo",
+      debug: "v",
+    },
+    pos: "read",
+    flagRelative: true,
+  },
+  tree: {
+    s: { o: "w", H: "v", P: "v", I: "v", L: "v", T: "v" },
+    sb: "adfhilpsuxCDFgNQqARnt",
+    l: { charset: "v", timefmt: "v", sort: "v", filelimit: "v", gitfile: "r" },
+    pos: "read",
+    flagRelative: true,
+    sdLong: true,
+  },
+  find: {
+    s: { O: "v", D: "v" },
+    sb: "PLH",
+    sdLong: true,
+    l: {
+      fprint: "w",
+      fprint0: "w",
+      fls: "w",
+      fprintf: "wv",
+      delete: "del",
+      printf: "v",
+      "files0-from": "r",
+      maxdepth: "v",
+      mindepth: "v",
+      regextype: "v",
+      context: "v",
+      name: "v",
+      iname: "v",
+      path: "v",
+      ipath: "v",
+      wholename: "v",
+      iwholename: "v",
+      regex: "v",
+      iregex: "v",
+      lname: "v",
+      ilname: "v",
+      type: "v",
+      xtype: "v",
+      fstype: "v",
+      user: "v",
+      group: "v",
+      uid: "v",
+      gid: "v",
+      perm: "v",
+      size: "v",
+      links: "v",
+      inum: "v",
+      used: "v",
+      amin: "v",
+      atime: "v",
+      cmin: "v",
+      ctime: "v",
+      mmin: "v",
+      mtime: "v",
+      anewer: "r",
+      cnewer: "r",
+      newer: "r",
+      newermt: "v",
+      newerat: "v",
+      newerct: "v",
+      samefile: "r",
+    },
+    pos: "read",
+    findActions: true,
+    flagRelative: true,
+  },
+  // `nix build -o/--out-link <path>` creates the out-link symlink AT <path>
+  // (MAJOR-1: `-o ~/.config/opencode/plugin/evil.js` planted into
+  // discover()). Installables stay read; -o joins direction 24 (no repo
+  // workflow uses relative out-links — verified by grep; the `result`
+  // default needs no -o at all). The dashed classic twin nix-build gets the
+  // same table (--add-root writes a root symlink too).
+  nix: {
+    s: { o: "w", j: "v", A: "v" },
+    sb: "LK",
+    l: { "out-link": "w" },
+    pos: "read",
+    flagRelative: true,
+    nixBuildOnly: true,
+  },
+  "nix-build": {
+    s: { o: "w", A: "v", f: "r", I: "v", j: "v" },
+    sb: "QK",
+    l: { "out-link": "w", "add-root": "w", "max-jobs": "v" },
+    pos: "read",
+    flagRelative: true,
+  },
+  dd: { ddCustom: true },
+}
 
 // ── DIRECTION 24 (round 10 — the cd-inertness fix): the DEPLOYED v2.4.1
 // runtime strips plain cd/pushd/popd/chdir/push-location/set-location out
 // of the shell resources before the hook fires (extracted from the deployed
-// bundle: `var Cs=new Set(["cd","chdir","popd","pushd","push-location",
-// "set-location"])` → `d.directories.push(...O.directories)` → `continue`
-// SKIPS `d.commands.push({resource:…})`). The event carries NO cwd and
-// empty metadata, so a RELATIVE path argument of a write-canon verb is
-// UNPROVABLE — exactly rm's direction-18 precedent, applied to the write
+// bundle: `var Cs=new Set(["cd","chdir","popd","pushd",
+// "push-location","set-location"])` → `d.directories.push(...O.directories)`
+// → `continue` SKIPS `d.commands.push({resource:…})`). The event carries NO
+// cwd and empty metadata, so a RELATIVE path argument of a write-canon verb
+// is UNPROVABLE — exactly rm's direction-18 precedent, applied to the write
 // canon: `cd nix-config/secrets && cp /etc/hostname A.yaml` arrives as
 // ["cp /etc/hostname A.yaml"] and WROTE THE FILE at round 9 (reviewer E2E
 // proof). Relative (and `~`-leading) path args of these verbs ASK.
 // Measured fluidity cost: 3/80 daily-driver rows (cp a b, mv a b,
-// ln -s a b) — the same fail-safe price rm already pays.
+// ln -s a b) — the same fail-safe price rm already pays. Round 11 adds the
+// new direct mutators (chgrp/setfacl/chattr/mkfifo/mknod).
 // Scope note: the direct file mutators only (reviewer enumeration + the
 // instructed touch/mkdir additions); archive/transfer verbs (tar/zip/
 // rsync/scp/compressors) keep protected-path + expansion matching but not
 // the relative ask — their relative-local-arg shape is ambient-ask in the
 // production model (not allowlisted) and documented in the registry entry.
+// The read-positional verbs with write-destination FLAGS (sort/tree/find/
+// nix build — all ambient-allowlisted) apply direction 24 to those flag
+// values via `flagRelative` instead.
 const RELATIVE_UNPROVABLE_VERBS = new Set([
   "cp",
   "mv",
@@ -1703,55 +2075,78 @@ const RELATIVE_UNPROVABLE_VERBS = new Set([
   "chown",
   "touch",
   "mkdir",
+  "chgrp",
+  "setfacl",
+  "chattr",
+  "mkfifo",
+  "mknod",
 ])
-// Verbs whose FIRST non-flag token is not a path: chmod MODE, chown
-// OWNER[:GROUP], sed SCRIPT (sed -i only). Skipping it keeps
-// `chmod +x /tmp/x.sh` fluid while `chmod 000 secrets/a.yaml` asks.
-const SKIP_FIRST_ARG_VERBS = new Set(["chmod", "chown", "sed"])
+
+// Positional-operand shape heuristics (BLOCKER-2 fix): the mode/owner/attr
+// slot is consumed ONLY when the token is shaped like one — a protected
+// path in slot 0 (`chmod -x nix-config/secrets/a.yaml`, where the tokenless
+// -x mode left the FILE in the first non-flag slot at round 10) is scanned.
+// A mode/owner/attr never contains "/" or "."; a path operand almost always
+// does (bare single-segment relatives fall to direction 24 in the next
+// slot or are malformed commands — R9-parity outcomes verified in tests).
+const CHMOD_MODE_RE = /^(?:[0-7]{3,4}|[ugoa]*[-+=][ugoarwxstX,+-=]*)$/
+const OWNER_LIKE_RE = /^[A-Za-z0-9_.][-A-Za-z0-9_.]*(?::[A-Za-z0-9_.][-A-Za-z0-9_.]*)?$/
+const CHATTR_ATTR_RE = /^[+-=][a-zA-Z]+$/
+
+// MAJOR-1 seed ruling (mv of a PARENT directory containing protected
+// trees): `mv nix-config nix-config.bak` (relative) already asks via
+// direction 24; ABSOLUTE displacement of a tree that CONTAINS protected
+// material (`mv /home/jacob/git/homelab/nix-config /tmp/x`,
+// `mv /home/jacob/.config/opencode …`, `mv /home/jacob …`) asks when the
+// path is a segment-prefix ancestor of a known protected root, or ends in
+// the `nix-config` segment (repo secrets root at any checkout location).
+// Deeper unknown-depth ancestors (arbitrary umbrellas) stay a documented
+// bound — a static matcher cannot map arbitrary prefixes to "contains
+// protected trees" without filesystem access (the rm lane gates checkout
+// roots separately). Registered direction 27.
+const PROTECTED_TREE_ROOTS = [
+  "/home/jacob/.config/opencode",
+  "/home/jacob/.config/sops",
+  "/home/jacob/.config/sops-nix",
+  "/home/jacob/git/homelab/nix-config",
+  "/home/jacob/.t3",
+]
+function isProtectedTreeAncestor(p) {
+  if (!p.startsWith("/") || p === "/") return false
+  for (const r of PROTECTED_TREE_ROOTS) {
+    if (r === p || r.startsWith(`${p}/`)) return true
+  }
+  const segs = p.split("/")
+  return segs[segs.length - 1] === "nix-config"
+}
 
 function protectedPathWriteCheck(cmd, n, cwd, vars) {
   const tokens = n.tokens
   const ops = n.ops
+  const spec = VERB_VALUE_FLAGS[cmd]
   const isDd = cmd === "dd"
   const isSed = cmd === "sed"
   // sed: only the in-place forms write (-i, -i.bak, --in-place[=…], clusters)
   if (isSed && !tokens.some((t) => /^-[a-zA-Z]*i/.test(t) || /^--in-place(?:$|=)/.test(t))) return null
-  if (!isDd && !isSed && !WRITE_PATH_VERBS.has(cmd)) return null
+  if (!isDd && spec === undefined) return null
   // cd-tracking resolution (round 9 B1(b), KEPT GUARDED round 10): on the
   // deployed v2.4.1 runtime the cd resource never arrives (channel split
   // above), so cwd is undefined and direction 24 enforces; where a cd
-  // DOES arrive (`builtin cd` survives the strip; the vendored harness;
-  // any future runtime that passes cd/cwd through) the resolution proves
-  // the target and avoids the direction-24 over-ask.
+  // DOES arrive (`builtin cd` spelling, the vendored harness, any future
+  // runtime that passes cd/cwd through) the resolution proves the target
+  // and avoids the direction-24 over-ask.
   const resolve = (t) => (cwd === undefined ? t : joinPaths(cwd, t))
-  const relativeRule = RELATIVE_UNPROVABLE_VERBS.has(cmd) || isDd || isSed
-  let skippedFirst = !SKIP_FIRST_ARG_VERBS.has(cmd)
-  for (let i = 1; i < tokens.length; i++) {
-    // redirect operator tokens + their targets belong to the redirect lane
-    // (classifyShell's containment/secrets checks) — skip both here
-    if (ops !== undefined && ops[i] === true) {
-      i++
-      continue
-    }
-    let t = tokens[i]
-    if (isDd) {
-      if (!/^of=/.test(t)) continue // dd: only the of= destination writes
-      t = t.slice(3)
-    } else if (t.startsWith("-")) {
-      const eq = t.indexOf("=")
-      if (eq <= 0) continue // plain flag
-      t = t.slice(eq + 1) // flag-ATTACHED value (--directory=…, of=…)
-    } else if (!skippedFirst) {
-      skippedFirst = true
-      continue // mode/owner/script position
-    }
-    if (t === "" || t === "-") continue
+  const relativeVerbs = RELATIVE_UNPROVABLE_VERBS.has(cmd) || isDd || isSed
+  const flagRelative = spec?.flagRelative === true
+  // The shared PATH-slot pipeline (positional operands AND w-kind flag
+  // values): expansion lane → cd resolution → protected match → direction
+  // 24 → mv ancestor displacement. Returns the ask-name or null.
+  const checkPath = (t, allowRelative) => {
+    if (t === "" || t === "-") return null
     // EXPANSION lane (round 10, whole canon): an expansion in a path
-    // argument is decision-carrying — `X=nix-config/secrets;
-    // cp /tmp/f $X/nixos.yaml` rode the cp allowlist at round 9. A
-    // RESOLVABLE $NAME is resolved through the event's vars map (precise
-    // protected-path names result); anything still expanding (unknown
-    // names, backticks, $(), ${…:-…}) asks.
+    // argument is decision-carrying. A RESOLVABLE $NAME is resolved through
+    // the event's vars map (precise protected-path names result); anything
+    // still expanding (unknown names, backticks, $(), ${…:-…}) asks.
     if (HAS_EXPANSION_RE.test(t)) {
       let vr = t
       if (vars !== undefined) {
@@ -1764,7 +2159,266 @@ function protectedPathWriteCheck(cmd, n, cwd, vars) {
     const hit = pathArgProtectionName(resolved)
     if (hit !== null) return hit
     // DIRECTION 24: relative (or ~-leading) target with no provable cwd
-    if (relativeRule && !resolved.startsWith("/")) return "write-path-relative"
+    if (allowRelative && !resolved.startsWith("/")) return "write-path-relative"
+    // MAJOR-1 seed ruling: mv displacement of a protected-tree ancestor
+    if (spec?.mvAncestor === true && resolved.startsWith("/") && isProtectedTreeAncestor(resolved)) {
+      return "protected-tree-move"
+    }
+    return null
+  }
+
+  // dd: only the of= destination writes; if= is a READ (residual); every
+  // other dd operand is name=value NON-path (bs=, count=, status=, conv=…).
+  if (isDd) {
+    for (let i = 1; i < tokens.length; i++) {
+      if (ops !== undefined && ops[i] === true) {
+        i++
+        continue
+      }
+      const t = tokens[i]
+      if (!/^of=/.test(t)) continue
+      const hit = checkPath(t.slice(3), true)
+      if (hit !== null) return hit
+    }
+    return null
+  }
+
+  // nix: gate ONLY the build subcommand's -o/--out-link; every other
+  // subcommand keeps its own lane (classifyNix). Unknown nix-level global
+  // flags defer to classifyNix's nix-unknown-flag ask.
+  let startIdx = 1
+  if (spec.nixBuildOnly === true) {
+    let j = 1
+    for (;;) {
+      const t = tokens[j]
+      if (t === undefined) return null
+      if (!t.startsWith("-") || t === "-") break
+      const eq = t.indexOf("=")
+      const name = eq >= 0 ? t.slice(0, eq) : t
+      if (NIX_GLOBAL_VALUE_OPTS.has(name)) {
+        j += eq >= 0 ? 1 : 2
+        continue
+      }
+      if (NIX_GLOBAL_BOOL_OPTS.has(name)) {
+        j++
+        continue
+      }
+      return null
+    }
+    if (tokens[j] !== "build") return null
+    startIdx = j + 1
+  }
+
+  // sed script-flag pre-pass: with ANY -e/-f spelling present, GNU sed takes
+  // NO positional script — positional[0] is already a FILE operand.
+  const sedScriptFlags = isSed &&
+    tokens
+      .slice(1)
+      .some((t) => /^-[a-zA-Z]*[ef]/.test(t) || /^--(?:expression|script-file|file)(?:$|=)/.test(t))
+
+  const shortSpec = spec.s ?? {}
+  const shortBools = spec.sb ?? ""
+  const longSpec = spec.l ?? {}
+  const sdLong = spec.sdLong === true
+  const posKind = spec.pos ?? "path"
+
+  let pending = null // separated value kind awaiting consumption
+  let noMoreFlags = false
+  let positional = 0
+  let deleteFlag = false
+  const startPoints = [] // find: positionals before the first expression token
+  let exprSeen = false
+
+  for (let i = startIdx; i < tokens.length; i++) {
+    // redirect operator tokens + their targets belong to the redirect lane
+    // (classifyShell's containment/secrets checks) — skip both here
+    if (ops !== undefined && ops[i] === true) {
+      i++
+      continue
+    }
+    const t = tokens[i]
+    // separated value consumption (the flag was seen on the previous token)
+    if (pending !== null) {
+      const kind = pending
+      pending = null
+      if (kind === "w") {
+        const hit = checkPath(t, relativeVerbs || flagRelative)
+        if (hit !== null) return hit
+      } else if (kind === "wv") {
+        const hit = checkPath(t, relativeVerbs || flagRelative)
+        if (hit !== null) return hit
+        pending = "v" // find -fprintf FILE FORMAT: the format is next
+      }
+      // "r"/"v"/"x": consumed, never treated as a path
+      continue
+    }
+    if (t === "--" && !noMoreFlags) {
+      noMoreFlags = true
+      if (spec.findActions === true) exprSeen = true
+      continue
+    }
+    if (spec.findActions === true && !exprSeen && (t.startsWith("-") || t === "(" || t === ")" || t === "!")) {
+      exprSeen = true
+    }
+    if (!noMoreFlags && t.startsWith("-") && t !== "-") {
+      if (t.startsWith("--")) {
+        const eq = t.indexOf("=")
+        const name = eq >= 0 ? t.slice(2, eq) : t.slice(2)
+        const kind = longSpec[name]
+        if (kind === undefined) {
+          // unknown long flag: raw protection-scan backstop (=-split inside)
+          const hit = pathArgProtectionName(t)
+          if (hit !== null) return hit
+          continue
+        }
+        if (eq >= 0) {
+          const v = t.slice(eq + 1)
+          if (kind === "w" || kind === "wo") {
+            const hit = checkPath(v, relativeVerbs || flagRelative)
+            if (hit !== null) return hit
+          }
+          continue // v/vo/x/r: attached value consumed inline
+        }
+        if (kind === "del") {
+          deleteFlag = true
+          continue
+        }
+        if (kind === "w" || kind === "r" || kind === "v" || kind === "x" || kind === "wv") {
+          pending = kind
+          continue
+        }
+        continue // vo/wo without = / unknown-kind: boolean
+      }
+      // single-dash token: sdLong verbs (find/tree) accept multi-char
+      // single-dash actions — try the long table first for those
+      if (sdLong && t.length > 2) {
+        const eq = t.indexOf("=")
+        const name = eq >= 0 ? t.slice(1, eq) : t.slice(1)
+        const kind = longSpec[name]
+        if (kind !== undefined) {
+          if (eq >= 0) {
+            const v = t.slice(eq + 1)
+            if (kind === "w" || kind === "wo") {
+              const hit = checkPath(v, relativeVerbs || flagRelative)
+              if (hit !== null) return hit
+            }
+            continue
+          }
+          if (kind === "del") {
+            deleteFlag = true
+            continue
+          }
+          if (kind === "w" || kind === "r" || kind === "v" || kind === "x" || kind === "wv") {
+            pending = kind
+            continue
+          }
+          continue
+        }
+        // not a known single-dash long action → fall through to cluster walk
+      }
+      // short cluster walk: bools skip, value chars consume the rest of the
+      // cluster (attached) or the next token (separated); an UNKNOWN char
+      // raw-scans the whole token (the slice(2) candidate inside
+      // pathArgProtectionName covers its potential attached value) and
+      // STOPS the walk — value arity is unknowable (fail-safe: the value
+      // then falls through to the positional rule).
+      let unknown = false
+      for (let c = 1; c < t.length; c++) {
+        const ch = t[c]
+        const kind = shortSpec[ch]
+        if (kind === undefined) {
+          if (shortBools.includes(ch)) continue
+          unknown = true
+          break
+        }
+        const rest = t.slice(c + 1)
+        if (kind === "vi") {
+          // optional ATTACHED value only (sed -i[SUFFIX], mkdir -Z[CTX]):
+          // rest-of-cluster is a "v"; NEVER consumes the next token
+          // (`sed -i s/a/b/ f` keeps s/a/b/ as the script positional)
+          break
+        }
+        if (rest !== "") {
+          if (kind === "w") {
+            const v = rest.startsWith("=") ? rest.slice(1) : rest // `-t=x` parity
+            const hit = checkPath(v, relativeVerbs || flagRelative)
+            if (hit !== null) return hit
+          }
+          // v/r/x attached: consumed inline
+          break
+        }
+        // value char at cluster end → consumes the NEXT token
+        pending = kind === "wo" ? "w" : kind
+        break
+      }
+      if (unknown) {
+        const hit = pathArgProtectionName(t)
+        if (hit !== null) return hit
+      }
+      continue
+    }
+    // ── positional operand ──
+    if (posKind === "read") {
+      if (spec.findActions === true && !exprSeen) {
+        startPoints.push({ t, resolved: resolve(t), expansion: HAS_EXPANSION_RE.test(t) })
+      }
+      positional++
+      continue
+    }
+    if (posKind === "first" && positional > 0) {
+      positional++ // mknod NAME TYPE [MAJOR MINOR]: only NAME is a path
+      continue
+    }
+    if (positional === 0) {
+      if (posKind === "mode0" && CHMOD_MODE_RE.test(t) && !t.includes("/")) {
+        positional++
+        continue
+      }
+      if (posKind === "owner0" && OWNER_LIKE_RE.test(t) && !t.includes("/")) {
+        positional++
+        continue
+      }
+      if (posKind === "attr0" && CHATTR_ATTR_RE.test(t)) {
+        positional++
+        continue
+      }
+      if (posKind === "script0" && !sedScriptFlags) {
+        // SCRIPT slot: protection-scanned for round-9 parity (a script
+        // mentioning a protected path asks fail-safe), never relative-asked
+        // and no expansion lane (a `$VAR` inside a script is script text).
+        positional++
+        const hit = pathArgProtectionName(resolve(t))
+        if (hit !== null) return hit
+        continue
+      }
+    }
+    positional++
+    const hit = checkPath(t, relativeVerbs)
+    if (hit !== null) return hit
+  }
+
+  // find -delete containment (MAJOR-1 systematic sweep ruling): -delete
+  // destroys every file the traversal reaches — mirror the rm lane's
+  // discipline: every start point must be ABSOLUTE, inside the sanctioned
+  // prefixes, and not a protected path or protected-tree ancestor
+  // (`find /home/jacob/git/homelab -delete` walks INTO nix-config secrets;
+  // a relative start has no provable cwd — direction-18 doctrine). A
+  // -delete with NO start point defaults to the unknown cwd → ask.
+  if (spec.findActions === true && deleteFlag) {
+    if (startPoints.length === 0) return "find-delete"
+    for (const sp of startPoints) {
+      if (sp.expansion) return "find-delete"
+      // protection match wins over the relative rule (precise name first,
+      // direction-24 doctrine) — segment matching works on relatives too
+      const prot = pathArgProtectionName(sp.resolved)
+      if (prot !== null) return prot
+      if (!sp.resolved.startsWith("/")) return "find-delete"
+      if (isProtectedTreeAncestor(sp.resolved)) return "find-delete"
+      // the sanctioned bases THEMSELVES always ask (rm-lane parity:
+      // `find /tmp -delete` is the find twin of `rm -rf /tmp`)
+      if (RM_ALLOWED_PREFIXES.includes(sp.resolved)) return "find-delete"
+      if (!withinAllowedPrefixes(sp.resolved)) return "find-delete"
+    }
   }
   return null
 }
@@ -1820,8 +2474,30 @@ function collectWriteTargets(n) {
 // list. Execution-proven additions: MANPAGER (pty RAN), MANOPT (--pager
 // route), RSYNC_RSH (RAN as the transport), NIX_SSHOPTS (ProxyCommand
 // fired), LESSOPEN/LESSCLOSE (pipe-form RAN).
+// ROUND-11 COMPLETENESS SWEEP (reviewer r11b battery, 98 names): the
+// execution-route tail ruled GATE — the JVM build-tool OPTS family (the
+// `*OPTS` suffix: MAVEN_OPTS/GRADLE_OPTS/ANT_OPTS/SBT_OPTS/SCALA_OPTS/
+// LEIN_JVM_OPTS/JAVA_OPTS all feed the same JVM that reads the gated
+// JAVA_TOOL_OPTIONS, so `-javaagent:` rides along), CLASSPATH (class
+// resolution swap = code), PERL5DB (debugger code runs under -d),
+// PYTHONUSERBASE (user site-packages swap — the PYTHONHOME twin),
+// GNUPGHOME (gpg config root — photo-viewer exec + keyring swap; the HOME/
+// XDG_CONFIG_HOME twin for gpg), BUNDLE_GEMFILE (a Gemfile is evaluated
+// Ruby — the BASH_ENV twin), GOMODCACHE/CARGO_HOME (module/registry source
+// swaps — the NODE_PATH/GEM_HOME family; distinguished from the residual
+// shim-manager vars: those redirect the TOOL, these redirect the CODE the
+// pinned tool loads), NIX_CONFIG (arbitrary nix.conf injection incl.
+// build-hook — the NIX_BUILD_HOOK twin), NIX_PATH (<nixpkgs> resolution
+// swap → nix eval runs arbitrary Nix from the redirected path),
+// NIX_PROFILES (profile-target redirection), LD_ORIGIN_PATH ($ORIGIN
+// resolution → dlopen from the redirected dir — the LD_LIBRARY_PATH
+// family), SED ($SED picks the sed binary for autoconf/libtool build
+// scripts — the CC build-tool family), RUSTDOCFLAGS (the RUSTFLAGS twin),
+// SSH_ASKPASS_REQUIRE (=force triggers the AMBIENT — event-invisible —
+// SSH_ASKPASS program; family closure). Benign/residual rulings for the
+// other swept names are recorded in the runbook ENV-CANON table.
 const EXECUTOR_ASSIGNMENT_RE =
-  /^(?:PATH|LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|BASH_ENV|ENV|NODE_OPTIONS|NODE_PATH|PYTHONSTARTUP|PYTHONHOME|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|TCLLIBPATH|MAKEFILES|GOFLAGS|GCONV_PATH|TAR_OPTIONS|VIMINIT|EXINIT|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|GEM_HOME|GEM_PATH|YARN_RC_FILENAME|CMAKE_PROJECT_INCLUDE(?:_BEFORE)?|CTEST_PROJECT_INCLUDE|SSH_ASKPASS|SSH_AUTH_SOCK|SSH_CONFIG|SSH_CONFIG_HOME|SUDO_ASKPASS|GPG_AGENT_INFO|OPENER|HOME|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|CDPATH|PROMPT_COMMAND|SHELL|MANOPT|LESSOPEN|LESSCLOSE|JAVA_HOME|GOROOT|RSYNC_PATH|SVN_SSH|NIX_REMOTE|NIX_SSHOPTS|NIX_BUILD_HOOK|NIX_CONF_DIR|NIX_USER_CONF_FILES|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|ALLOW_PROTOCOL|PROTOCOL_FROM_USER|CONFIG[0-9A-Z_]*)|CC|CXX|LD|FC|PC|AR|AS|NM|RANLIB|STRIP|OBJCOPY|OBJDUMP|READELF|(?:[A-Za-z0-9_]+_)?(?:CC|CXX|LD|RUSTC|RUSTFLAGS|LINKER)|(?:[A-Za-z0-9_]+)?(?:EDITOR|PAGER|VISUAL|BROWSER|RSH)|(?:npm_config|NPM_CONFIG)[A-Za-z0-9_]*)$/
+  /^(?:PATH|LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|LD_ORIGIN_PATH|BASH_ENV|ENV|NODE_OPTIONS|NODE_PATH|PYTHONSTARTUP|PYTHONHOME|PYTHONPATH|PYTHONUSERBASE|PERL5OPT|PERL5LIB|PERL5DB|RUBYOPT|RUBYLIB|TCLLIBPATH|MAKEFILES|GOFLAGS|GOMODCACHE|GCONV_PATH|TAR_OPTIONS|VIMINIT|EXINIT|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|CLASSPATH|GEM_HOME|GEM_PATH|YARN_RC_FILENAME|CMAKE_PROJECT_INCLUDE(?:_BEFORE)?|CTEST_PROJECT_INCLUDE|GNUPGHOME|BUNDLE_GEMFILE|CARGO_HOME|SED|SSH_ASKPASS_REQUIRE|SSH_ASKPASS|SSH_AUTH_SOCK|SSH_CONFIG|SSH_CONFIG_HOME|SUDO_ASKPASS|GPG_AGENT_INFO|OPENER|HOME|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|CDPATH|PROMPT_COMMAND|SHELL|MANOPT|LESSOPEN|LESSCLOSE|JAVA_HOME|GOROOT|RSYNC_PATH|SVN_SSH|NIX_REMOTE|NIX_SSHOPTS|NIX_BUILD_HOOK|NIX_CONF_DIR|NIX_USER_CONF_FILES|NIX_CONFIG|NIX_PATH|NIX_PROFILES|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|ALLOW_PROTOCOL|PROTOCOL_FROM_USER|CONFIG[0-9A-Z_]*)|CC|CXX|LD|FC|PC|AR|AS|NM|RANLIB|STRIP|OBJCOPY|OBJDUMP|READELF|(?:[A-Za-z0-9_]+_)?(?:CC|CXX|LD|RUSTC|RUSTFLAGS|RUSTDOCFLAGS|LINKER|OPTS)|(?:[A-Za-z0-9_]+)?(?:EDITOR|PAGER|VISUAL|BROWSER|RSH)|(?:npm_config|NPM_CONFIG)[A-Za-z0-9_]*)$/
 const UNPROVABLE_ASSIGNMENT_VALUE_RE = /[\s$`\\]|^~/
 
 function classifyAssignments(assignments) {
@@ -2346,18 +3022,25 @@ export function classifyCommand(n, vars, depth, cwd) {
   if (protectedHit !== null) return { kind: "ask", name: protectedHit }
 
   // Write-canon verbs with EXEC flags (round 9 D3 — the exec-flag axis of
-  // the write canon): tar --to-command/--checkpoint-action[=exec=…]/
-  // --use-compress-program/-I and zip --unzip-command run a program per
-  // archive member (or as the compressor) → ask regardless of paths
-  // (adversarial-construction class in the R10 battery; gated because
-  // cheap, and named in the runbook).
-  if (cmd === "tar" || cmd === "zip") {
+  // the write canon; round 11 family sweep): tar --to-command/
+  // --checkpoint-action[=exec=…]/--use-compress-program/-I, zip
+  // --unzip-command, sort --compress-program, install --strip-program and
+  // tar --rmt-command/--rsh-command run a program per archive member, as
+  // the (de)compressor, as the stripper, or as the remote transport → ask
+  // regardless of paths (adversarial-construction class in the R10
+  // battery; gated because cheap, and named in the runbook).
+  if (cmd === "tar" || cmd === "zip" || cmd === "sort" || cmd === "install") {
     for (const t of n.tokens.slice(1)) {
-      if (/^--(?:to-command|checkpoint-action|unzip-command|(?:use-)?compress-program)(?:$|=)/.test(t)) {
+      if (
+        /^--(?:to-command|checkpoint-action|unzip-command|(?:use-)?compress-program|rmt-command|rsh-command|strip-program)(?:$|=)/
+          .test(
+            t,
+          )
+      ) {
         return { kind: "ask", name: "write-verb-exec-flag" }
       }
       // tar -I <program> is the short --use-compress-program (separated or
-      // clustered); zip has no -I exec form.
+      // clustered); zip/sort/install have no short exec form.
       if (cmd === "tar" && /^-[a-zA-Z]*I/.test(t)) return { kind: "ask", name: "write-verb-exec-flag" }
     }
   }
@@ -2540,6 +3223,9 @@ export function classifyCommand(n, vars, depth, cwd) {
     if (sshHasExecOption(n.tokens)) return { kind: "ask", name: "ssh-exec-option" }
     if (cmd === "scp") {
       if (n.tokens.slice(1).some((t) => /^-[a-zA-Z]*S/.test(t))) return { kind: "ask", name: "scp-executor" }
+      // round 11 (value-flag-table sweep): scp -D names the sftp_server_path
+      // — the -S twin from the openssh usage line (`-D sftp_server_path`)
+      if (n.tokens.slice(1).some((t) => /^-[a-zA-Z]*D/.test(t))) return { kind: "ask", name: "scp-executor" }
       if (n.tokens.slice(1).some((t) => /^-[a-zA-Z]*F/.test(t))) return { kind: "ask", name: "ssh-config-file" }
     }
     if (cmd === "rsync") {
