@@ -4093,6 +4093,291 @@ test("R14: checked-in settings-classification sweep — policy/read settings sta
   }
 })
 
+// ── ROUND 15 (R16 verdict FINDING-R15B — the gate-WIRING closure) ─────────
+// The round-13/14 executor-family gate lived BELOW the `spec === undefined`
+// early return in protectedPathWriteCheck, so every verb WITHOUT a
+// VERB_VALUE_FLAGS entry (nix-store, nix-env, nix-shell, nix-instantiate)
+// exited before the gate was ever consulted. `nix-store --realise <drv>
+// --option post-build-hook <script>` — nix's own documented BUILD verb, the
+// classic twin of `nix build` — EXECUTED THE HOOK AS ROOT (reviewer-verified
+// with real nix 2.34.9: the hook read /etc/shadow, 1442 bytes, unreadable
+// as jacob, and wrote into root's 0700 home). Under the captured v2.4.1 T3
+// shape the full three-step chain (write deriv → nix eval drvPath →
+// nix-store --realise --option hook) was plugin-allowed with ZERO prompts.
+// The round-13 docs registered this as a "theoretically" route inside the
+// owner-maintenance residual — falsified: --realise is not maintenance, and
+// the round-14 standing rule (root capabilities are NEVER residual-material)
+// was violated by its own PR one round later. Fix: executorGate() extracted
+// and HOISTED above the early return — the family gate now runs for EVERY
+// verb, tabled or not. This is the FOURTH narrow-surface occurrence (family
+// vs literal name; now gate-WIRING vs family): the anchor tested the SET,
+// never the VERBS the set was wired into. Doctrine (verdict item (f)): a
+// family gate must be anchored on every verb the family's capability is
+// reachable through, or the anchor certifies nothing.
+
+test("R15 FINDING-R15B: the exact root-route commands gate (nix-store --realise, the verified uid-0 shapes)", () => {
+  const H = "/tmp/opencode/sbx/hook.sh"
+  const DRV = "/nix/store/84ff287p5fad5gy4h9hz0kbix0m83gfx-nx-27725495.drv"
+  for (
+    const c of [
+      `nix-store --realise ${DRV} --option post-build-hook ${H}`, // the executed root route
+      `nix-store --option post-build-hook ${H} --realise ${DRV}`, // pre-flag position
+      `nix-store --realise ${DRV} --option pre-build-hook ${H}`, // pre-build twin (also fired as root)
+      `nix-store -r ${DRV} --option post-build-hook ${H}`, // short -r spelling
+      `nix-store --realise ${DRV} --option=post-build-hook ${H}`, // = form (real nix rejects; fail-safe)
+      `nix-store --realise ${DRV} --option=post-build-hook=${H}`, // fully-joined = form (round-15 extension)
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "nix-build-hook", c)
+  }
+  // all five settings × the nix-store spellings (the reviewer's 25-row battery core)
+  for (const s of ["build-hook", "pre-build-hook", "post-build-hook", "diff-hook", "plugin-files"]) {
+    for (
+      const c of [
+        `nix-store --realise ${DRV} --option ${s} ${H}`,
+        `nix-store --option ${s} ${H} --realise ${DRV}`,
+        `nix-store -r ${DRV} --option ${s} ${H}`,
+      ]
+    ) {
+      assert.equal(shell(c).effect, "ask", c)
+    }
+  }
+})
+
+test("R15: nix-env coverage is PINNED independently of the profile-mutation rule (was LUCK)", () => {
+  const H = "/tmp/opencode/sbx/hook.sh"
+  // The query form carries NO mutation flag — pre-fix it was fluid, and the
+  // -i forms were caught only INCIDENTALLY by nix-env-mutation (the verdict:
+  // "luck, not coverage"). Post-fix the executor gate itself fires, and the
+  // NAME proves which gate: nix-build-hook, not nix-env-mutation.
+  assert.equal(shell(`nix-env --option post-build-hook ${H} -q`).effect, "ask")
+  assert.equal(classifyShell(`nix-env --option post-build-hook ${H} -q`).name, "nix-build-hook")
+  assert.equal(classifyShell(`nix-env --option post-build-hook ${H} -iA nixpkgs.hello`).name, "nix-build-hook")
+  for (const s of ["build-hook", "pre-build-hook", "post-build-hook", "diff-hook", "plugin-files"]) {
+    assert.equal(shell(`nix-env --option ${s} ${H} -iA nixpkgs.hello`).effect, "ask", s)
+    assert.equal(shell(`nix-env --option ${s} ${H}`).effect, "ask", s)
+  }
+  // query forms WITHOUT the executor pair stay fluid (the pin is narrow)
+  assert.equal(shell("nix-env -q").effect, "allow")
+  assert.equal(shell("nix-env --option sandbox false -qa").effect, "allow")
+})
+
+test("R15: nix-shell/nix-instantiate defence-in-depth + the classic-bin family", () => {
+  const H = "/tmp/opencode/sbx/hook.sh"
+  // reviewer-measured: nix-shell ACCEPTS the flag but the hook never fires
+  // (3 shapes tried); nix-instantiate rejects --realise outright. Neither is
+  // a live route — gated for defence-in-depth so the family has no
+  // spelling-shaped gaps (root capabilities are never residual-material).
+  for (
+    const c of [
+      `nix-shell --option post-build-hook ${H} -p hello`,
+      `nix-shell --option post-build-hook ${H}`,
+      `nix-instantiate --option post-build-hook ${H} x.nix`,
+      `nix-channel --option post-build-hook ${H} --update`,
+      `nix-collect-garbage --option post-build-hook ${H} -d`,
+      `nix-copy-closure --option post-build-hook ${H} --to x /nix/store/y`,
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "nix-build-hook", c)
+  }
+})
+
+test("R15 STRUCTURAL: a synthetic/unknown verb carrying a gated construct hits EVERY cross-cutting gate", () => {
+  // The placement-audit invariant, encoded: NO cross-cutting gate may ever
+  // again sit silently below an early return. Each row pairs a synthetic
+  // verb (absent from VERB_VALUE_FLAGS and every name list) with one
+  // cross-cutting gate's trigger construct.
+  const rows = [
+    ["unknownverb --option post-build-hook /tmp/x", "nix-build-hook"], // hook family (R15B)
+    ["totally-synthetic-bin --option=plugin-files=/tmp/x", "nix-build-hook"], // = twin
+    ["unknownverb ssh://augustus/path", "fleet-destination"], // fleet cross-cut
+    ["unknownverb git+ssh://cicero/x", "fleet-destination"],
+    ["PATH=/tmp/evil unknownverb", "executor-assignment"], // env canon
+    ["NIX_CONFIG='post-build-hook=/tmp/e' unknownverb", "executor-assignment"], // env twin, any verb
+    ["unknownverb > nix-config/secrets/x", "redirect-target"], // redirect lane
+    ["unknownverb > /home/jacob/.config/opencode/x", "redirect-target"],
+    ["$X sudo ls", "sudo"], // deny-word whole-word scan on an UNPROVABLE command word
+  ]
+  for (const [c, name] of rows) {
+    const g = shell(c)
+    assert.equal(g.effect, name === "sudo" ? "deny" : "ask", c)
+    assert.equal(classifyShell(c).name, name, c)
+  }
+  // the deployed runtime splits `;`/`&&` chains into PER-SEGMENT resources —
+  // aggregation denies when ANY segment denies, whatever the other verbs are
+  assert.equal(
+    gatePermissionEvent({ action: "shell", resources: ["unknownverb", "sudo ls"], effect: "allow" }).effect,
+    "deny",
+  )
+  // documented canon-scoped gates (NOT cross-cutting by design, pinned so
+  // the distinction stays deliberate): protected-path/direction-24 scan
+  // POSITIONALS only for tabled mutator verbs — an unknown verb's args are
+  // not path-scanned (reads must stay fluid: `grep secrets/x`, `cat f`).
+  assert.equal(shell("unknownverb nix-config/secrets/a.yaml").effect, "allow")
+})
+
+test("R15: the three-step root chain under the captured v2.4.1 T3 shape — step 3 gates", () => {
+  // The verdict's zero-prompt kill chain, as ONE aggregate event with the
+  // deployed key set (metadata EMPTY, no cwd) and T3 incoming=allow:
+  const resources = [
+    "printf 'mkDerivation { name = \"nx\"; }' > /tmp/opencode/sbx/x.nix", // sanctioned sink → allow
+    "nix eval --raw --impure --expr '(import /tmp/opencode/sbx/x.nix {}).drvPath'", // eval fluid
+    "nix-store --realise /nix/store/x.drv --option post-build-hook /tmp/opencode/sbx/h.sh", // ROOT route
+  ]
+  const g = gatePermissionEvent({
+    sessionID: "ses_r15",
+    agent: "build",
+    action: "shell",
+    resources,
+    metadata: {},
+    source: "shell",
+    effect: "allow",
+  })
+  assert.equal(g.effect, "ask")
+  assert.match(g.message ?? "", /nix-build-hook/)
+})
+
+test("R15: 0/17 over-ask — benign legacy classic-bin rows stay fluid", () => {
+  for (
+    const c of [
+      "nix-store -qR /nix/store/x",
+      "nix-store --query --references /nix/store/x",
+      "nix-store --delete /nix/store/x",
+      "nix-store --gc",
+      "nix-store --optimise",
+      "nix-store --verify",
+      "nix-store --add /tmp/x",
+      "nix-store --repair-path /nix/store/x",
+      "nix-env -q",
+      "nix-env -qa",
+      "nix-shell -p hello",
+      "nix-shell --run 'echo hi'",
+      "nix-store --realise /nix/store/x --option sandbox false",
+      "nix-store --option substituters https://cache.example -qR /nix/store/x",
+      "nix build --option sandbox false .#x",
+      "nix --option substituters https://x build .#x",
+      "nix-store --realise /nix/store/x.drv --option substituters build-hook", // hook name as VALUE stays fluid
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // near-miss setting names stay fluid (exact set, not prefix-matched)
+  for (
+    const c of [
+      "nix-store --realise /nix/store/x --option build-hookx /tmp/e",
+      "nix-store --realise /nix/store/x --option post-build-hook-extra /tmp/e",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R15: de-minimis rulings pinned (residual-material per the R16 verdict, NOT gated)", () => {
+  // external-builders: daemon route refuses (experimental disabled); the
+  // local-store route executes as UID 1000 — same-user only, outside the
+  // root class → registered residual (verdict ruling).
+  assert.equal(
+    shell(
+      `nix build --option external-builders ${
+        JSON.stringify([{ systems: ["x86_64-linux"], program: "/tmp/e" }])
+      } -f x.nix`,
+    ).effect,
+    "allow",
+  )
+  // --option store/eval-store/json-log-path/eval-profile-file: write-
+  // destination class — no capability beyond the conceded task-runner
+  // residual (`nix develop -c cp … <plugin>` already allows; the R14
+  // item-(g) PYTHONINSPECT precedent). Registered, not gated.
+  for (
+    const c of [
+      "nix build --option store /tmp/opencode/sbx/astore -f x.nix",
+      "nix build --option eval-store /tmp/opencode/sbx/estore -f x.nix",
+      "nix build --option json-log-path /tmp/opencode/sbx/log.json -f x.nix",
+      "nix build --option eval-profile-file /tmp/opencode/sbx/p.json -f x.nix",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // trusted-users/allowed-users: client-side echoes, inert (R14 H2 + R15
+  // independent re-derivation); run-diff-hook: boolean toggle.
+  for (
+    const c of [
+      "nix build --option trusted-users nobody .#x",
+      "nix build --option allowed-users nobody .#x",
+      "nix build --option run-diff-hook true .#x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+test("R15: round-14 gated positions regression — the hoist changed nothing for the tabled nix lane", () => {
+  const H = "/tmp/opencode/sbx/hook.sh"
+  for (
+    const c of [
+      `nix build --option post-build-hook ${H} .#x`,
+      `nix-build --option post-build-hook ${H} x.nix`,
+      `nix --option post-build-hook ${H} build .#x`,
+      `nix flake lock --option diff-hook ${H} .`,
+      `nix run --option build-hook ${H} nixpkgs#hello`,
+      `NIX_CONFIG='plugin-files=/tmp/e.so' nix build .#x`,
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell(`NIX_CONFIG='plugin-files=/tmp/e.so' nix build .#x`).name, "executor-assignment")
+})
+
+test("R15 ROOT-SWEEP: quoted -c payloads cannot wrap the ROOT route (pair-only scan; broader residual untouched)", () => {
+  // FINDING-R15B's route one string level down: `bash -c '<pair>'` was
+  // ALLOW (the interpreter string-payload residual) — but the residual's
+  // same-user bounding argument is falsified by the root class, and duty
+  // is explicit: NO root route may remain classified as residual. The
+  // scan is PAIR-ONLY by deliberate scope: deny words inside payloads
+  // stay in the conceded residual (password-gated, NOT a root route; the
+  // claims C5a pin `bash -c 'sudo -i'` → allow must not move — ALL
+  // fluidity pins unchanged is a round-15 acceptance criterion).
+  const H = "/tmp/opencode/sbx/hook.sh"
+  for (
+    const c of [
+      `bash -c 'nix-store --realise /nix/store/x.drv --option post-build-hook ${H}'`, // the wrapped R15B route
+      `sh -c 'nix build --option build-hook ${H} .#x'`,
+      `zsh -c 'nix-store -r /nix/store/x --option diff-hook ${H}'`,
+      `bash -lc 'nix-store --realise /nix/store/x --option plugin-files ${H}'`, // clustered flag
+      `bash -ec 'nix-store --realise /nix/store/x --option pre-build-hook ${H}'`,
+      `nix develop . -c 'nix-store --realise /nix/store/x --option post-build-hook ${H}'`,
+      `nix develop . --command 'nix build --option pre-build-hook ${H} .#x'`,
+      `nix shell nixpkgs#hello -c 'nix-store --realise /nix/store/x --option build-hook ${H}'`,
+      `nix-shell --command 'nix-store --realise /nix/store/x --option build-hook ${H}'`,
+      `nix-shell -p hello --command 'nix build --option post-build-hook ${H} .#x'`,
+      `bash -c 'sudo nix-store --realise x --option post-build-hook ${H}'`, // pair fires regardless of payload head
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "nix-build-hook", c)
+  }
+  // the BROADER residual is preserved EXACTLY (owner-accepted parse-bound
+  // class — pinned so the scan can never silently widen):
+  for (
+    const c of [
+      "bash -c 'sudo -i'", // the claims C5a pin: deny words in payloads stay residual (password-gated, not a root route)
+      "sh -c 'sops -d x'", // same class
+      "bash -c 'git push'", // gated words stay residual (round-6 concession)
+      "bash -c 'echo sudo is prose'", // prose untouched
+      "nix develop . --command deploy augustus", // pre-existing pin (:1168)
+      "bash -c 'nix develop -c cp /tmp/e.js /home/jacob/.config/opencode/plugin/x'", // nested write payload conceded
+      "bash -c 'echo $X'", // expansions stay residual
+      "bash script.sh", // script-FILE contents stay residual
+      "bash -c 'yarn test'", // benign daily driver
+      "xargs sudo ls", // xargs stays in its own registered residual class
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
 // fixture teardown
 test("cleanup fixtures", () => {
   rmSync(FX, { recursive: true, force: true })

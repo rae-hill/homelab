@@ -2337,43 +2337,121 @@ function isProtectedTreeAncestor(p) {
   return segs[segs.length - 1] === "nix-config"
 }
 
+// ROUND 15 (FINDING-R15B): the SHARED executor-family pair scan — any
+// `--option <setting> <value>` token pair whose <setting> is one of the
+// FIVE program-naming nix.conf settings (NIX_CONF_EXECUTOR_SETTINGS).
+// Purely TOKEN-based, therefore verb-agnostic: protectedPathWriteCheck
+// runs it FIRST for EVERY verb — tabled, spec-less, or unknown. The
+// classic bins (nix-store, nix-env, nix-shell, nix-instantiate) accept
+// the identical nix.conf pass-through, `nix-store --realise` is nix's own
+// documented BUILD verb, and the daemon executes pre/post-build-hook AS
+// ROOT for trusted-users callers. A family gate anchored on two verbs was
+// not a family gate (the round-14 lesson, one dispatch level down: the
+// FOURTH narrow-surface occurrence). An unknown/synthetic verb carrying
+// the pair asks fail-safe too — the capability is the token pair, not the
+// verb name (structural test pinned). The `=` forms are rejected by real
+// nix but gated anyway (fail-safe).
+function executorGate(tokens) {
+  for (let k = 1; k < tokens.length; k++) {
+    if (tokens[k] === "--option" && NIX_CONF_EXECUTOR_SETTINGS.has(tokens[k + 1])) return "nix-build-hook"
+    if (/^--option=/.test(tokens[k])) {
+      // ROUND 15 extension of the prototype (disclosed): split at the FIRST
+      // inner `=` so the fully-joined dead spelling `--option=<setting>=<v>`
+      // gates too — real nix rejects every `=` form, so this is fail-safe
+      // only; twin-spelling consistency (separated vs `=` is the BLOCKER-1
+      // class). Benign `--option=substituters=https://…` stays fluid: the
+      // split NAME is not an executor setting.
+      const rest = tokens[k].slice(9)
+      const eq2 = rest.indexOf("=")
+      const name = eq2 >= 0 ? rest.slice(0, eq2) : rest
+      if (NIX_CONF_EXECUTOR_SETTINGS.has(name)) return "nix-build-hook"
+    }
+  }
+  return null
+}
+
+// ROUND 15 (root-route sweep closure, duty 3): the EXECUTOR-FAMILY
+// `--option <setting> <value>` pair — the ROOT class — is scanned inside
+// quoted `-c` command-string payloads of the shell interpreters and the
+// nix command-carrying verbs. Before this scan `bash -c 'nix-store
+// --realise <drv> --option post-build-hook <s>'` — the FINDING-R15B
+// root route wrapped one string level down — stayed ALLOW: the
+// executor-STRING-payload residual's same-user bounding argument (§3)
+// is falsified by the root class, and the standing rule is explicit —
+// elevated-privilege capabilities are NEVER residual-material. SCOPE IS
+// DELIBERATELY PAIR-ONLY: the broader residual stays EXACTLY as conceded
+// (owner-accepted parse-bound class) — deny words inside payloads
+// (`bash -c 'sudo -i'`, the claims C5a pin: password-gated, NOT a root
+// route), gated words (`bash -c 'git push'`, `nix develop --command
+// deploy augustus` — both pre-existing pins), expansions, prose, write
+// payloads and `bash script-file` contents all remain fluid/residual.
+// Zero fluidity-pin movement measured.
+function commandStringPayloadScan(cmd, tokens) {
+  let payloadFlagRe = null
+  if (SHELL_PRECOMMANDS.has(cmd)) payloadFlagRe = /^-[a-zA-Z]*c$/
+  else if (cmd === "nix-shell") payloadFlagRe = /^(?:--command|-[a-zA-Z]*c)$/
+  else if (cmd === "nix" && (tokens.includes("develop") || tokens.includes("shell"))) payloadFlagRe = /^(?:--command|-[a-zA-Z]*c)$/
+  if (payloadFlagRe === null) return null
+  for (let i = 1; i < tokens.length; i++) {
+    if (!payloadFlagRe.test(tokens[i])) continue
+    const payload = tokens[i + 1]
+    if (payload === undefined || payload.startsWith("-")) continue
+    // pair scan on the payload's token surface (quote-stripped by the
+    // outer tokenizer): fires wherever the pair sits in the payload
+    const pn = normalizeRich(payload)
+    const eb = executorGate(pn.tokens)
+    if (eb !== null) return { kind: "ask", name: eb }
+    const pair2 = executorGate(pn.rawTokens)
+    if (pair2 !== null) return { kind: "ask", name: pair2 }
+    return null // first command-string only; later args are $0/$1… positional
+  }
+  return null
+}
+
 function protectedPathWriteCheck(cmd, n, cwd, vars) {
   const tokens = n.tokens
   const ops = n.ops
   const spec = VERB_VALUE_FLAGS[cmd]
   const isDd = cmd === "dd"
   const isSed = cmd === "sed"
+  // EXECUTOR-FAMILY GATE (ROUND 13 twin → ROUND 14 five-name set →
+  // ROUND 15 PLACEMENT FIX, FINDING-R15B): runs FIRST, UNCONDITIONALLY,
+  // for EVERY verb. An `--option <setting> <value>` pair naming one of the
+  // FIVE program-naming nix.conf settings (NIX_CONF_EXECUTOR_SETTINGS)
+  // makes the nix daemon execute that program AS ROOT for trusted-users
+  // callers — the first root-escalation class (§3 THREAT-MODEL NOTE;
+  // standing rule: root capabilities are NEVER residual-material). Rounds
+  // 13/14 placed the gate BELOW the `spec === undefined` early return and
+  // conditioned it on `spec.nixBuildOnly || nix-build`, so the spec-less
+  // verbs — nix-store/nix-env/nix-shell/nix-instantiate — never reached
+  // it, and `nix-store --realise <drv> --option post-build-hook <script>`
+  // (nix's own documented BUILD verb, the classic twin of `nix build`)
+  // EXECUTED THE HOOK AS uid 0 — reviewer-verified with real nix 2.34.9
+  // (the hook read /etc/shadow — 1442 bytes, unreadable as jacob — and
+  // wrote into root's 0700 home). Under the captured v2.4.1 T3 full-access
+  // shape the entire three-step chain (write deriv → nix eval drvPath →
+  // nix-store --realise --option hook) was plugin-allowed with ZERO
+  // prompts, while the round-13 docs called it a "theoretically" owner-
+  // maintenance residual — a live root route sat behind the word
+  // "theoretically". Placing the gate first and unconditionally also means
+  // NO FUTURE VERB_VALUE_FLAGS entry for any nix client bin can re-bypass
+  // it (the FOURTH narrow-surface lesson: a family gate must be anchored
+  // on every verb its capability is reachable through — structural test
+  // pinned: unknown/synthetic verbs must reach the gate too). Benign
+  // --option settings (sandbox, substituters, store, run-diff-hook,
+  // near-miss names like build-hookx…) stay fluid — 0/17 over-ask pinned.
+  const eb = executorGate(tokens)
+  if (eb !== null) return eb
   // sed: only the in-place forms write (-i, -i.bak, --in-place[=…], clusters)
   if (isSed && !tokens.some((t) => /^-[a-zA-Z]*i/.test(t) || /^--in-place(?:$|=)/.test(t))) return null
   if (!isDd && spec === undefined) return null
-  // ROUND 13 (twin closure of the gated --build-hook / NIX_BUILD_HOOK /
-  // NIX_CONFIG executor family — twin-spelling checklist item 8): `nix
-  // --option build-hook <path>` sets the SAME nix.conf executor setting
-  // through the generic two-argument flag. Raw-token pair scan across the
-  // nix family (covers pre-/post-subcommand positions and the classic
-  // nix-build pass-through alike); benign --option settings (substituters,
-  // sandbox, system-features, …) stay fluid — the fluidity row is pinned.
-  // ROUND-14 CORRECTION (FINDING-R14A): round 13 gated the LITERAL name
-  // `build-hook` — but nix.conf has FIVE program-naming settings, and the
-  // NIX_CONFIG env twin already gated ALL of them by name-match (the regex
-  // fires on NIX_CONFIG regardless of value), so the CLI twin gated one
-  // member of a family the docs called closed. The reviewer verified with
-  // real nix 2.34.9 that `--option post-build-hook <script>` EXECUTES AS
-  // ROOT (uid 0 from an unprivileged shell — jacob is in nix trusted-users,
-  // so the daemon runs hooks at privilege), wrote THROUGH the plugin
-  // symlink into the root-owned 0444 store target (§3's EACCES backstop
-  // holds only same-user), and overwrote a stand-in plugin file end to
-  // end — and `"nix build *"` is ambient-allowlisted, so the plugin was
-  // the ONLY gate (production-reachable, not T3-only). ROOT IS OUTSIDE THE
-  // CONCEDED SAME-USER RESIDUAL: every other root route (sudo/pkexec
-  // deny; nixos-rebuild/home-manager switch/deploy ask; --option sandbox
-  // false builders run as nixbld) is gated. The gate is the 5-entry SET.
-  if (spec.nixBuildOnly === true || cmd === "nix-build") {
-    for (let k = 1; k < tokens.length; k++) {
-      if (tokens[k] === "--option" && NIX_CONF_EXECUTOR_SETTINGS.has(tokens[k + 1])) return "nix-build-hook"
-      if (/^--option=/.test(tokens[k]) && NIX_CONF_EXECUTOR_SETTINGS.has(tokens[k].slice(9))) return "nix-build-hook" // real nix rejects =; fail-safe anyway
-    }
-  }
+  // (ROUNDS 13/14 kept the `--option` executor twin gate HERE, conditioned
+  // on `spec.nixBuildOnly || cmd === "nix-build"` — the placement
+  // FINDING-R15B falsified: see the unconditional gate at the top of this
+  // function. Full history: round 13 twin closure of --build-hook /
+  // NIX_BUILD_HOOK / NIX_CONFIG (checklist item 8), round 14 five-name
+  // NIX_CONF_EXECUTOR_SETTINGS set (FINDING-R14A), both preserved in
+  // executorGate()'s header and docs/permission-gates.md §3 direction 32.)
   // cd-tracking resolution (round 9 B1(b), KEPT GUARDED round 10): on the
   // deployed v2.4.1 runtime the cd resource never arrives (channel split
   // above), so cwd is undefined and direction 24 enforces; where a cd
@@ -3382,6 +3460,14 @@ export function classifyCommand(n, vars, depth, cwd) {
     // a command (round 4 B2)
     return classifyRunnerPayload(n.tokens.slice(2), vars, depth, cwd)
   }
+
+  // ROUND 15 (root-route sweep closure): TARGETED command-string payload
+  // scan for the executor-family pair (the ROOT class) in the `-c`
+  // payloads of the shell interpreters and the nix command-carrying
+  // verbs. The broader interpreter string-payload residual stays
+  // conceded EXACTLY as documented (see commandStringPayloadScan).
+  const payloadHit = commandStringPayloadScan(cmd, n.tokens)
+  if (payloadHit !== null) return payloadHit
 
   // FLEET-DESTINATION CROSS-CUT (round 8 B1): fleet reach is about the
   // DESTINATION, not the command word — any tool carrying a fleet remote
