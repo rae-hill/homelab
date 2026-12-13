@@ -366,7 +366,15 @@ reverse-mutation proofs close the presence-vs-arity blind spot; `--option <setti
 ALL FIVE nix.conf program-naming settings — build-hook/pre-build-hook/post-build-hook/
 diff-hook/plugin-files — round 14 FINDING-R14A: the hook family runs as ROOT via the
 trusted-users daemon, and root is OUTSIDE the conceded same-user residual — the first
-root-escalation class, gated by setting NAME with per-entry mutation proofs); `find … -delete` asks unless every start point is absolute +
+root-escalation class, gated by setting NAME with per-entry mutation proofs; round 15
+FINDING-R15B made the standing rule ENFORCEABLE: the family gate had been WIRED INTO TWO
+VERBS below a spec early return, so `nix-store --realise <drv> --option post-build-hook`
+(nix's own documented BUILD verb) executed the hook AS ROOT plugin-allowed — the gate now
+runs FIRST, UNCONDITIONALLY, for EVERY verb (tabled/spec-less/unknown), pinned by a
+STRUCTURAL placement test (a synthetic verb carrying ANY cross-cutting gate's trigger must
+hit it), and a pair-only scan closes the quoted `-c` payload form (`bash -c '<root route>'`)
+while the broader string-payload residual stays exactly as conceded — NO root route remains
+classified as residual); `find … -delete` asks unless every start point is absolute +
 sanctioned +
 non-protected/non-ancestor (`find-delete`); `mv` of a protected-tree ANCESTOR asks
 (`protected-tree-move`);
@@ -389,7 +397,7 @@ word OR decision-carrying argument (`$CMD`, `${x:-…}`, `{a,b}`, `git $A`, `ssh
 `git fetch ssh://$H/x` (round 9: remote-verb URL/refspec expansions — `git-unprovable-remote`),
 `nixos-rebuild $V` — never allow; `eval` and `-c`-style string payloads are word-scanned +
 re-classified); **DENY**: `sops`, `sudo`/`sudoedit`/`pkexec`/`doas` (never downgraded —
-detection covers every single-command spelling probed by FOURTEEN review-battery rounds —
+detection covers every single-command spelling probed by FIFTEEN review-battery rounds —
 **bounded by the documented residual set, not unlimited**: quotes/escapes/byte-exact ANSI-C,
 the full precommand family incl. package runners with COMPLETE flag specs, clusters and
 `env -S` payload splicing — out-of-spec flags and GNU-escape payloads fail closed (the

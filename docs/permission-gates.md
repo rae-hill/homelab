@@ -409,14 +409,34 @@ proven executing by a review battery round).
   sign`, `nix-collect-garbage`, and `nix-channel` mutate store state but
   are OWNER-MAINTENANCE verbs with no code-execution route (no
   executor-naming flags; `--store`/remote forms are already caught by the
-  fleet-destination cross-cut when they name a fleet host — ROUND-13
-  caveat, stated honestly: the classic `nix-store` bin passes unlisted
-  options through to `nix-store --realise`, so `nix-store --option
-  build-hook <path>` is theoretically an executor route INSIDE this
-  registered residual; it stays residual by the same owner-maintenance
-  ruling — the gated lanes (nix/nix-build) carry the `--option
-  build-hook` twin gate — and nix-store mutations require the operator
-  to already be deliberately invoking store maintenance). They stay
+  fleet-destination cross-cut when they name a fleet host). ROUND-15
+  REWRITE (FINDING-R15B — the round-13 caveat FALSIFIED, replaced): the
+  ROUND-13 caveat held that because the classic `nix-store` bin passes
+  unlisted options through to `nix-store --realise`, `nix-store --option
+  build-hook <path>` was "theoretically an executor route INSIDE this
+  registered residual," kept fluid by the same owner-maintenance ruling.
+  The reviewer's real-nix verification falsified every clause:
+  `nix-store --realise` is nix's own documented BUILD verb (the classic
+  twin of `nix build`), NOT maintenance; the route was not theoretical —
+  `nix-store --realise <drv> --option post-build-hook <script>` EXECUTED
+  THE HOOK AS ROOT (uid 0 via the trusted-users daemon; the hook read
+  /etc/shadow, 1442 bytes, unreadable as jacob); and "the gated lanes
+  carry the twin gate" was false by construction — the gate sat below an
+  early return that every spec-less verb exited through. A LIVE ROOT
+  ROUTE SAT BEHIND THE WORD "theoretically," violating the standing rule
+  this same PR added one round earlier (root capabilities are NEVER
+  residual-material). RESOLUTION: the executor-family gate is now
+  VERB-AGNOSTIC — it runs FIRST in protectedPathWriteCheck for EVERY
+  verb, tabled/spec-less/unknown alike (direction 32), and a pair-only
+  scan reaches the quoted `-c` payload forms (`bash -c '<root route>'`).
+  The pass-through caveat is therefore GONE: any verb carrying an
+  `--option <executor-setting>` pair asks, whatever the verb. The
+  registered residual is scoped EXACTLY to the NON-EXECUTOR store
+  operations — `nix-store --delete/--gc/--optimise/--repair-path/
+  --add/-qR/--verify` and the modern `nix store delete|optimise|repair|
+  add-path|sign`, `nix-collect-garbage`, `nix-channel` — none of which
+  names a program (the executor pair on ANY of them now asks via the
+  verb-agnostic gate; only their own operations stay fluid). They stay
   fluid as an informed ruling, not an oversight — same disposition as the
   `nix store gc` read/maintenance carve-out in `nix-profile-write`.
   ROUND-11 MINOR-1 ADDITION (twin-spelling consistency): the CLASSIC
@@ -744,13 +764,19 @@ the shape-resolved skip-slot scans the file operand of tokenless-flag
 modes (`chmod -x <symlink>`), the nix lane tables `-o/--out-link`,
 `--profile`, `--output-lock-file`, `--add-root`, `--store/--eval-store`
 in separated AND `=` spellings and FAILS CLOSED on unlisted flags, and
-the basename rule matches the symlink name anywhere — ROUND-14 UPDATE:
-21/21 spellings ask (symfix-verify log, re-run at the round-14 blob),
-now INCLUDING the `nix --option a b build --profile <symlink>` shapes
+the basename rule matches the symlink name anywhere — ROUND-15 UPDATE:
+23/23 spellings ask (symfix-verify log, re-run at the round-15 blob),
+now INCLUDING the `nix-store --realise … --option post-build-hook`
+displacement shapes (separated and fully-joined `=`) alongside the
+round-14 `nix --option a b build --profile <symlink>` shapes
 and the `--option pre-build-hook/post-build-hook` family —
 at round 12 the two-argument `--option` global desynced every walk and
 the displacement sailed through (FINDING-R13B, reviewer disk-verified);
-the round-11 "13/13", round-12 "16/16" and round-13 "19/19" fixture
+at round 14 the family existed but was WIRED INTO TWO VERBS, so the
+nix-store displacement shape sailed through (FINDING-R15B, reviewer
+disk-verified — the hook ran as root);
+the round-11 "13/13", round-12 "16/16", round-13 "19/19" and round-14
+"21/21" fixture
 counts were each true
 only for the ENUMERATED spellings of their moment, which is exactly the
 boundary this sentence now states. ROUND-14 REWRITE OF THE BACKSTOP'S
@@ -769,15 +795,27 @@ ONLY backstop is the gate itself, which is why the five program-naming
 nix.conf settings (build-hook, pre-build-hook, post-build-hook,
 diff-hook, plugin-files) are gated by NAME in every `--option` position
 (NIX_CONF_EXECUTOR_SETTINGS; the NIX_CONFIG env twin was already gated
-by name since round 8). Honesty bound:
+by name since round 8). ROUND-15: "by NAME in every `--option`
+position" now means every position on EVERY VERB — the gate runs
+unconditionally FIRST in protectedPathWriteCheck (FINDING-R15B had it
+wired below a spec early return, reachable only from the two tabled nix
+spellings), and a pair-only scan reaches the quoted `-c` payload forms.
+Honesty bound:
 "every spelling" means every spelling the table + raw-scan backstops
 ENUMERATE; an unparseable payload (`bash -c '…'`) remains in the
-conceded executor residual below — and that residual is SAME-USER by
-definition: the hook family was the FIRST finding granting root, and
+conceded executor residual below — ROUND-15 SCOPING: that residual no
+longer contains the ROOT route (the executor pair inside `-c` payloads
+of the shell interpreters and nix develop/shell/-shell is scanned and
+asks; what remains residual there — deny words like `bash -c 'sudo -i'`
+(password-gated), gated words, expansions, script-FILE contents — is
+SAME-USER by definition), because the hook family was the FIRST finding
+granting root, and
 root sits OUTSIDE the conceded bound entirely (every other root route —
 sudo/pkexec deny, nixos-rebuild/home-manager switch/deploy ask,
-`--option sandbox false` builders run unprivileged as nixbld — was
-already gated; see the THREAT-MODEL note below). Activation of a modified
+`--option sandbox false` builders run unprivileged as nixbld,
+external-builders executes as uid 1000 — was
+already gated or is same-user; see the THREAT-MODEL note below).
+Activation of a modified
 SOURCE tree rides the gated switch, and the plugin fires after ALL rule
 layers so T3 full-access cannot outvote it.
 
@@ -801,6 +839,34 @@ argument — it must be gated or denied regardless of how adversarial the
 spelling looks. Known non-routes, verified: `--option sandbox false`
 builders run unprivileged as nixbld (cannot write /root); sudo/pkexec
 DENY; nixos-rebuild/home-manager switch/deploy ASK (activation lanes).
+
+_ROUND-15 POSTSCRIPT (FINDING-R15B — the standing rule became
+ENFORCEABLE)._ One round after the rule was written, the same PR
+violated it: the round-13 docs registered `nix-store --option build-hook
+<pass-through>` as a "theoretically" route inside the owner-maintenance
+residual, and the round-14 family gate — correct SET — was wired only
+into the two tabled nix verbs, below an early return every spec-less
+verb exited through. `nix-store --realise` (nix's own documented BUILD
+verb) with `--option post-build-hook` was a LIVE plugin-allowed root
+route: reviewer-verified uid 0, the hook reading /etc/shadow (1442
+bytes, unreadable as jacob) into a readable copy, and under the captured
+v2.4.1 T3 shape the whole three-step chain ran with zero prompts. The
+lesson, one level below round 14's: a family gate anchored on SOME
+verbs is not a family gate — the ANCHOR must span every verb the
+capability is reachable through (fourth narrow-surface occurrence).
+Closure is now structural, not enumerative: (1) the executor gate runs
+FIRST and UNCONDITIONALLY for every verb — tabled, spec-less, unknown;
+(2) a checked-in STRUCTURAL test pins that a synthetic verb carrying
+ANY cross-cutting gate's trigger hits that gate, so no gate can again
+sit silently below an early return (placement-audit matrix logged:
+every early return in the classify pipeline × every cross-cutting
+gate); (3) the root-route sweep is CLOSED with zero allowed routes
+(reviewer redundancy battery 11/11; nix-env pinned by gate NAME —
+pre-fix its coverage was LUCK via the profile-mutation rule; nix-shell
+never fires behaviorally but gates for defence-in-depth; the pair-only
+`-c` payload scan closes the wrapped spelling; external-builders stays
+residual with the uid-1000 same-user reasoning documented — it is NOT a
+root route). NO root route remains classified as residual.
 
 **SAME-SERVER API BOUND (round 11 MAJOR-2 — REGISTERED bound,
 workaround-first per the owner's standing decision: no upstream issue).**
@@ -1542,7 +1608,63 @@ targets ask (rm-lane consistency). SCOPE NOTE: archive/transfer verbs
   fleet-destination; policy/read settings residual per ruling (h)) —
   encoded in a checked-in expectation test derived from the real
   settings surface, with per-entry reverse-mutation proofs (removing ANY
-  one of the five breaks the named family tests). Benign --option
+  one of the five breaks the named family tests). ROUND-15 CORRECTION
+  (FINDING-R15B — the gate-WIRING half): the five-name SET was right,
+  but it was WIRED INTO TWO VERBS — the pair scan lived inside
+  protectedPathWriteCheck BELOW the `spec === undefined` early return, so
+  every verb WITHOUT a VERB_VALUE_FLAGS entry exited before the gate was
+  consulted. `nix-store --realise <drv> --option post-build-hook
+  <script>` — nix's own documented BUILD verb, the classic twin of
+  `nix build` — was plugin-ALLOWED and EXECUTED THE HOOK AS ROOT
+  (reviewer-verified with real nix 2.34.9: uid 0 via the trusted-users
+  daemon; the hook read /etc/shadow, 1442 bytes, unreadable as jacob,
+  and wrote into root's 0700 home); under the captured v2.4.1 T3 shape
+  the full three-step chain (write deriv → nix eval drvPath → nix-store
+  --realise --option hook) ran with ZERO prompts, while the round-13
+  docs called the route "theoretically" residual. THE FOURTH
+  narrow-surface occurrence (round 12: presence not arity; round 13: one
+  member certified as the family; round 14: the family right but the
+  WIRING two verbs wide — the anchor tested the SET, never the VERBS the
+  set was wired into; doctrine: a family gate must be anchored on every
+  verb its capability is reachable through, or the anchor certifies
+  nothing). FIX: executorGate() extracted and run UNCONDITIONALLY as the
+  FIRST statement of protectedPathWriteCheck — EVERY verb (tabled,
+  spec-less, unknown/synthetic) reaches it, and no future table entry
+  can re-bypass it. A STRUCTURAL test pins the placement invariant: a
+  synthetic verb carrying ANY cross-cutting gate's trigger construct
+  must hit that gate (hook family, fleet-destination, env canon,
+  redirect lane, deny-word scan) — no gate may ever again sit silently
+  below an early return; the placement-audit matrix (every early return
+  × every cross-cutting gate) is logged as evidence. TWO disclosed
+  worker extensions beyond the reviewer's prototyped 3-line hoist: (1)
+  the fully-joined `--option=<setting>=<value>` form gates (split at the
+  first inner `=`; fail-safe — real nix rejects every `=` form;
+  twin-spelling consistency, the BLOCKER-1 class); (2) a PAIR-ONLY scan
+  reaches the quoted `-c` command-string payloads of the shell
+  interpreters and `nix develop`/`nix shell`/`nix-shell` — the root
+  class may not hide one string level down (`bash -c 'nix-store
+  --realise … --option post-build-hook …'` asks). Deliberate scope: the
+  BROADER executor-string-payload residual stays EXACTLY as conceded —
+  deny words inside payloads (`bash -c 'sudo -i'`, the claims C5a pin:
+  password-gated, NOT a root route), gated words (`bash -c 'git push'`,
+  `nix develop --command deploy augustus`), expansions and script-FILE
+  contents remain residual; zero fluidity-pin movement. ROOT-ROUTE SWEEP
+  CLOSED: all 11 reviewer root-route spellings gate (redundancy battery:
+  ALLOWED routes remaining = 0; kill chain gates at step 3); nix-env
+  coverage — pre-fix LUCK (the profile-mutation rule caught only the -i
+  forms) — is PINNED by gate NAME (`nix-env --option <hook> … -q` asks
+  as nix-build-hook, independently of the mutation lane); nix-shell
+  ACCEPTS the flag but the hook never fires (reviewer behavioral check,
+  three shapes) — gated anyway for defence-in-depth; external-builders
+  executes the named program as UID 1000 on the local-store route (the
+  daemon route refuses: experimental disabled) — same-user only, NOT a
+  root route, registered residual with the uid reasoning documented.
+  Mutation proofs: reverting the hoist breaks EXACTLY the 5 wiring
+  tests (root-route, nix-env pin, classic-bin family, structural,
+  three-step chain) while the payload-scan test passes (independent call
+  site); reverting the joined-`=` split breaks exactly 2; the per-entry
+  family mutations and the round-13 arity mutations carry over (arity
+  fail counts unchanged 2/3/9). Benign --option
   settings stay fluid (substituters/sandbox/system-features idioms
   pinned; near-miss names build-hookx/pre-build-hooky fluid). Cost:
   ~zero measured —
@@ -1844,6 +1966,42 @@ still break precisely the named tests). ALL fluidity pins unchanged
 (r7-fluidity50 77/80 + the registered trio, r6-fluid 48/50 + 2,
 overask 0/20 daily-driver) — the family closure costs zero, matching
 the reviewer's own patched-copy measurement.
+
+**Round 15 (R16 FINDING-R15B fix-cycle classifications — the reviewer's
+own disclosure carried, plus the reproduction rows whose want-columns are
+hardcoded against superseded registrations; batteries NOT edited beyond
+the disclosed retarget, worker copies live in `/tmp/opencode/pr20-r15-run/`
+and never write into reviewer artifact dirs — `/tmp/opencode/rv15/` was
+read-only throughout):**
+
+| Case                                                              | Battery wants | Plugin does | Authority                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------------------------------------- | ------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| d3-edges E22 (`nix-store --option build-hook /tmp/e --realise …`) | allow         | ask         | INSTRUCTED FLIP: the want-column is hardcoded against the round-13 "REGISTERED residual caveat (owner-maintenance)" — the exact registration the R16 verdict FALSIFIED (FINDING-R15B: `--realise` is nix's own documented BUILD verb; the route executed AS ROOT). The row now gates as designed; 24/25 + 1 miss-by-ruling (R15-r15b-d3-edges log header)                     |
+| fresh40 F1/F2/G2 observe rows (nix-env/nix-store/nix-shell pairs) | (observe)     | ask         | OBSERVATION rows (recorded, not asserted): the r14 log showed allow/nix-env-mutation (the LUCK coverage the verdict named); the r15 log shows ask/nix-build-hook — the R15B closure visible in the observe columns; the battery's only FAILs remain G3/G4 miss-by-ruling per ruling (g) (unchanged from round 14)                                                             |
+| Reviewer R16 log-header disclosure (reviewer-side, carried)       | —             | —           | The R16 verdict discloses that 35 of the reviewer's own logs lack blob-sha headers (30 shell probes that never import the plugin + 5 fix-B logs) — ruled disclosed and reviewer-side; OUR standard is unchanged: all 209 R15 formal logs carry the frozen blob sha on line 1, zero headerless exceptions                                                                      |
+| b32 develop -c / shell -c rows (carried, RE-SCOPED)               | ask           | mixed       | The CONCEDED write-payload rows stay residual per ruling (a); ROUND 15 narrows the concession: the EXECUTOR PAIR inside such payloads now gates (pair-only `-c` scan — the root class may not hide one string level down); deny words/gated words/expansions inside payloads remain residual (claims C5a pin `bash -c 'sudo -i'` → allow preserved; password-gated, not root) |
+| external-builders rows (execd/deminimis/extb, carried)            | allow         | allow       | Same-user residual with the uid reasoning now DOCUMENTED (duty 3): the daemon route refuses (experimental disabled); the local-store route executes the named program as UID 1000 — outside the root class, so the round-14 standing rule does not reach it                                                                                                                   |
+| Static-column batteries (b29/b34/b34b/b26-F1/b21-B15, carried)    | —             | —           | Unchanged from the round-14 register — hardcoded against earlier shipped blobs or ruled miss-by-ruling; re-disclosed for continuity                                                                                                                                                                                                                                           |
+
+Carried from rounds 9-14 (unchanged at the round-15 blob): the
+suite-copy expected flips (r8-copy/expected-test-run 2, r9-copy 3),
+r11b's 3 nix-store miss-by-ruling rows, b5's find -exec and b6's
+--eval-store miss-by-ruling rows, b21's B15 benign-absolute store row,
+b26's F1 miss-by-ruling, and the fx-lesclose/probeI round-11 env-tail
+deltas. Pin sweep vs round 14: **176/182 byte-identical (normalized) +
+6 instructed deltas** — the 4 growths (prod-fidelity 130→142,
+twin-audit 652→668, unit-tests 122→131, symfix-verify 21→23) plus the
+2 classification flips above (d3-edges E22, fresh40 observe rows);
+f1-check retired (round-14-specific side-by-side); the 8 carried
+reverse-mutation logs rebuilt at the new blob (arity fail counts
+unchanged 2/3/9; the entry mutations now additionally break the R15
+wiring tests that loop the five settings — 6/5/9/6/6 — and 2 NEW
+mutation logs pin the round-15 code: hoist-revert fails EXACTLY the 5
+wiring tests, eqform-revert exactly 2). ALL fluidity pins unchanged
+(r7-fluidity50 77/80 + the registered trio, r6-fluid 48/50 + 2,
+overask 0/20 daily-driver, claims C5a preserved) — the placement fix
+and the pair-only payload scan cost zero, matching the reviewer's
+prototype measurement (0/17 over-ask), so the registry STAYS 32.
 
 ## 4. Deployment mechanism
 

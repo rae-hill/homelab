@@ -1561,3 +1561,114 @@
   pre-execution and never write into reviewer dirs). 191 formal logs,
   EVERY line 1 = the frozen blob sha (no headerless exceptions).
   Canary §6 untouched. NO push (worker lane).
+- **PR #20 review round 15 (2026-12-13, R16 ship-decision:
+  REQUEST_CHANGES / BLOCK on ONE new finding — FINDING-R14A GENUINELY
+  CLOSED, the reviewer re-derived all 15 attack rows 15/15 ask, the 10
+  NIX_CONFIG twins and every mutation anchor: "That fix was real";
+  everything else in the seven-part criterion PASSED): fixed — UNSPUN
+  RECORD.** Round 14 fixed the family SET but WIRED IT INTO TWO VERBS:
+  the pair scan sat inside protectedPathWriteCheck BELOW the
+  `spec === undefined` early return, so every verb WITHOUT a
+  VERB_VALUE_FLAGS entry (nix-store, nix-env, nix-shell,
+  nix-instantiate) exited before the gate was ever consulted. This is
+  the FOURTH narrow-surface occurrence (round 12: presence not arity;
+  round 13: one member certified as the family; round 14: the family
+  right but the WIRING two verbs wide — the anchor tested the SET,
+  never the VERBS the set was wired into). **(FINDING-R15B, reviewer
+  real-nix verified)**: `nix-store --realise <drv> --option
+  post-build-hook <script>` EXECUTES AS ROOT (uid 0 via the
+  trusted-users daemon; the hook read /etc/shadow — 1442 bytes,
+  unreadable as jacob — into a readable copy; privilege proof beyond
+  same-user). `nix-store --realise` is nix's own documented BUILD verb
+  (the classic twin of `nix build`), NOT owner-maintenance — yet the
+  round-13 docs registered it as a "theoretically" route inside the
+  owner-maintenance residual: A LIVE ROOT ROUTE SAT BEHIND THE WORD
+  "theoretically," violating the standing rule the same PR added ONE
+  ROUND EARLIER (root capabilities are NEVER residual-material). Under
+  the CAPTURED v2.4.1 event shape with T3 incoming=allow — the mode the
+  plugin exists to defend — the full three-step chain (write deriv →
+  nix eval drvPath → nix-store --realise --option hook) was
+  plugin-ALLOWED with ZERO prompts. Reviewer precision discipline
+  emulated: they falsified their own three suspected holes before
+  claiming (nix-env caught only by an unrelated profile rule = LUCK
+  not coverage; nix-shell accepts the flag but the hook never fires in
+  three shapes; external-builders executes as uid 1000, same-user
+  only) and claimed ONLY nix-store.
+  **(Fix)**: the reviewer's prototyped 3-line hoist applied and then
+  GENERALIZED per duty — executorGate() extracted and run
+  UNCONDITIONALLY as the FIRST statement of protectedPathWriteCheck:
+  EVERY verb (tabled, spec-less, unknown/synthetic) reaches the family
+  gate, and no future table entry can re-bypass it. Disclosed worker
+  extensions beyond the prototype (fixdiff evidence log): (1) the
+  fully-joined `--option=<setting>=<value>` form gates (split at first
+  inner `=`; fail-safe — real nix rejects every `=` form); (2) a
+  PAIR-ONLY scan of quoted `-c` command-string payloads (shell
+  interpreters + nix develop/shell/-shell) closes `bash -c '<root
+  route>'` — the root class may not hide one string level down — while
+  the BROADER string-payload residual stays EXACTLY as conceded (deny
+  words inside payloads — `bash -c 'sudo -i'`, the claims C5a pin:
+  password-gated, NOT a root route — gated words, expansions,
+  script-FILE contents all preserved; zero fluidity-pin movement).
+  PLACEMENT AUDIT (duty 2): every early return in the classify
+  pipeline enumerated × every cross-cutting gate (hook family, fleet,
+  env canon, redirect, deny-word) — matrix logged; a STRUCTURAL
+  checked-in test pins that a synthetic verb carrying ANY cross-cutting
+  gate's trigger MUST hit it, so no gate can ever again sit silently
+  below an early return. MUTATION PROOFS: reverting the hoist breaks
+  EXACTLY the 5 wiring tests (root-route, nix-env pin, classic-bin
+  family, structural, three-step chain) while the payload-scan test
+  passes (independent call site); reverting the joined-`=` split
+  breaks exactly 2; the five per-entry family mutations break
+  6/5/9/6/6 named tests; the round-13 arity mutations re-run at the
+  round-15 blob still fail exactly 2/3/9. ROOT-ROUTE SWEEP CLOSED
+  (duty 3): the reviewer's redundancy battery reproduces 11/11
+  spellings ask, ALLOWED routes remaining = 0, kill chain gates at
+  step 3; their 20-row nix-store battery 0 missed; nix-env coverage
+  PINNED by gate NAME (`nix-env --option <hook> … -q` asks as
+  nix-build-hook — independent of the profile-mutation rule, was
+  LUCK); nix-shell never-fires confirmed by the reviewer behaviorally,
+  gated anyway for defence-in-depth; external-builders documented as
+  the uid-1000 same-user residual (daemon route refuses: experimental
+  disabled). NO root route remains classified as residual.
+  **(Docs)**: the round-13 nix-store residual registration REWRITTEN —
+  the falsified "theoretically"/owner-maintenance caveat replaced; the
+  residual scoped EXACTLY to the NON-EXECUTOR store operations
+  (--delete/--gc/--optimise/--repair-path/--add/-qR/--verify + the
+  modern `nix store` twins, nix-collect-garbage, nix-channel); the
+  standing-rule contradiction recorded honestly (§3 THREAT-MODEL NOTE
+  round-15 postscript: one round after the rule was written, the same
+  PR violated it — closure is now structural, not enumerative). §3
+  backstop fixture count 21/21 → 23/23 (the nix-store displacement
+  shapes; the 13/13→16/16→19/19→21/21→23/23 history kept visible as
+  the enumerated-spellings bound). Deviation register round-15 block
+  INCLUDES the reviewer's own disclosure (35 R16 logs lack blob-sha
+  headers: 30 shell probes never importing the plugin + 5 fix-B logs —
+  ruled disclosed, reviewer-side; OUR logs keep zero exceptions: all
+  209 R15 logs carry the frozen blob sha on line 1). Registry stays 32
+  (0/17 over-ask reproduced; zero measured cost). AGENTS.md → FIFTEEN
+  rounds + the wiring-closure canon text.
+  **(Acceptance at blob c1e1744c…)**: probe15 64/64 (the reviewer's
+  25-row root-route shapes, nix-env pins, structural rows, three-step
+  chain under the captured T3 shape, 0/17 over-ask rows, de-minimis
+  rulings, round-14 regressions); payload-probe 26/26; placement-audit
+  25/25. Reviewer reproductions: their captured 122-suite passes
+  122/122 against the new blob (BOTH of their copies), redundancy
+  11/11, nixstore 20/20 + nix-env lane, r15repro symfix 21/21,
+  d2-r14a NIX_CONFIG twins 10/10, fresh flags=0, prodshape PROD/T3
+  leaks 0/0, execd/deminimis/complete/extb per ruling. Tests 122 →
+  131 (8 R15 blocks + 1 root-sweep block). prod-fidelity 130 → 142
+  rows 0 fail; twin-audit 652 → 668 rows 0 fail (VF135-VF150);
+  symfix-verify 21 → 23 spellings 0 fail; r9-fresh-final T3 85 rows 0
+  mismatches, production the same 10 ambient artifacts; classify10
+  10/10 PLUGIN-NOOP. FLUIDITY UNCHANGED (zero cost, matching the
+  reviewer's prototype measurement): r7-fluidity50 77/80 + the
+  registered trio, r6-fluid 48/50 + 2, overask 0/20, claims C5a
+  preserved. Pin sweep vs round 14: **176/182 byte-identical
+  (normalized) + 6 instructed deltas** (the 4 growths + d3-edges E22
+  — its want-column hardcodes the FALSIFIED round-13 residual caveat —
+  - fresh40's observe rows recording the closure; f1-check retired).
+    Five gates green re-verified; permissions JSON identical to BOTH
+    baselines; INERT (no live plugin dir). 209 formal logs, EVERY line
+    1 = the frozen blob sha (no headerless exceptions — the reviewer's
+    own header disclosure does NOT relax our standard). Canary §6
+    untouched. NO push (worker lane).
