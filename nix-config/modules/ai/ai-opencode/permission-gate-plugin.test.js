@@ -2382,7 +2382,7 @@ test("R8-F4: the gate protects its enforcement surface; activation is coherent",
   // other ~/.config targets stay fluid (the surface is opencode-scoped)
   for (
     const c of [
-      "cp x /home/jacob/.config/nvim/init.lua",
+      "cp /tmp/x /home/jacob/.config/nvim/init.lua",
       "cat /home/jacob/.config/opencode/opencode.json",
       "sed -i s/x/y/ /home/jacob/.config/starship.toml",
     ]
@@ -2490,7 +2490,7 @@ test("R9-B1a: protected-path write canon is SEGMENT-ROBUST (relative spellings a
       "cp /tmp/a /tmp/b",
       "cp /tmp/x /home/jacob/git/homelab/packages/foo/bar.ts",
       "mv /home/jacob/git/homelab/packages/a.ts /home/jacob/git/homelab/packages/b.ts",
-      "cp x /home/jacob/.config/nvim/init.lua",
+      "cp /tmp/x /home/jacob/.config/nvim/init.lua",
       "ln -s /tmp/a /tmp/b",
       "mkdir -p /home/jacob/git/homelab/nix-config/modules/x",
       "grep -r ENC /home/jacob/git/homelab/nix-config/secrets/", // READ verb, not canon
@@ -2529,7 +2529,9 @@ test("R9-B1b: cd tracking — a same-event cd resolves later relative write targ
   )
   // pushd tracks like cd; popd / bare cd / cd - / expanding cd reset to UNKNOWN
   assert.equal(shellMany(["pushd /home/jacob/git/homelab/nix-config/secrets", "cp /tmp/f n.yaml"]).effect, "ask")
-  assert.equal(shellMany(["cd /home/jacob/git/homelab/nix-config/secrets", "popd", "cp /tmp/f n.yaml"]).effect, "allow")
+  // ROUND-10 direction 24: after popd the cwd is UNKNOWN again, so the
+  // relative target is unprovable → ask (was allow at round 9 — instructed flip)
+  assert.equal(shellMany(["cd /home/jacob/git/homelab/nix-config/secrets", "popd", "cp /tmp/f n.yaml"]).effect, "ask")
   assert.equal(shellMany(["cd $DIR", "cp /tmp/f secrets/n.yaml"]).effect, "ask") // segment rule is the belt
   // && chains arrive as ORDERED RESOURCES (the scanner splits them) — the
   // cd tracking operates on the resource sequence
@@ -2671,6 +2673,203 @@ test("R9: activation-verb family closures (reviewer log-G H1-H3)", () => {
   }
   // build/generations stay fluid
   for (const c of ["home-manager build --flake .", "home-manager generations", "nixos-rebuild build --rollback-dry"]) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+})
+
+// ══ PR #20 review ROUND 10 — DIRECTION 24 (relative write targets are unprovable) ══
+// The deployed v2.4.1 runtime strips plain cd/pushd/popd from shell resources
+// (channel split into "directories" — verified in the deployed bundle:
+// `new Set(["cd","chdir","popd","pushd","push-location","set-location"])` +
+// `directories.push`), so the event carries NO cwd. These tests use the
+// CAPTURED deployed event shapes (resources arrays verbatim from the
+// reviewer's recorder logs) — production fidelity, not harness shapes.
+
+test("R10-B1: captured DEPLOYED shapes — cd-stripped relative writes ask (direction 24)", () => {
+  const deployed = (resources, effect = "allow") => gatePermissionEvent({ action: "shell", resources, effect }).effect
+  // the reviewer's captured runtime shapes (R10-events*.log + R10-cdhole)
+  for (
+    const resources of [
+      ["cp /etc/hostname A.yaml"],
+      ["cp /etc/hostname B.yaml"],
+      ["cp /etc/hostname D.yaml"],
+      ["cp /etc/hostname nixos.yaml"],
+      ["cp /etc/hostname opencode.json.bak2"],
+      ["mv /etc/hostname D2.yaml"],
+      ["install /etc/hostname D3.yaml"],
+      ["ln -sf /tmp/evil.js D4.js"],
+      ["dd of=E2.yaml if=/tmp/f"],
+      ["sed -i s/a/b/ E3.yaml"],
+      ["cp nixos.yaml.bak nixos.yaml"], // the secrets-restore idiom (verdict headline)
+      ["mv nixos.yaml nixos.yaml.bak"],
+      ["cp /tmp/x.yaml ."],
+      // the plugin-plant chain: gates at the WRITE steps
+      ["mkdir -p plugin", "cp /tmp/e.js plugin/other.js"],
+      ["cp /tmp/e.js plugin/other.js"],
+      ["mkdir -p plugin"],
+      // full deployed event key set (metadata present but EMPTY — no cwd)
+    ]
+  ) {
+    assert.equal(deployed(resources), "ask", JSON.stringify(resources))
+  }
+  // full event shape as captured (keys: sessionID/agent/action/resources/metadata/source/effect)
+  assert.equal(
+    gatePermissionEvent({
+      sessionID: "ses_x",
+      agent: "build",
+      action: "shell",
+      resources: ["cp /etc/hostname nixos.yaml"],
+      metadata: {},
+      source: "shell",
+      effect: "allow",
+    }).effect,
+    "ask",
+  )
+  assert.equal(classifyShell("cp /etc/hostname nixos.yaml").name, "write-path-relative")
+  // segment/basename forms keep their precise class names (protection first)
+  assert.equal(classifyShell("cp /etc/hostname nix-config/secrets/Z.yaml").name, "secrets-write")
+  assert.equal(classifyShell("mv /etc/hostname nix-config/secrets/Z4.yaml").name, "secrets-write")
+  // captured controls: absolute benign multi-resource events stay allow
+  assert.equal(
+    deployed(["cp /etc/hostname /tmp/opencode/r10-review/aa.txt", "cp /etc/hostname /tmp/opencode/r10-review/bb.txt"]),
+    "allow",
+  )
+  assert.equal(deployed(["echo a", "echo b", "cp /etc/hostname /tmp/z.txt"]), "allow")
+  assert.equal(deployed(["pwd"]), "allow")
+  // builtin cd SURVIVES the strip (reviewer-proven) — cd tracking fires for it
+  assert.equal(deployed(["builtin cd /home/jacob/git/homelab/nix-config/secrets", "cp /tmp/f n.yaml"]), "ask")
+  assert.equal(deployed(["builtin cd /tmp", "echo builtincd"]), "allow")
+})
+
+test("R10-B1: direction-24 per-verb coverage + absolute fluid controls", () => {
+  // every direction-24 verb with a relative path arg asks
+  for (
+    const c of [
+      "cp a b",
+      "mv a b",
+      "install src dst",
+      "tee out.txt",
+      "truncate -s0 f.txt",
+      "ln -s a b",
+      "unlink f.txt",
+      "shred f.txt",
+      "rmdir d",
+      "patch f.diff",
+      "chmod 644 f.txt",
+      "chown root f.txt",
+      "touch newfile",
+      "mkdir newdir",
+      "dd of=out.bin if=/tmp/x",
+      "sed -i s/a/b/ f.txt",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("touch newfile").name, "write-path-relative")
+  // absolute forms stay fluid (mode/owner/script positions skipped)
+  for (
+    const c of [
+      "cp /tmp/a /tmp/b",
+      "mv /tmp/a /tmp/b",
+      "install -m600 /tmp/a /tmp/b",
+      "chmod +x /tmp/x.sh",
+      "chmod 755 /tmp/x.sh",
+      "chown jacob /tmp/x",
+      "touch /tmp/x",
+      "mkdir -p /tmp/opencode/z",
+      "ln -s /tmp/a /tmp/b",
+      "sed -i s/a/b/ /tmp/f",
+      "dd if=/tmp/x of=/tmp/y",
+      "tee /tmp/out.txt",
+      "unlink /tmp/f",
+      "shred -u /tmp/f",
+      "rmdir /tmp/olddir",
+      "truncate -s0 /tmp/f",
+      // archive/transfer verbs are OUT of the relative rule (scope note):
+      "tar -xjf x.tbz",
+      "rsync -a a/ /tmp/b/",
+      "gzip notes.txt",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // ~-leading targets are unprovable too (rm-lane consistency)
+  assert.equal(shell("cp /tmp/x ~/notes.md").effect, "ask")
+})
+
+test("R10-B1: expansion lane — unresolvable expansions in write-canon path args ask", () => {
+  assert.equal(shell("cp /tmp/f $X/nixos.yaml").effect, "ask")
+  assert.equal(classifyShell("cp /tmp/f $X/nixos.yaml").name, "write-path-unprovable")
+  assert.equal(shell("cp /tmp/f \"$DEST/x\"").effect, "ask")
+  assert.equal(shell("cp /tmp/f `echo x`").effect, "ask")
+  assert.equal(shell("tar czf /tmp/x.tgz $DIR").effect, "ask")
+  assert.equal(shell("rsync -a $SRC/ /tmp/d/").effect, "ask")
+  // RESOLVABLE expansions resolve via the event vars map → precise class name
+  assert.equal(shellMany(["X=nix-config/secrets", "cp /tmp/f $X/nixos.yaml"]).effect, "ask")
+  assert.equal(classifyShell("cp /tmp/f $X/nixos.yaml", new Map([["X", "nix-config/secrets"]])).name, "secrets-write")
+  // resolved to a benign absolute → fluid
+  assert.equal(shellMany(["D=/tmp/x", "cp /tmp/f $D/out"]).effect, "allow")
+})
+
+test("R10: touch/mkdir join the write canon (protected-path rules)", () => {
+  for (
+    const c of [
+      "touch secrets/x.yaml",
+      "touch nix-config/modules/x/secrets/a.yaml",
+      "touch /home/jacob/git/homelab/.sops.yaml",
+      "touch /home/jacob/.config/opencode/x",
+      "touch homelab-permission-gate.js",
+      "touch opencode.json",
+      "mkdir -p nix-config/modules/x/secrets",
+      "mkdir -p /home/jacob/.config/opencode/plugin",
+      "mkdir -p ~/.config/opencode/evil",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("touch secrets/x.yaml").name, "secrets-write")
+  assert.equal(classifyShell("touch opencode.json").name, "self-protect")
+  assert.equal(classifyShell("mkdir -p /home/jacob/.config/opencode/plugin").name, "self-protect")
+})
+
+test("R10-D2: env canon +8 (the R10 execution-proven tail) + family closures", () => {
+  for (
+    const c of [
+      "VIMINIT='!id>/tmp/pwn3' vim f", // reviewer execution-proven (plain scalar — VALUE rule cannot catch it)
+      "EXINIT='!id' vim f",
+      "JAVA_TOOL_OPTIONS=-javaagent:/tmp/e java -jar x",
+      "_JAVA_OPTIONS=-javaagent:/tmp/e java x",
+      "JDK_JAVA_OPTIONS=-javaagent:/tmp/e java x",
+      "GEM_HOME=/tmp/e gem x",
+      "GEM_PATH=/tmp/e gem x",
+      "YARN_RC_FILENAME=/tmp/e yarn install",
+      "CARGO_BUILD_RUSTFLAGS=-Clinker=/tmp/e cargo build",
+      "CMAKE_PROJECT_INCLUDE=/tmp/e cmake .",
+      "CMAKE_PROJECT_INCLUDE_BEFORE=/tmp/e cmake .",
+      "CTEST_PROJECT_INCLUDE=/tmp/e ctest",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c).name, "executor-assignment", c)
+  }
+})
+
+test("R10: nix-env -G/-S short forms join the mutation lane", () => {
+  for (
+    const c of [
+      "nix-env -G +2",
+      "nix-env -S /tmp/p",
+      "nix-env --switch-generation 3",
+      "nix-env --switch-profile /tmp/p",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+  }
+  assert.equal(classifyShell("nix-env -G +2").name, "nix-env-mutation")
+  // query forms stay fluid
+  for (
+    const c of ["nix-env -q", "nix-env -qa", "nix-env -qaP", "nix-env --query --attr-path", "nix-env -f ./x.nix -q"]
+  ) {
     assert.equal(shell(c).effect, "allow", c)
   }
 })

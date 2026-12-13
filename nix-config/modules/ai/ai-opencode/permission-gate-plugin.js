@@ -1656,6 +1656,8 @@ const WRITE_PATH_VERBS = new Set([
   "patch",
   "chmod",
   "chown",
+  "touch",
+  "mkdir",
   "rsync",
   "scp",
   "tar",
@@ -1667,40 +1669,102 @@ const WRITE_PATH_VERBS = new Set([
   "bzip2",
   "xz",
 ])
-function protectedPathWriteCheck(cmd, tokens, cwd) {
-  // cd-tracking resolution (round 9 B1(b)): a `cd <dir>` earlier in the
-  // SAME event resolves later relative path arguments — belt-and-braces
-  // with the segment-robust matcher (segments catch bare-relative forms;
-  // cd resolution catches prefix-composed forms like
-  // `cd nix-config/modules/x/secrets; cp /tmp/f nixos.yaml`).
-  const resolve = (t) => (cwd === undefined ? t : joinPaths(cwd, t))
-  // dd: only the of= destination writes
-  if (cmd === "dd") {
-    for (const t of tokens) {
-      if (/^of=/.test(t)) {
-        const hit = pathArgProtectionName(resolve(t.slice(3)))
-        if (hit !== null) return hit
-      }
-    }
-    return null
-  }
+
+// ── DIRECTION 24 (round 10 — the cd-inertness fix): the DEPLOYED v2.4.1
+// runtime strips plain cd/pushd/popd/chdir/push-location/set-location out
+// of the shell resources before the hook fires (extracted from the deployed
+// bundle: `var Cs=new Set(["cd","chdir","popd","pushd","push-location",
+// "set-location"])` → `d.directories.push(...O.directories)` → `continue`
+// SKIPS `d.commands.push({resource:…})`). The event carries NO cwd and
+// empty metadata, so a RELATIVE path argument of a write-canon verb is
+// UNPROVABLE — exactly rm's direction-18 precedent, applied to the write
+// canon: `cd nix-config/secrets && cp /etc/hostname A.yaml` arrives as
+// ["cp /etc/hostname A.yaml"] and WROTE THE FILE at round 9 (reviewer E2E
+// proof). Relative (and `~`-leading) path args of these verbs ASK.
+// Measured fluidity cost: 3/80 daily-driver rows (cp a b, mv a b,
+// ln -s a b) — the same fail-safe price rm already pays.
+// Scope note: the direct file mutators only (reviewer enumeration + the
+// instructed touch/mkdir additions); archive/transfer verbs (tar/zip/
+// rsync/scp/compressors) keep protected-path + expansion matching but not
+// the relative ask — their relative-local-arg shape is ambient-ask in the
+// production model (not allowlisted) and documented in the registry entry.
+const RELATIVE_UNPROVABLE_VERBS = new Set([
+  "cp",
+  "mv",
+  "install",
+  "tee",
+  "truncate",
+  "ln",
+  "unlink",
+  "shred",
+  "rmdir",
+  "patch",
+  "chmod",
+  "chown",
+  "touch",
+  "mkdir",
+])
+// Verbs whose FIRST non-flag token is not a path: chmod MODE, chown
+// OWNER[:GROUP], sed SCRIPT (sed -i only). Skipping it keeps
+// `chmod +x /tmp/x.sh` fluid while `chmod 000 secrets/a.yaml` asks.
+const SKIP_FIRST_ARG_VERBS = new Set(["chmod", "chown", "sed"])
+
+function protectedPathWriteCheck(cmd, n, cwd, vars) {
+  const tokens = n.tokens
+  const ops = n.ops
+  const isDd = cmd === "dd"
+  const isSed = cmd === "sed"
   // sed: only the in-place forms write (-i, -i.bak, --in-place[=…], clusters)
-  if (cmd === "sed") {
-    const inplace = tokens.some((t) => /^-[a-zA-Z]*i/.test(t) || /^--in-place(?:$|=)/.test(t))
-    if (!inplace) return null
-    for (let i = 1; i < tokens.length; i++) {
-      if (tokens[i].startsWith("-")) continue
-      const hit = pathArgProtectionName(resolve(tokens[i]))
-      if (hit !== null) return hit
-    }
-    return null
-  }
-  if (!WRITE_PATH_VERBS.has(cmd)) return null
-  // every path argument (attached flag forms like -C/path included): the
-  // destination semantics differ per verb, so scan them ALL — fail-safe.
+  if (isSed && !tokens.some((t) => /^-[a-zA-Z]*i/.test(t) || /^--in-place(?:$|=)/.test(t))) return null
+  if (!isDd && !isSed && !WRITE_PATH_VERBS.has(cmd)) return null
+  // cd-tracking resolution (round 9 B1(b), KEPT GUARDED round 10): on the
+  // deployed v2.4.1 runtime the cd resource never arrives (channel split
+  // above), so cwd is undefined and direction 24 enforces; where a cd
+  // DOES arrive (`builtin cd` survives the strip; the vendored harness;
+  // any future runtime that passes cd/cwd through) the resolution proves
+  // the target and avoids the direction-24 over-ask.
+  const resolve = (t) => (cwd === undefined ? t : joinPaths(cwd, t))
+  const relativeRule = RELATIVE_UNPROVABLE_VERBS.has(cmd) || isDd || isSed
+  let skippedFirst = !SKIP_FIRST_ARG_VERBS.has(cmd)
   for (let i = 1; i < tokens.length; i++) {
-    const hit = pathArgProtectionName(resolve(tokens[i]))
+    // redirect operator tokens + their targets belong to the redirect lane
+    // (classifyShell's containment/secrets checks) — skip both here
+    if (ops !== undefined && ops[i] === true) {
+      i++
+      continue
+    }
+    let t = tokens[i]
+    if (isDd) {
+      if (!/^of=/.test(t)) continue // dd: only the of= destination writes
+      t = t.slice(3)
+    } else if (t.startsWith("-")) {
+      const eq = t.indexOf("=")
+      if (eq <= 0) continue // plain flag
+      t = t.slice(eq + 1) // flag-ATTACHED value (--directory=…, of=…)
+    } else if (!skippedFirst) {
+      skippedFirst = true
+      continue // mode/owner/script position
+    }
+    if (t === "" || t === "-") continue
+    // EXPANSION lane (round 10, whole canon): an expansion in a path
+    // argument is decision-carrying — `X=nix-config/secrets;
+    // cp /tmp/f $X/nixos.yaml` rode the cp allowlist at round 9. A
+    // RESOLVABLE $NAME is resolved through the event's vars map (precise
+    // protected-path names result); anything still expanding (unknown
+    // names, backticks, $(), ${…:-…}) asks.
+    if (HAS_EXPANSION_RE.test(t)) {
+      let vr = t
+      if (vars !== undefined) {
+        vr = t.replace(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g, (m, name) => (vars.has(name) ? vars.get(name) : m))
+      }
+      if (HAS_EXPANSION_RE.test(vr)) return "write-path-unprovable"
+      t = vr
+    }
+    const resolved = resolve(t)
+    const hit = pathArgProtectionName(resolved)
     if (hit !== null) return hit
+    // DIRECTION 24: relative (or ~-leading) target with no provable cwd
+    if (relativeRule && !resolved.startsWith("/")) return "write-path-relative"
   }
   return null
 }
@@ -1757,7 +1821,7 @@ function collectWriteTargets(n) {
 // route), RSYNC_RSH (RAN as the transport), NIX_SSHOPTS (ProxyCommand
 // fired), LESSOPEN/LESSCLOSE (pipe-form RAN).
 const EXECUTOR_ASSIGNMENT_RE =
-  /^(?:PATH|LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|BASH_ENV|ENV|NODE_OPTIONS|NODE_PATH|PYTHONSTARTUP|PYTHONHOME|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|TCLLIBPATH|MAKEFILES|GOFLAGS|GCONV_PATH|TAR_OPTIONS|RUSTFLAGS|SSH_ASKPASS|SSH_AUTH_SOCK|SSH_CONFIG|SSH_CONFIG_HOME|SUDO_ASKPASS|GPG_AGENT_INFO|OPENER|HOME|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|CDPATH|PROMPT_COMMAND|SHELL|MANOPT|LESSOPEN|LESSCLOSE|JAVA_HOME|GOROOT|RSYNC_PATH|SVN_SSH|NIX_REMOTE|NIX_SSHOPTS|NIX_BUILD_HOOK|NIX_CONF_DIR|NIX_USER_CONF_FILES|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|ALLOW_PROTOCOL|PROTOCOL_FROM_USER|CONFIG[0-9A-Z_]*)|CC|CXX|LD|FC|PC|AR|AS|NM|RANLIB|STRIP|OBJCOPY|OBJDUMP|READELF|(?:[A-Za-z0-9_]+_)?(?:CC|CXX|LD|RUSTC|LINKER)|(?:[A-Za-z0-9_]+)?(?:EDITOR|PAGER|VISUAL|BROWSER|RSH)|(?:npm_config|NPM_CONFIG)[A-Za-z0-9_]*)$/
+  /^(?:PATH|LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|BASH_ENV|ENV|NODE_OPTIONS|NODE_PATH|PYTHONSTARTUP|PYTHONHOME|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|TCLLIBPATH|MAKEFILES|GOFLAGS|GCONV_PATH|TAR_OPTIONS|VIMINIT|EXINIT|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|GEM_HOME|GEM_PATH|YARN_RC_FILENAME|CMAKE_PROJECT_INCLUDE(?:_BEFORE)?|CTEST_PROJECT_INCLUDE|SSH_ASKPASS|SSH_AUTH_SOCK|SSH_CONFIG|SSH_CONFIG_HOME|SUDO_ASKPASS|GPG_AGENT_INFO|OPENER|HOME|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|CDPATH|PROMPT_COMMAND|SHELL|MANOPT|LESSOPEN|LESSCLOSE|JAVA_HOME|GOROOT|RSYNC_PATH|SVN_SSH|NIX_REMOTE|NIX_SSHOPTS|NIX_BUILD_HOOK|NIX_CONF_DIR|NIX_USER_CONF_FILES|GIT_TEMPLATE_DIR|GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXEC_PATH|PROXY_COMMAND|ALLOW_PROTOCOL|PROTOCOL_FROM_USER|CONFIG[0-9A-Z_]*)|CC|CXX|LD|FC|PC|AR|AS|NM|RANLIB|STRIP|OBJCOPY|OBJDUMP|READELF|(?:[A-Za-z0-9_]+_)?(?:CC|CXX|LD|RUSTC|RUSTFLAGS|LINKER)|(?:[A-Za-z0-9_]+)?(?:EDITOR|PAGER|VISUAL|BROWSER|RSH)|(?:npm_config|NPM_CONFIG)[A-Za-z0-9_]*)$/
 const UNPROVABLE_ASSIGNMENT_VALUE_RE = /[\s$`\\]|^~/
 
 function classifyAssignments(assignments) {
@@ -2278,7 +2342,7 @@ export function classifyCommand(n, vars, depth, cwd) {
   // SECRETS / SELF-PROTECT WRITE CROSS-CUT (round 8 B3+B4): the write-verb
   // canon with a protected path argument asks (total secrets write
   // protection; the gate protects its own enforcement surface).
-  const protectedHit = protectedPathWriteCheck(cmd, n.tokens, cwd)
+  const protectedHit = protectedPathWriteCheck(cmd, n, cwd, vars)
   if (protectedHit !== null) return { kind: "ask", name: protectedHit }
 
   // Write-canon verbs with EXEC flags (round 9 D3 — the exec-flag axis of
@@ -2583,7 +2647,10 @@ export function classifyCommand(n, vars, depth, cwd) {
       ) {
         return { kind: "ask", name: "nix-env-mutation" }
       }
-      if (/^-[a-zA-Z]*[ieur]/.test(t)) return { kind: "ask", name: "nix-env-mutation" }
+      // short clusters: i=install, e=erase/uninstall, u=upgrade,
+      // r=rollback, G=switch-generation, S=switch-profile (round 10
+      // residual item 2: -G/-S were fluid while their long forms asked)
+      if (/^-[a-zA-Z]*[ieurGS]/.test(t)) return { kind: "ask", name: "nix-env-mutation" }
     }
     return null
   }
