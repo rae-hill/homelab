@@ -67,6 +67,26 @@
 # not triage incidents — same reasoning as github). Owner runbook:
 # docs/gitguardian-mcp.md.
 #
+# notification: first-party Effect-TS stdio server from the monorepo workspace
+# `packages/notification-mcp` (packaged by modules/ai/mcp-notification/
+# package.nix, the proton-mail-mcp packaging pattern). ONE tool — `notify`
+# (severity low|normal|high|emergency, title, message, optional tags) — that
+# pages the owner's phone through Pushover. Purpose (owner requirement
+# 2026-12-14): agents announce an imminent ask-gated operation — or a blocking
+# question — BEFORE the permission card appears, so she knows to look; the
+# ask card stays the authoritative gate. Doctrine for agents lives in
+# AGENTS.md → "Contacting the owner (Pushover)"; design + severity table in
+# docs/notification-mcp.md. Auth = the SAME account-wide Pushover pair as
+# systemd failure-notifs, but provisioned as its OWN workstation sops secret
+# (`notify_pushover_user_key` / `notify_pushover_token` in
+# modules/ai/mcp-notification/secrets/nixos.yaml — owner call: reuse the
+# existing values or mint a dedicated application token). The server reads
+# `_FILE` pointers only, so opencode.json carries two sops PATHS and never a
+# value. Same pathExists gate as grafana/github/gitguardian — before the owner
+# provisions the yaml everything stays green and notification is simply absent
+# from opencode.json. t3code inherits it automatically; openclaw/mini is not
+# wired yet (the package builds for aarch64-darwin when wanted).
+#
 # Only import this aggregate on hosts running the 1Password desktop app
 # (today: jacob@nixos). Headless hosts have no app for the relay to talk to —
 # they need the SA-token server instead (see modules/ai/mcp-1password).
@@ -85,6 +105,7 @@
       mcpGrafana = inputs.self.packages.${system}.mcp-grafana;
       mcpGithubAuthor = inputs.self.packages.${system}.mcp-github-author;
       mcpGitguardian = inputs.self.packages.${system}.mcp-gitguardian;
+      notificationMcp = inputs.self.packages.${system}.notification-mcp;
 
       # Grafana SA token (modules/ai/mcp-grafana/secrets/nixos.yaml, key
       # `grafana_sa_token`) — created by the owner at provisioning time
@@ -109,6 +130,16 @@
       # file is absent, so home activation never hard-fails pre-token.
       gitguardianSopsFile = ../mcp-gitguardian/secrets/nixos.yaml;
       hasGitguardianToken = builtins.pathExists gitguardianSopsFile;
+
+      # Notification MCP Pushover credentials (modules/ai/mcp-notification/
+      # secrets/nixos.yaml, keys `notify_pushover_user_key` + `notify_pushover_token`)
+      # — created by the owner at provisioning time (docs/notification-mcp.md §4);
+      # until it exists in the git tree the sops declaration below is inert and the
+      # notification server entry is omitted. This pathExists check IS the module's
+      # enable flag: false while the secret file is absent, so home activation never
+      # hard-fails pre-token.
+      notificationSopsFile = ../mcp-notification/secrets/nixos.yaml;
+      hasNotificationCredentials = builtins.pathExists notificationSopsFile;
     in
     {
       # Gate on the encrypted file existing: sops-nix checks sopsFile with
@@ -129,6 +160,14 @@
         // (lib.optionalAttrs hasGitguardianToken {
           gg_api_token = {
             sopsFile = gitguardianSopsFile;
+          };
+        })
+        // (lib.optionalAttrs hasNotificationCredentials {
+          notify_pushover_user_key = {
+            sopsFile = notificationSopsFile;
+          };
+          notify_pushover_token = {
+            sopsFile = notificationSopsFile;
           };
         });
 
@@ -170,6 +209,18 @@
           # the store (upstream has no _FILE form). Prefer the live sops path
           # so drift is impossible (shell-ssh-sk pattern).
           environment.GITGUARDIAN_TOKEN_FILE = config.sops.secrets.gg_api_token.path;
+        };
+      }
+      // lib.optionalAttrs hasNotificationCredentials {
+        "notification" = {
+          type = "local";
+          command = [ "${notificationMcp}/bin/notification-mcp" ];
+          # NON-secret paths only: the server reads the Pushover credential FILES at
+          # send time (the failure-notifs _FILE contract), so no value ever enters
+          # opencode.json, the store, or the server's inherit env. Prefer the live
+          # sops paths so drift is impossible (shell-ssh-sk pattern).
+          environment.PUSHOVER_USER_KEY_FILE = config.sops.secrets.notify_pushover_user_key.path;
+          environment.PUSHOVER_TOKEN_FILE = config.sops.secrets.notify_pushover_token.path;
         };
       };
     };
