@@ -1812,3 +1812,51 @@
   permissions JSON identical to BOTH baselines; INERT. 239 formal
   logs, EVERY line 1 = the frozen blob sha (zero headerless).
   Canary §6 untouched. NO push (worker lane).
+
+- **Owner directives 2026-12-14 / 2026-12-14b — publish-lane relaxation
+  (branch `feat/gate-push-nondefault-allow`, worker lane).** **Directive
+  2026-12-14 (verbatim):** "In general, pushes should be allowed, but only
+  to non-default (non-main) branches." **Directive 2026-12-14b:** three
+  additional ask classes become FLUID for their zero-bypass shapes —
+  `gh pr merge` with `--merge` present and no `--admin`/`--squash`/`--rebase`
+  (any other merge shape asks), `agent-git approve <pr>` (narrow write shape
+  only; `agent-git push` keeps the refspec rule, `commit`/`doctor` unchanged),
+  and the two push lanes above. A **RESERVED-HUMAN list** is documented as its
+  own runbook section (`docs/permission-gates.md` §6b) and pinned by test —
+  those classes NEVER auto-allow. **Rationale (recorded):** `main` is
+  ruleset-protected (required_signatures + required approval + PR-only
+  landing) so a refspec-scoped non-default branch push can neither land on
+  main nor rewrite it; branch pushes are the routine multi-agent lane; the
+  GitHub ruleset is the real server-side gate for merges, so the local card
+  was redundant for the path that cannot bypass it; and `agent-git approve`
+  separation of duties is IDENTITY-level (write bot `rae-hill-bot` vs
+  reviewer bot `rae-hill-bot-reviewer`, separate SA / vault item / PAT),
+  not card-level. **Mechanism:** the push/publish lane gained a PROOF
+  parser — fluid ONLY when every refspec's destination is provably a
+  non-default branch and every flag is in a benign allowlist; everything
+  else fails closed to the SAME class names (`git-push`,
+  `agent-git-publish`, `gh-pr-write`). Ask→allow resolution for the plain
+  model rides a SECOND sanctioned downgrade in `gatePermissionEvent` with
+  the rm-downgrade's no-laundering discipline (EVERY resource in the event
+  must qualify; deny is never downgraded). **Instructed pin flips** (the
+  owner directive is the instruction): `git-push: positives` row
+  `git push -u origin feat/x`; `M8` rows `agent-git push -u origin feat/x`,
+  `agent-git approve 42`, `agent-git approve 42 --body x`,
+  `scripts/agent-git.sh push origin x`, `./scripts/agent-git.sh approve 7`,
+  `bash scripts/agent-git.sh push origin x`,
+  `/nix/store/…/scripts/agent-git.sh approve 3`; `M7` row
+  `gh pr merge --merge`. Four PRECEDENCE pins were re-pointed at still-gated
+  twins (`git push origin y` → `origin main`; `agent-git push origin x` →
+  bare; `npx git push origin x` → `origin main`; `timeout 5 git push origin
+  x` → `origin main`; `classifyShell("git push -u origin feat/x")` →
+  `origin main`) because they encode rm/precommand/aggregate precedence, not
+  push destinations — their invariants are unchanged.
+  **Canary-suite result (2026-12-14, all FOUR core checks PASSED):**
+  plugin-load logged, fluid controls card-free, `sudo` instant DENY, bare
+  `git push --dry-run` CARDED and owner-approved. §6 gains the fluid control
+  row `git push --dry-run origin HEAD:refs/heads/canary-scratch` (must be
+  card-free) and the §6 must-ask canary is UNCHANGED (bare, no refspec).
+  Evidence: 99-row matrix × both models (t3 wildcard + plain ask),
+  31 allow / 68 ask, plus a laundering pin and a RESERVED-HUMAN pin; full
+  suite 141/141. permissions JSON identical (plugin-only change). NO push
+  (worker lane).

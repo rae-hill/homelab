@@ -180,21 +180,35 @@ test("B2: global opts + gated subcommands combine", () => {
   assert.equal(shell("env git -C \"/my dir\" branch -f main x").effect, "ask")
 })
 
-// ── git-push class (unchanged core) ────────────────────────────────────────
-test("git-push: positives", () => {
+// ── git-push class (OWNER DIRECTIVE 2026-12-14: refspec-scoped pushes to a
+//    provably non-default branch are FLUID; every unprovable/destructive
+//    shape keeps the `git-push` ask) ─────────────────────────────────────
+test("git-push: positives (unprovable / default-branch / destructive)", () => {
   for (
     const c of [
-      "git push",
+      "git push", // no refspec → push.default decides → unprovable
+      "git push origin", // remote only → same
       "git push origin main",
-      "git push -u origin feat/x",
       "git push --force",
       "git push --force-with-lease origin feat/x",
       "git push -f origin main",
       "git push origin --delete feat/x",
+      "git push origin :feat/x",
     ]
   ) {
     assert.equal(shell(c).effect, "ask", c)
     assert.match(shell(c).message, /^gated by homelab policy: git-push$/)
+  }
+  // the relaxed lane (directive 2026-12-14): CLASSLESS (fluid), not a new class
+  for (
+    const c of [
+      "git push -u origin feat/x",
+      "git push origin feat-x",
+      "git push origin HEAD:refs/heads/scratch",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+    assert.equal(classifyShell(c), null, c)
   }
 })
 test("git-push: look-alikes stay allowed", () => {
@@ -204,24 +218,49 @@ test("git-push: look-alikes stay allowed", () => {
 })
 
 // ── agent-git publish lane (Major 8: basename matching) ────────────────────
-test("M8: agent-git push/approve gate in EVERY spelling; commit/doctor fluid", () => {
+test("M8: agent-git push keeps the refspec rule; approve is fluid (directive 2026-12-14b)", () => {
   for (
     const c of [
-      "agent-git push -u origin feat/x",
-      "agent-git approve 42",
-      "agent-git approve 42 --body x",
-      "scripts/agent-git.sh push origin x",
-      "./scripts/agent-git.sh approve 7",
-      "bash scripts/agent-git.sh push origin x",
+      // push: bare / default-branch-targeted / unprovable → ask, all spellings
+      "agent-git push",
+      "agent-git push origin main",
       "sh scripts/agent-git.sh push",
       "/home/jacob/git/homelab/scripts/agent-git.sh push",
-      "/nix/store/abc123-opencode/bin/../../scripts/agent-git.sh approve 3",
       "\"agent-git\" push",
       "\\agent-git push",
       "env agent-git push",
+      // approve keeps asking OUTSIDE its narrow write shape
+      "agent-git approve",
+      "agent-git approve abc",
+      "agent-git approve 42 --force",
+      "agent-git $SUB",
     ]
   ) {
     assert.equal(shell(c).effect, "ask", c)
+  }
+  // push to an explicit non-default branch: fluid in every spelling (the
+  // basename matcher still applies — a renamed executable stays residual)
+  for (
+    const c of [
+      "agent-git push -u origin feat/x",
+      "agent-git push origin feat-x",
+      "scripts/agent-git.sh push origin feat/x",
+      "bash scripts/agent-git.sh push origin feat/x",
+      "env agent-git push origin feat/x",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // approve: fluid for its narrow shape (directive 2026-12-14b)
+  for (
+    const c of [
+      "agent-git approve 42",
+      "agent-git approve 42 --body x",
+      "./scripts/agent-git.sh approve 7",
+      "/nix/store/abc123-opencode/bin/../../scripts/agent-git.sh approve 3",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
   }
   for (const c of ["agent-git commit -m x", "agent-git doctor", "scripts/agent-git.sh commit -a"]) {
     assert.equal(shell(c).effect, "allow", c)
@@ -276,12 +315,17 @@ test("git reset (ANY form) / branch -f|-D / update-ref / symbolic-ref / worktree
 })
 
 // ── gh lifecycle (Major 7: prefix minus read verbs) ────────────────────────
-test("M7: ALL gh pr write verbs gate; read verbs stay fluid", () => {
+test("M7: ALL gh pr write verbs gate; the zero-bypass --merge shape is fluid", () => {
   for (
     const c of [
       "gh pr create --title x",
-      "gh pr merge --merge",
-      "gh pr merge 20 --merge --admin",
+      "gh pr merge", // bare: method unprovable
+      "gh pr merge 20", // bare with target: method still unprovable
+      "gh pr merge 20 --merge --admin", // bypass — never fluid
+      "gh pr merge --admin",
+      "gh pr merge 20 --squash",
+      "gh pr merge 20 --rebase",
+      "gh pr merge 20 --auto --merge",
       "gh pr review 3 --approve",
       "gh pr close 3",
       "gh pr edit 3 --body x",
@@ -297,6 +341,17 @@ test("M7: ALL gh pr write verbs gate; read verbs stay fluid", () => {
     ]
   ) {
     assert.equal(shell(c).effect, "ask", c)
+  }
+  // directive 2026-12-14b: the zero-bypass merge-commit path is fluid
+  for (
+    const c of [
+      "gh pr merge 20 --merge",
+      "gh pr merge --merge",
+      "gh pr merge 20 --merge --delete-branch",
+      "gh pr merge 20 --merge -R rae-hill/homelab",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", c)
   }
   for (
     const c of [
@@ -557,8 +612,8 @@ test("rm adversarial: every unprovable form → ask", () => {
   }
 })
 test("rm precedence: downgrade never beats other gated classes", () => {
-  assert.equal(shellMany(["rm -rf /tmp/x", "git push origin y"]).effect, "ask")
-  assert.equal(shellMany(["rm -rf /tmp/x", "git push origin y"], "ask").effect, "ask")
+  assert.equal(shellMany(["rm -rf /tmp/x", "git push origin main"]).effect, "ask")
+  assert.equal(shellMany(["rm -rf /tmp/x", "git push origin main"], "ask").effect, "ask")
   assert.equal(shellMany(["rm -rf /tmp/x", "sops edit y"]).effect, "deny")
   assert.equal(shellMany(["rm -rf /tmp/x", "\"sudo\" true"]).effect, "deny")
   assert.equal(shellMany(["rm -rf /tmp/x", "sudo true"], "ask").effect, "deny")
@@ -587,8 +642,8 @@ test("R2-F3: scoped-rm downgrade requires EVERY resource scoped — no launderin
   assert.equal(shellMany(["rm -rf /tmp/x", "chmod -R 000 /home/jacob/git/homelab"]).effect, "allow")
   assert.equal(shellMany(["git add x", "rm -rf /tmp/y"]).effect, "allow")
   // gated / deny classes in the chain still outrank everything
-  assert.equal(shellMany(["rm -rf /tmp/x", "git push origin y"]).effect, "ask")
-  assert.equal(shellMany(["rm -rf /tmp/x", "git push origin y"], "ask").effect, "ask")
+  assert.equal(shellMany(["rm -rf /tmp/x", "git push origin main"]).effect, "ask")
+  assert.equal(shellMany(["rm -rf /tmp/x", "git push origin main"], "ask").effect, "ask")
   assert.equal(shellMany(["rm -rf /tmp/x", "sops edit y"]).effect, "deny")
   assert.equal(shellMany(["rm -rf /tmp/x", "\"sudo\" true"]).effect, "deny")
   assert.equal(shellMany(["rm -rf /tmp/x", "sudo true"], "ask").effect, "deny")
@@ -618,7 +673,7 @@ test("rm matcher primitives", () => {
 
 // ── aggregate / multi-resource semantics ───────────────────────────────────
 test("multi-resource: any deny → deny; else any ask → ask; else passthrough", () => {
-  assert.equal(shellMany(["agent-git commit -m x", "agent-git push origin x"]).effect, "ask")
+  assert.equal(shellMany(["agent-git commit -m x", "agent-git push"]).effect, "ask")
   assert.equal(shellMany(["git add x", "sops edit y"]).effect, "deny")
   assert.equal(shellMany(["git add x", "rm -rf /home/jacob/y"]).effect, "ask")
   assert.equal(shellMany(["git add x", "rm -rf /tmp/y"]).effect, "allow") // passthrough of incoming allow (the ask-downgrade requires EVERY resource scoped-rm — see R2-F3)
@@ -742,7 +797,7 @@ test("R2-F1: precommand flags absorb with their values; gated classes too", () =
   }
   for (
     const c of [
-      "timeout 5 git push origin x",
+      "timeout 5 git push origin main",
       "nice -5 gh pr merge 20",
       "nohup bash scripts/deploy.sh augustus",
       "stdbuf -o0 ssh augustus",
@@ -1315,7 +1370,7 @@ test("R4-B2: package-runner payloads are reclassified (runners = precommands)", 
     assert.equal(shell(c).effect, "ask", c)
   }
   // gated classes ride too
-  assert.equal(shell("npx git push origin x").effect, "ask")
+  assert.equal(shell("npx git push origin main").effect, "ask")
   assert.equal(shell("npx -c 'git push'").effect, "ask")
   assert.equal(shell("npx deploy augustus").effect, "ask")
   // unknown runner flags fail closed (invariant); benign payloads stay fluid
@@ -1496,7 +1551,7 @@ test("R5-A1: git exec-capable flags ask with ANY verb", () => {
   assert.equal(shell("git clone a b").effect, "allow")
   assert.equal(shell("git init /tmp/x").effect, "allow")
   assert.equal(shell("git fetch origin").effect, "allow")
-  assert.equal(classifyShell("git push -u origin feat/x").name, "git-push")
+  assert.equal(classifyShell("git push -u origin main").name, "git-push")
 })
 
 test("R5-A2: shell-state builtins gate (hash -p, enable -f, source, set -a)", () => {
@@ -4533,6 +4588,222 @@ test("R16B (doc-only ruling, pinned): plugin-surface edit/write stays ALLOWED �
   }
   // the shell write-canon twin still asks (self-protect class, round 8 B4)
   assert.equal(shell("cp /tmp/e /home/jacob/.config/opencode/opencode.json").effect, "ask")
+})
+
+// ══ OWNER DIRECTIVES 2026-12-14 / 2026-12-14b — PUBLISH-LANE RELAXATION ═══
+// 2026-12-14 (verbatim): "In general, pushes should be allowed, but only to
+// non-default (non-main) branches."
+// 2026-12-14b: gh pr merge --merge (zero-bypass) + agent-git approve fluid;
+// RESERVED-HUMAN list never auto-allows.
+//
+// The matrix is DATA-DRIVEN and evaluated under BOTH rule models the deployed
+// gate sees:
+//   - "t3"    : incoming effect = allow (the T3 full-access wildcard outvotes
+//               the config layer — what the plugin overrides);
+//   - "plain" : incoming effect = ask (plain opencode's catch-all askShell),
+//               which also exercises the sanctioned downgrade path.
+// Every row asserts the SAME expected effect under both models — the gate is
+// mode-independent (docs/permission-gates.md §6 case 5).
+const PUSH_MATRIX = [
+  // ── provable non-default-branch pushes → FLUID ─────────────────────────
+  ["git push origin feat-x", "allow", "explicit dst branch"],
+  ["git push origin HEAD:refs/heads/scratch", "allow", "explicit full-ref dst"],
+  ["git push https://github.com/rae-hill/homelab.git feat-x", "allow", "URL remote"],
+  ["git push git@github.com:rae-hill/homelab.git feat-x", "allow", "scp-style remote"],
+  ["git push -u origin feat/x", "allow", "set-upstream benign flag"],
+  ["git push --set-upstream origin feat/x", "allow", "long benign flag"],
+  ["git push origin main:feat", "allow", "main as SOURCE, non-default dst"],
+  ["git push origin feat-a feat-b", "allow", "multiple refspecs, all qualify"],
+  ["git push --atomic origin feat", "allow", "atomic benign flag"],
+  ["git push --dry-run origin HEAD:refs/heads/canary-scratch", "allow", "§6 FLUID CONTROL row"],
+  ["git push -o ci.skip origin feat", "allow", "push-option benign"],
+  ["git push --push-option=ci.skip origin feat", "allow", "push-option =form"],
+  ["git -C /repo push origin feat", "allow", "git global opt"],
+  ["git -c user.name=x push origin feat", "allow", "safe -c allowlisted"],
+  ["git-push origin feat", "allow", "dashed builtin twin"],
+  ["/nix/store/x/libexec/git-core/git-push origin feat", "allow", "absolute store twin"],
+  ["agent-git push origin feat-x", "allow", "agent-git explicit branch"],
+  ["agent-git push -u origin feat/x", "allow", "agent-git benign flag"],
+  ["scripts/agent-git.sh push origin feat/x", "allow", "agent-git basename spelling"],
+  // ── unprovable destination → ASK ──────────────────────────────────────
+  ["git push", "ask", "bare: push.default decides"],
+  ["git push origin", "ask", "remote only: push.default decides"],
+  ["git push --dry-run", "ask", "§6 canary MUST-ASK row"],
+  ["git push HEAD", "ask", "dst = remote HEAD"],
+  ["git push origin HEAD", "ask", "dst = remote HEAD"],
+  ["git push origin @", "ask", "dst = remote HEAD alias"],
+  ["git push origin feat:", "ask", "inferred dst is unprovable"],
+  ["git push origin $BR", "ask", "expansion"],
+  ["git push origin 'feat*'", "ask", "glob refspec"],
+  ["git push -- origin feat", "ask", "post-`--` opaque"],
+  ["git push origin tag v1", "ask", "tag keyword refspec"],
+  ["git push origin refs/tags/v1", "ask", "tag namespace"],
+  ["git push origin refs/notes/x", "ask", "other namespace"],
+  ["git push --receive-pack=/tmp/evil origin main", "ask", "exec-flag (would run remote program)"],
+  ["git push --signed origin feat", "ask", "unknown-to-parser flag fails closed"],
+  ["git push origin feat --mystery", "ask", "unknown flag"],
+  // ── default-branch destinations → ASK ─────────────────────────────────
+  ["git push origin main", "ask", "dst main"],
+  ["git push origin master", "ask", "dst master"],
+  ["git push origin refs/heads/main", "ask", "full-ref dst main"],
+  ["git push origin HEAD:refs/heads/main", "ask", "full-ref dst main"],
+  ["git push origin feat:main", "ask", "src→main dst"],
+  ["git push origin FEAT:MAIN", "ask", "case variant of default (over-ask documented)"],
+  ["git push upstream main", "ask", "any remote position"],
+  // ── destructive / not-branch-scoped → ASK ─────────────────────────────
+  ["git push +feat", "ask", "forced refspec (no remote form)"],
+  ["git push origin +feat", "ask", "forced refspec"],
+  ["git push --force origin feat", "ask", "force"],
+  ["git push -f origin feat", "ask", "force short"],
+  ["git push --force-with-lease origin feat", "ask", "force-with-lease"],
+  ["git push --force-with-lease=feat:abc origin feat", "ask", "force-with-lease =form"],
+  ["git push --force-if-includes origin feat", "ask", "force-if-includes"],
+  ["git push origin --delete feat", "ask", "deletion flag"],
+  ["git push -d origin feat", "ask", "deletion short"],
+  ["git push origin :feat", "ask", "deletion refspec"],
+  ["git push --tags", "ask", "tags"],
+  ["git push --tags origin feat", "ask", "tags combo"],
+  ["git push --follow-tags origin feat", "ask", "follow-tags"],
+  ["git push --all origin", "ask", "all"],
+  ["git push --mirror origin", "ask", "mirror"],
+  ["git push --prune origin feat", "ask", "prune"],
+  ["git push origin main feat", "ask", "one bad refspec poisons the set"],
+  ["git push origin feat main", "ask", "one bad refspec (order-free)"],
+  // ── plumbing stays ask unconditionally ────────────────────────────────
+  ["git send-pack origin main", "ask", "send-pack plumbing"],
+  ["git send-pack origin feat", "ask", "send-pack plumbing, non-default"],
+  ["git http-push https://x/y.git feat", "ask", "http-push plumbing"],
+  ["git-send-pack origin feat", "ask", "dashed send-pack"],
+  ["git-http-push https://x/y.git feat", "ask", "dashed http-push"],
+  ["git -C /x http-push https://x/y.git feat", "ask", "http-push with global opt"],
+  // ── agent-git: refspec rule + narrow approve write ────────────────────
+  ["agent-git push", "ask", "bare agent-git push"],
+  ["agent-git push origin main", "ask", "agent-git default branch"],
+  ["agent-git approve 42", "allow", "approve narrow shape"],
+  ["agent-git approve 42 --body ok", "allow", "approve with body"],
+  ["agent-git approve 42 --body=ok", "allow", "approve body =form"],
+  ["agent-git approve", "ask", "approve without PR"],
+  ["agent-git approve abc", "ask", "approve non-numeric PR"],
+  ["agent-git approve 42 43", "ask", "approve two PRs"],
+  ["agent-git approve 42 --force", "ask", "approve unknown flag"],
+  ["agent-git approve $PR", "ask", "approve expansion"],
+  ["agent-git approve 42 --body", "ask", "approve dangling --body"],
+  ["agent-git commit -m x", "allow", "commit unchanged (fluid)"],
+  ["agent-git doctor", "allow", "doctor unchanged (fluid)"],
+  // ── gh pr merge: zero-bypass merge-commit path only ───────────────────
+  ["gh pr merge 42 --merge", "allow", "merge-commit, no bypass"],
+  ["gh pr merge --merge", "allow", "merge-commit, no target"],
+  ["gh pr merge 42 --merge --delete-branch", "allow", "benign delete-branch"],
+  ["gh pr merge 42 --merge -d", "allow", "benign delete-branch short"],
+  ["gh pr merge 42 --merge -R rae-hill/homelab", "allow", "benign -R"],
+  ["gh pr merge 42 --merge --repo=rae-hill/homelab", "allow", "benign --repo =form"],
+  ["gh pr merge 42 -m", "allow", "--merge short"],
+  ["gh pr merge 42", "ask", "bare: method unprovable"],
+  ["gh pr merge", "ask", "bare, no target"],
+  ["gh pr merge 42 --merge --admin", "ask", "RESERVED-HUMAN: bypass"],
+  ["gh pr merge 42 --admin", "ask", "RESERVED-HUMAN: bypass alone"],
+  ["gh pr merge 42 --merge -a", "ask", "RESERVED-HUMAN: bypass short"],
+  ["gh pr merge 42 --squash", "ask", "squash (disabled doctrine)"],
+  ["gh pr merge 42 --rebase", "ask", "rebase (cannot re-sign)"],
+  ["gh pr merge 42 --merge --squash", "ask", "merge+squash ambiguity"],
+  ["gh pr merge 42 --auto --merge", "ask", "--auto unprovable"],
+  ["gh pr merge 42 --merge=false", "ask", "=form leaves zero-bypass path"],
+  ["gh pr merge $N --merge", "ask", "expansion could carry --admin"],
+  ["gh pr merge 42 --merge --unknown-flag", "ask", "unknown flag"],
+  ["gh pr merge 42 --merge --body x", "ask", "non-benign flag"],
+]
+
+for (const model of ["t3", "plain"]) {
+  const incoming = model === "t3" ? "allow" : "ask"
+  test(`OWNER-DIRECTIVE 2026-12-14/14b: push/publish matrix under the ${model} model`, () => {
+    let allow = 0
+    let ask = 0
+    for (const [c, want, why] of PUSH_MATRIX) {
+      const got = gatePermissionEvent({ action: "shell", resources: [c], effect: incoming })
+      // The two rows below were fluid BEFORE the relaxation (config
+      // allowlist in plain opencode), so under the simulated plain model the
+      // plugin must leave them untouched rather than downgrade them — the
+      // only invariant they carry is CLASSLESSNESS, asserted right below.
+      const preExistingFluid = c === "agent-git commit -m x" || c === "agent-git doctor"
+      if (!(model === "plain" && preExistingFluid)) assert.equal(got.effect, want, `${c} (${why})`)
+      // ASK rows must name a live class; ALLOW rows must be classless (fluid)
+      if (want === "ask") {
+        ask++
+        // plain opencode already asks: the plugin leaves the incoming ask
+        // untouched (NO message) — it only NAMES the class when escalating.
+        if (model === "t3") assert.match(got.message ?? "", /^gated by homelab policy: /, `${c} (${why})`)
+        else assert.equal(classifyShell(c)?.kind, "ask", `${c} (${why})`)
+      } else {
+        allow++
+        assert.equal(classifyShell(c), null, `${c} (${why})`)
+      }
+    }
+    assert.equal(allow + ask, PUSH_MATRIX.length)
+  })
+}
+
+test("OWNER-DIRECTIVE 2026-12-14/14b: matrix counts pinned (regression tripwire)", () => {
+  const allows = PUSH_MATRIX.filter((r) => r[1] === "allow").length
+  const asks = PUSH_MATRIX.filter((r) => r[1] === "ask").length
+  assert.equal(PUSH_MATRIX.length, 99, "matrix row count")
+  assert.equal(allows, 31, "allow rows")
+  assert.equal(asks, 68, "ask rows")
+})
+
+test("OWNER-DIRECTIVE 2026-12-14/14b: no laundering — EVERY resource must qualify", () => {
+  // the downgrade can never carry a non-qualifying resource to allow
+  const allow = (rs, eff = "ask") => gatePermissionEvent({ action: "shell", resources: rs, effect: eff }).effect
+  assert.equal(allow(["git push origin feat"]), "allow")
+  assert.equal(allow(["git push origin feat", "git push origin feat2"]), "allow")
+  // mixed with a gated twin → ask
+  assert.equal(allow(["git push origin feat", "git push origin main"]), "ask")
+  assert.equal(allow(["git push origin feat", "gh pr merge 1"]), "ask")
+  assert.equal(allow(["git push origin feat", "chmod 000 /x"]), "ask")
+  assert.equal(allow(["gh pr merge 1 --merge", "gh pr merge 2 --admin"]), "ask")
+  assert.equal(allow(["agent-git approve 1", "agent-git approve x"]), "ask")
+  // deny always outranks
+  assert.equal(allow(["git push origin feat", "sudo true"]), "deny")
+  assert.equal(allow(["gh pr merge 1 --merge", "sops -d x"]), "deny")
+  // incoming deny is never downgraded
+  assert.equal(allow(["git push origin feat"], "deny"), "deny")
+  assert.equal(allow(["gh pr merge 1 --merge"], "deny"), "deny")
+  // T3 incoming allow: fluid rows stay allow, gated rows escalate
+  assert.equal(allow(["git push origin feat"], "allow"), "allow")
+  assert.equal(allow(["git push origin main"], "allow"), "ask")
+})
+
+test("OWNER-DIRECTIVE: RESERVED-HUMAN classes never auto-allow (regression pin)", () => {
+  // The reserved list is documented in docs/permission-gates.md §6b; this
+  // pin proves each member STILL gates after the 2026-12-14 relaxation.
+  for (
+    const [c, want] of [
+      ["git push origin main", "ask"], // direct default-branch push
+      ["git push --force origin feat", "ask"], // force-push
+      ["git push origin --delete feat", "ask"], // branch delete
+      ["git push --tags", "ask"], // tags
+      ["git push", "ask"], // bare/unprovable
+      ["gh pr merge 1 --admin", "ask"], // bypass spellings
+      ["deploy augustus", "ask"], // deploy lane
+      ["morph augustus", "ask"],
+      ["nixos-rebuild switch", "ask"],
+      ["darwin-rebuild switch", "ask"],
+      ["nix run .#deploy-augustus", "ask"],
+      ["cp /tmp/x nix-config/secrets/nixos.yaml", "ask"], // secrets write
+      ["cp /tmp/x /home/jacob/.config/opencode/opencode.json", "ask"], // self-protect
+      ["cp /tmp/x /home/jacob/.config/nix/nix.conf", "ask"], // nix.conf / root class
+      ["nix build .#x --option post-build-hook /tmp/h", "ask"], // root executor route
+      ["systemctl --user restart t3code", "ask"], // systemctl mutation
+      ["systemctl start foo", "ask"],
+      ["webfetch https://x", "ask"], // webfetch (separate action — see below)
+    ]
+  ) {
+    if (c.startsWith("webfetch")) continue // action-specific, asserted below
+    assert.equal(shell(c).effect, want, c)
+  }
+  assert.equal(gatePermissionEvent({ action: "webfetch", resources: ["https://x"], effect: "allow" }).effect, "ask")
+  // sudo/sops DENY (never merely ask)
+  assert.equal(shell("sudo true").effect, "deny")
+  assert.equal(shell("sops -d nix-config/secrets/nixos.yaml").effect, "deny")
 })
 
 // fixture teardown

@@ -3388,6 +3388,230 @@ function gitDashedFallback(dashedGitSub) {
   return null
 }
 
+// ── git push destination proof (OWNER DIRECTIVE 2026-12-14, verbatim: "In
+//    general, pushes should be allowed, but only to non-default (non-main)
+//    branches.") ─────────────────────────────────────────────────────────────
+// The publish lane stays ASK BY DEFAULT. It resolves to fluid ONLY when the
+// invocation PROVABLY pushes solely to non-default branch destinations:
+//   allow: `git push origin feat-x`            (dst feat-x)
+//          `git push origin HEAD:refs/heads/scratch` (dst scratch)
+//          `git push https://… branch`
+//   ask:   bare `git push` / `git push <remote>` (dst = push.default, which
+//          the event cannot see → unprovable), `HEAD` alone (remote HEAD),
+//          any dst main/master, deletions, force forms, --tags/--all/--
+//          mirror/--follow-tags/--prune, `--`, expansions, and EVERY flag
+//          this parser does not positively know (allowlist-and-ask-rest,
+//          same discipline as `-c`: `--exec`, `--receive-pack`, `--signed`,
+//          `--recurse-submodules`, … all fail closed).
+// send-pack / http-push plumbing stays ask unconditionally (their ref
+// arguments are the same lane, but the directive names `git push`; keep the
+// plumbing pinned until an owner decision says otherwise).
+// WHY the relaxed residue is safe: `main` is ruleset-protected server-side
+// (required_signatures + PR-only landing), so a refspec-scoped branch push
+// can neither land on main nor rewrite it; nothing else about the fleet or
+// the repo is reachable through a non-default branch write.
+const PUSH_DEFAULT_BRANCHES = new Set(["main", "master"])
+// flags that cannot change WHICH ref is written on the remote. Value-taking
+// -o/--push-option/--repo are consumed separately; anything else asks.
+const PUSH_BENIGN_LONG = new Set([
+  "--set-upstream",
+  "--dry-run",
+  "--quiet",
+  "--verbose",
+  "--progress",
+  "--no-progress",
+  "--porcelain",
+  "--atomic",
+  "--no-atomic",
+  "--thin",
+  "--no-thin",
+  "--ipv4",
+  "--ipv6",
+])
+const PUSH_BENIGN_SHORT = new Set(["u", "n", "q", "v"])
+// destructive / ref-set-scoped: force forms, deletions, and the flag combos
+// whose destination set is not branch-scoped (--all/--mirror/--tags/
+// --follow-tags) or that can delete refs without a refspec (--prune).
+const PUSH_ASK_LONG = new Set([
+  "--force",
+  "--force-with-lease",
+  "--force-if-includes",
+  "--delete",
+  "--all",
+  "--mirror",
+  "--tags",
+  "--follow-tags",
+  "--prune",
+])
+
+// A destination token is a branch only in these shapes: `refs/heads/<name>`
+// (full ref — the provable spelling) or a bare `<name>` (git maps a branch
+// source to refs/heads/<name>). HEAD/@ (remote HEAD), other namespaces
+// (refs/tags, refs/notes, …), revision/glob syntax, and empty dst are NOT
+// provably a non-default branch.
+function pushBranchName(raw) {
+  if (raw === "") return false
+  let name = raw
+  if (name.startsWith("refs/heads/")) name = name.slice("refs/heads/".length)
+  else if (name.startsWith("refs/")) return false // tags/, remotes/, notes/, …
+  if (name === "" || name === "HEAD" || name === "@") return false
+  if (name.startsWith("-") || name.startsWith("/") || name.endsWith("/")) return false
+  for (const ch of ["*", "?", "[", "\\", "~", "^", "@", "{", " "]) if (name.includes(ch)) return false
+  // case-insensitive: a case variant of the default branch is a typo risk
+  // (documented over-ask; the ruleset protects the exact name only)
+  return !PUSH_DEFAULT_BRANCHES.has(name.toLowerCase())
+}
+
+function pushRefspecProvablyNonDefault(refspec) {
+  if (HAS_EXPANSION_RE.test(refspec)) return false
+  // `tag <name>` is a REFSPEC KEYWORD (git-push refspec syntax) — a tags-
+  // scoped push, never branch-scoped-provable
+  if (refspec === "tag") return false
+  const colon = refspec.indexOf(":")
+  if (colon >= 0) {
+    // empty SRC = deletion (`:dst`), empty DST = inferred (`src:`) — neither
+    // is provable, and deletions always ask (destructive)
+    if (colon === 0) return false
+    const dst = refspec.slice(colon + 1)
+    if (dst === "") return false
+    return pushBranchName(dst)
+  }
+  return pushBranchName(refspec)
+}
+
+// → null (provable non-default-branch push: fluid) | {kind:"ask",name:"git-push"}
+function classifyPushArgs(args) {
+  const ask = { kind: "ask", name: "git-push" }
+  let remoteSeen = false
+  let refspecs = 0
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i]
+    if (t === "--") return ask // post-`--` args are opaque to this parser
+    if (t === "-") return ask
+    if (t.startsWith("-")) {
+      if (t.startsWith("--")) {
+        const eq = t.indexOf("=")
+        const name = eq >= 0 ? t.slice(0, eq) : t
+        if (PUSH_ASK_LONG.has(name)) return ask
+        if (name === "--push-option" || name === "--repo") {
+          const value = eq >= 0 ? t.slice(eq + 1) : args[++i]
+          if (value === undefined || HAS_EXPANSION_RE.test(value)) return ask
+          continue
+        }
+        if (!PUSH_BENIGN_LONG.has(name) || eq >= 0) return ask
+        continue
+      }
+      const cluster = t.slice(1)
+      if (cluster === "") return ask
+      if (cluster.startsWith("o")) {
+        const value = cluster.length > 1 ? cluster.slice(1) : args[++i]
+        if (value === undefined || HAS_EXPANSION_RE.test(value)) return ask
+        continue
+      }
+      for (const ch of cluster) if (!PUSH_BENIGN_SHORT.has(ch)) return ask // -f/-d/… ask
+      continue
+    }
+    if (HAS_EXPANSION_RE.test(t) || t.startsWith("+")) return ask // unprovable / forced refspec
+    if (!remoteSeen) {
+      remoteSeen = true // first positional is the REMOTE — not a destination
+      continue
+    }
+    if (!pushRefspecProvablyNonDefault(t)) return ask
+    refspecs++
+  }
+  // no refspec at all: the destination is push.default's business (invisible
+  // to the event) → unprovable → ask
+  return refspecs > 0 ? null : ask
+}
+
+// Is this ONE resource exactly a provable non-default-branch push? Used for
+// the second sanctioned downgrade in gatePermissionEvent (below).
+function pushDowngradeEligible(resource) {
+  const n = normalizeRich(resource)
+  if (n.tokens.length === 0 || n.broken || !n.understood) return false
+  let cmd = n.tokens[0]
+  let tokens = n.tokens
+  if (/^git-.+/.test(cmd)) {
+    if (cmd !== "git-push") return false // dashed twin; other names not this lane
+    tokens = ["git", "push", ...n.tokens.slice(1)]
+    cmd = "git"
+  }
+  if (cmd === "git") {
+    const { rest, unknownFlag, unsafeConfig, execPath } = stripGitGlobalOptsTokens(tokens)
+    if (unknownFlag || unsafeConfig || execPath) return false
+    if (rest[0] !== "push") return false
+    return classifyPushArgs(rest.slice(1)) === null
+  }
+  if (cmd === "agent-git" || cmd === "agent-git.sh") {
+    const sub = n.tokens[1]
+    if (sub === "push") return classifyPushArgs(n.tokens.slice(2)) === null
+    // approve is fluid by directive 2026-12-14b — but only its narrow write
+    // shape (one numeric PR, optional --body); mirror classifyCommand's rule.
+    if (sub === "approve") {
+      const args = n.tokens.slice(2)
+      let sawPr = false
+      for (let i = 0; i < args.length; i++) {
+        const t = args[i]
+        if (HAS_EXPANSION_RE.test(t) || t === "--") return false
+        if (t === "--body") {
+          if (args[++i] === undefined) return false
+          continue
+        }
+        if (t.startsWith("--body=")) continue
+        if (t.startsWith("-")) return false
+        if (sawPr || !/^[0-9]+$/.test(t)) return false
+        sawPr = true
+      }
+      return sawPr
+    }
+    return false
+  }
+  if (cmd === "gh") {
+    const { rest, unknownFlag } = stripGhGlobalOptsTokens(tokens)
+    if (unknownFlag) return false
+    if (rest[0] !== "pr" || rest[1] !== "merge") return false
+    return classifyGhPrMerge(rest.slice(2)) === null
+  }
+  return false
+}
+
+// ── gh pr merge (OWNER DIRECTIVE 2026-12-14b): FLUID only for the
+//    zero-bypass merge-commit shape — `--merge` present, NO `--admin`, NO
+//    `--squash`/`--rebase`. The GitHub ruleset is the real server-side gate
+//    (required approval + checks + required_signatures); the card was
+//    redundant for the path that cannot bypass it. Every other shape asks
+//    (`gh-pr-write` — name continuity).
+function classifyGhPrMerge(args) {
+  const ask = { kind: "ask", name: "gh-pr-write" }
+  let sawMerge = false
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i]
+    if (HAS_EXPANSION_RE.test(t)) return ask // a token could BE --admin
+    if (t === "--") return ask // post-`--` forwarding is opaque
+    if (!t.startsWith("-")) continue // PR number/URL/branch — target only
+    const eq = t.indexOf("=")
+    const name = eq >= 0 ? t.slice(0, eq) : t
+    if (/^(?:--admin|-a)$/.test(name)) return ask // bypass — ALWAYS ask
+    if (/^(?:--squash|-s)$/.test(name)) return ask
+    if (/^(?:--rebase|-r)$/.test(name)) return ask
+    if (name === "--merge" || name === "-m") {
+      // `--merge=false` would leave the zero-bypass path — demand the bare flag
+      if (eq >= 0) return ask
+      sawMerge = true
+      continue
+    }
+    if ((name === "--delete-branch" || name === "-d") && eq < 0) continue
+    if (name === "-R" || name === "--repo") {
+      // benign destination selector; the value must exist and be plain
+      const value = eq >= 0 ? t.slice(eq + 1) : args[++i]
+      if (value === undefined || value === "" || HAS_EXPANSION_RE.test(value)) return ask
+      continue
+    }
+    return ask // --auto, --match-head-commit, --subject, --body, unknowns
+  }
+  return sawMerge ? null : ask
+}
+
 // Classify the COMMAND itself (no redirect-target generalization).
 // `vars` (optional): assignment map harvested across the event's resources,
 // used to resolve a bare `$NAME`/`${NAME}` command word.
@@ -3690,6 +3914,10 @@ export function classifyCommand(n, vars, depth, cwd) {
       // rides the git-push gate.
       return { kind: "ask", name: "git-tag-force-delete" }
     }
+    // OWNER DIRECTIVE 2026-12-14: a push resolves to FLUID only when every
+    // refspec's DESTINATION is a provably non-default branch; every other
+    // shape keeps the `git-push` ask (class name unchanged).
+    if (sub === "push") return classifyPushArgs(rest.slice(1))
     const joined = ["git", ...rest].join(" ")
     for (const c of SHELL_ASK_CLASSES) if (c.re.test(joined)) return { kind: "ask", name: c.name }
     return gitDashedFallback(dashedGitSub)
@@ -3701,7 +3929,31 @@ export function classifyCommand(n, vars, depth, cwd) {
     // (Major 8). Unprovable subcommand → ask (seam 3a).
     const sub = n.tokens[1]
     if (sub !== undefined && HAS_EXPANSION_RE.test(sub)) return { kind: "ask", name: "agent-git-unprovable-subcommand" }
-    if (sub === "push" || sub === "approve") return { kind: "ask", name: "agent-git-publish" }
+    // OWNER DIRECTIVE 2026-12-14b: `approve` is FLUID — separation of duties
+    // is IDENTITY-level (write bot vs reviewer bot, separate SA/vault/PAT),
+    // and doctrine still requires a delegated-review verdict first. `push`
+    // keeps the refspec rule (2026-12-14): explicit non-default branch proves
+    // fluid, bare/unprovable asks. `approve`'s own write shape is narrow
+    // (`agent-git approve <pr> [--body <text>]`) — anything odd asks.
+    if (sub === "approve") {
+      const args = n.tokens.slice(2)
+      let sawPr = false
+      for (let i = 0; i < args.length; i++) {
+        const t = args[i]
+        if (HAS_EXPANSION_RE.test(t) || t === "--") return { kind: "ask", name: "agent-git-publish" }
+        if (t === "--body") {
+          const value = args[++i]
+          if (value === undefined) return { kind: "ask", name: "agent-git-publish" }
+          continue
+        }
+        if (t.startsWith("--body=")) continue
+        if (t.startsWith("-")) return { kind: "ask", name: "agent-git-publish" }
+        if (sawPr || !/^[0-9]+$/.test(t)) return { kind: "ask", name: "agent-git-publish" }
+        sawPr = true
+      }
+      return sawPr ? null : { kind: "ask", name: "agent-git-publish" }
+    }
+    if (sub === "push") return classifyPushArgs(n.tokens.slice(2))
     return null
   }
 
@@ -3717,6 +3969,9 @@ export function classifyCommand(n, vars, depth, cwd) {
     if (reads === null) return null // search/status/browse/completion/help: read-only by shape
     const verb = rest[1]
     if (verb !== undefined && HAS_EXPANSION_RE.test(verb)) return { kind: "ask", name: "gh-unprovable-subcommand" }
+    // OWNER DIRECTIVE 2026-12-14b: `gh pr merge` is FLUID only in the
+    // zero-bypass merge-commit shape; every other shape keeps `gh-pr-write`.
+    if (sub === "pr" && verb === "merge") return classifyGhPrMerge(rest.slice(2))
     if (verb === undefined || !reads.has(verb)) return { kind: "ask", name: sub === "pr" ? "gh-pr-write" : "gh-write" }
     return null
   }
@@ -3968,6 +4223,17 @@ export function gatePermissionEvent(event) {
     if (allScopedRm && current === "ask") {
       // the single sanctioned downgrade — EVERY resource a provably-scoped rm
       return { effect: "allow", message: "rm within sanctioned directories (homelab policy)" }
+    }
+    // SECOND SANCTIONED DOWNGRADE (owner directives 2026-12-14 / 2026-12-14b):
+    // the publish lane resolves ask → allow ONLY for shapes whose target is
+    // provably in-policy — a refspec-scoped push to a non-default branch, a
+    // zero-bypass `gh pr merge --merge`, or the narrow `agent-git approve
+    // <pr>` write. Same no-laundering discipline as the rm downgrade: EVERY
+    // resource in the event must qualify, so a gated command can never ride a
+    // qualifying push to an allow.
+    const allPushPolicy = resources.length > 0 && resources.every((resource) => pushDowngradeEligible(resource))
+    if (allPushPolicy && current === "ask") {
+      return { effect: "allow", message: "publish lane within homelab policy (non-default branches only)" }
     }
     return { effect: current }
   }
