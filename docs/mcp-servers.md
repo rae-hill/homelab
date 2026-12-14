@@ -10,7 +10,10 @@
 > least-privilege `--tools` wrapper and a pathExists-gated sops PAT; the GitGuardian
 > incident-triage server (`docs/gitguardian-mcp.md`) is the fourth — workstation-only
 > like GitHub, built from upstream source via its own `uv.lock` (not in nixpkgs), with
-> a scope-fenced PAT and read-allow/triage-write-ask permission rules.
+> a scope-fenced PAT and read-allow/triage-write-ask permission rules; the UniFi
+> Network+Protect pair (`docs/unifi-mcp.md`) is the fifth — workstation-only, HARD
+> READ-ONLY at the server (`UNIFI_<SERVER>_READ_ONLY`), two servers from one uv.lock
+> wheelhouse, for UniFi-log ↔ Grafana-RADIUS correlation.
 
 ## 1. The three stacks
 

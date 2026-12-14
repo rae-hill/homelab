@@ -84,6 +84,104 @@ let
     "list_internal_occurrences"
   ];
 
+  # UniFi Network + Protect MCP read-only servers (modules/ai/mcp-unifi,
+  # runbook: docs/unifi-mcp.md). Same opencode gate semantics as the
+  # GitGuardian block above: action "<server>_<tool>", findLast wins, ask
+  # first, allows after.
+  #
+  # These servers are READ-ONLY at the SERVER (UNIFI_<SERVER>_READ_ONLY=true
+  # pinned by the launcher), so this block is defense in depth: the catch-all
+  # keeps any future/native write tool behind the human ask gate — a
+  # read-only regression must not become a silent write path.
+  #
+  # Tool names verified 2026-12-14 against the pinned upstream
+  # tools_manifest.json (223 network tools, 72 protect tools).
+  askUnifiCatchall = [
+    (ask "unifi_*" "*")
+    (ask "protect_*" "*")
+  ];
+
+  # Allowlisted READS — the log-correlation diagnosis surface: inventory,
+  # events/alarms, traffic flows, DPI, and stats. Deliberately NOT allowed:
+  #   * anything named create/update/delete/set/toggle/rename/reorder/
+  #     reboot/upgrade/trigger/block/unblock/forget/adopt/archive/revoke/
+  #     power_cycle/locate (mutations — read-only at the server anyway);
+  #   * unifi_get_support_bundle / protect_get_support_bundle — a bulk state
+  #     bundle (broad surface, rarely needed for RADIUS correlation);
+  #   * unifi_execute / unifi_batch / unifi_load_tools / protect_execute /
+  #     protect_batch / protect_load_tools — lazy-mode meta-tools that
+  #     dispatch ARBITRARY tools by name, so they would bypass the per-tool
+  #     allowlists here and must ride the ask gate.
+  allowUnifiReads =
+    map (tool: allow "unifi_${tool}" "*") [
+      "get_alerts"
+      "get_anomalies"
+      "get_client_details"
+      "get_client_dpi_traffic"
+      "get_client_sessions"
+      "get_client_stats"
+      "get_dashboard"
+      "get_device_details"
+      "get_device_radio"
+      "get_device_stats"
+      "get_event_types"
+      "get_gateway_stats"
+      "get_ips_events"
+      "get_network_health"
+      "get_network_stats"
+      "get_port_stats"
+      "get_rf_scan_results"
+      "get_site_dpi_traffic"
+      "get_speedtest_results"
+      "get_system_info"
+      "get_threat_posture"
+      "get_top_clients"
+      "get_traffic_flow_statistics"
+      "get_traffic_flows"
+      "list_active_routes"
+      "list_alarms"
+      "list_blocked_clients"
+      "list_clients"
+      "list_devices"
+      "list_dpi_applications"
+      "list_dpi_categories"
+      "list_events"
+      "list_networks"
+      "list_rogue_aps"
+      "list_vpn_clients"
+      "list_vpn_servers"
+      "list_wlans"
+      "lookup_by_ip"
+      "recent_events"
+      "subscribe_events"
+      "tool_index"
+    ]
+    ++ map (tool: allow "protect_${tool}" "*") [
+      "detection_search_labels"
+      "get_camera"
+      "get_camera_analytics"
+      "get_camera_streams"
+      "get_event"
+      "get_event_thumbnail"
+      "get_firmware_status"
+      "get_health"
+      "get_recording_status"
+      "get_snapshot"
+      "get_system_info"
+      "list_cameras"
+      "list_chimes"
+      "list_events"
+      "list_lights"
+      "list_recordings"
+      "list_sensors"
+      "list_smart_detections"
+      "list_viewers"
+      "recent_events"
+      "search_detections"
+      "subscribe_events"
+      "tool_index"
+    ];
+
   allowRepoEdit = allow "edit" "*";
   askExternalDir = ask "external_directory" "*";
   askWebfetch = ask "webfetch" "*";
@@ -237,9 +335,10 @@ in
       # come FIRST, because any allow placed before them is overridden.
       # INVARIANT — specificity increases with position; denies are terminal:
       #   1. generic catch-all asks (lane defaults — shell/webfetch/
-      #      external_directory, plus the gitguardian MCP catch-all),
+      #      external_directory, plus the gitguardian and unifi MCP
+      #      catch-alls),
       #   2. specific allows (override the defaults by coming later — the
-      #      shell allowlist and the gitguardian READ tools),
+      #      shell allowlist and the gitguardian/unifi READ tools),
       #   3. askGitDestructive (re-gates the destructive flag forms the
       #      prefix-glob allows cannot exclude — rule CONTENT unchanged
       #      from PR #13; only its position relative to the catch-all ask
@@ -266,10 +365,16 @@ in
       # (ignore/resolve/reopen/…) match ONLY this ask and stay human-gated
       # (see askGitguardianCatchall)
       ++ askGitguardianCatchall
-      # 2. specific allows — override askShell "*" and the gitguardian
-      # catch-all ask (later position)
+      # unifi-lane default: every tool of BOTH UniFi servers asks unless a
+      # later rule allows it (see askUnifiCatchall). Mutations match ONLY this
+      # ask — they are additionally refused by the server-side read-only
+      # fence.
+      ++ askUnifiCatchall
+      # 2. specific allows — override askShell "*" and the MCP catch-alls
+      # (later position)
       ++ allowShellPrograms
       ++ allowGitguardianReads
+      ++ allowUnifiReads
       # 3. destructive-form re-gates — override the allows they shadow
       ++ askGitDestructive
       # 4. absolute denies — TERMINAL

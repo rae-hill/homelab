@@ -67,6 +67,24 @@
 # not triage incidents — same reasoning as github). Owner runbook:
 # docs/gitguardian-mcp.md.
 #
+# unifi: unifi-network-mcp + unifi-protect-mcp (sirkirby/unifi-mcp,
+# rev 8c3cca18bf, built from the upstream uv.lock — see
+# modules/ai/mcp-unifi/package.nix) wrapped HARD READ-ONLY by flake packages
+# `mcp-unifi-network` / `mcp-unifi-protect` for the "correlate UniFi network +
+# Protect logs with Grafana RADIUS logs" diagnosis loop. stdio transport; auth
+# = a dedicated UniFi LOCAL-ADMIN console account whose username/password the
+# launchers resolve at exec time from the HM sops secrets
+# `unifi_network_username`/`unifi_network_password` and the Protect twins.
+# The read-only posture is the launchers' pinned env
+# (UNIFI_<SERVER>_READ_ONLY=true + UNIFI_POLICY_CREATE/UPDATE/DELETE=false +
+# permission mode confirm), never overridable from here or the ambient
+# environment. Same pathExists gate as grafana/github/gitguardian — before the
+# owner provisions modules/ai/mcp-unifi/secrets/nixos.yaml everything stays
+# green and both unifi servers are simply absent from opencode.json. t3code
+# inherits them automatically; openclaw/mini is deliberately NOT wired (the
+# correlation workflow runs from the workstation). Owner runbook:
+# docs/unifi-mcp.md.
+#
 # Only import this aggregate on hosts running the 1Password desktop app
 # (today: jacob@nixos). Headless hosts have no app for the relay to talk to —
 # they need the SA-token server instead (see modules/ai/mcp-1password).
@@ -85,6 +103,8 @@
       mcpGrafana = inputs.self.packages.${system}.mcp-grafana;
       mcpGithubAuthor = inputs.self.packages.${system}.mcp-github-author;
       mcpGitguardian = inputs.self.packages.${system}.mcp-gitguardian;
+      mcpUnifiNetwork = inputs.self.packages.${system}.mcp-unifi-network;
+      mcpUnifiProtect = inputs.self.packages.${system}.mcp-unifi-protect;
 
       # Grafana SA token (modules/ai/mcp-grafana/secrets/nixos.yaml, key
       # `grafana_sa_token`) — created by the owner at provisioning time
@@ -109,6 +129,17 @@
       # file is absent, so home activation never hard-fails pre-token.
       gitguardianSopsFile = ../mcp-gitguardian/secrets/nixos.yaml;
       hasGitguardianToken = builtins.pathExists gitguardianSopsFile;
+
+      # UniFi console credentials (modules/ai/mcp-unifi/secrets/nixos.yaml,
+      # keys unifi_network_username/_password + unifi_protect_username/
+      # _password) — created by the owner at provisioning time
+      # (docs/unifi-mcp.md §4); until the file exists in the git tree the sops
+      # declarations below are inert and both unifi server entries are
+      # omitted. This pathExists check IS the module's enable flag: false
+      # while the secret file is absent, so home activation never hard-fails
+      # pre-credentials.
+      unifiSopsFile = ../mcp-unifi/secrets/nixos.yaml;
+      hasUnifiCreds = builtins.pathExists unifiSopsFile;
     in
     {
       # Gate on the encrypted file existing: sops-nix checks sopsFile with
@@ -129,6 +160,20 @@
         // (lib.optionalAttrs hasGitguardianToken {
           gg_api_token = {
             sopsFile = gitguardianSopsFile;
+          };
+        })
+        // (lib.optionalAttrs hasUnifiCreds {
+          unifi_network_username = {
+            sopsFile = unifiSopsFile;
+          };
+          unifi_network_password = {
+            sopsFile = unifiSopsFile;
+          };
+          unifi_protect_username = {
+            sopsFile = unifiSopsFile;
+          };
+          unifi_protect_password = {
+            sopsFile = unifiSopsFile;
           };
         });
 
@@ -170,6 +215,34 @@
           # the store (upstream has no _FILE form). Prefer the live sops path
           # so drift is impossible (shell-ssh-sk pattern).
           environment.GITGUARDIAN_TOKEN_FILE = config.sops.secrets.gg_api_token.path;
+        };
+      }
+      // lib.optionalAttrs hasUnifiCreds {
+        # Read-only UniFi Network + Protect servers (runbook:
+        # docs/unifi-mcp.md). NON-secret paths only: the launchers read the
+        # sops secret FILES at exec time — the username itself and the
+        # password PATH go into the server child's env, never the password
+        # value, opencode.json or the store. Prefer the live sops paths so
+        # drift is impossible (shell-ssh-sk pattern).
+        #
+        # The read-only posture (UNIFI_<SERVER>_READ_ONLY=true + policy gates
+        # false) is pinned INSIDE the launchers, not here: passing it through
+        # opencode.json would make it look configurable.
+        "unifi-network" = {
+          type = "local";
+          command = [ "${mcpUnifiNetwork}/bin/mcp-unifi-network" ];
+          environment = {
+            UNIFI_NETWORK_USERNAME_FILE = config.sops.secrets.unifi_network_username.path;
+            UNIFI_NETWORK_PASSWORD_FILE = config.sops.secrets.unifi_network_password.path;
+          };
+        };
+        "unifi-protect" = {
+          type = "local";
+          command = [ "${mcpUnifiProtect}/bin/mcp-unifi-protect" ];
+          environment = {
+            UNIFI_PROTECT_USERNAME_FILE = config.sops.secrets.unifi_protect_username.path;
+            UNIFI_PROTECT_PASSWORD_FILE = config.sops.secrets.unifi_protect_password.path;
+          };
         };
       };
     };
