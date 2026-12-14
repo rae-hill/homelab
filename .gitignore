@@ -28,6 +28,7 @@ repos/kanidm
 repos/openclaw
 repos/opencode
 repos/t3code
+repos/unifi-mcp
 
 .pnp.*
 .yarn/*

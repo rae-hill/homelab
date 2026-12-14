@@ -40,5 +40,10 @@
     "name": "t3code",
     "url": "https://github.com/pingdotgg/t3code.git",
     "rev": "bf469bb19669671d0df2efda74ed73867a7137c0"
+  },
+  {
+    "name": "unifi-mcp",
+    "url": "https://github.com/sirkirby/unifi-mcp.git",
+    "rev": "8c3cca18bf187a410b3181cf7b6809f2d3034f12"
   }
 ]
