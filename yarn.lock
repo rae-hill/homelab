@@ -14376,6 +14376,21 @@ __metadata:
   languageName: node
   linkType: hard
 
+"notification-mcp@workspace:packages/notification-mcp":
+  version: 0.0.0-use.local
+  resolution: "notification-mcp@workspace:packages/notification-mcp"
+  dependencies:
+    "@effect/platform-node": "npm:^4.1.x"
+    "@effect/vitest": "npm:^4.1.x"
+    "@types/node": "npm:^24"
+    effect: "npm:^4.1.x"
+    madge: "npm:^8.0.0"
+    rolldown: "npm:^1.0.0-rc.7"
+    vite: "npm:^8.3.5"
+    vitest: "npm:^5.x"
+  languageName: unknown
+  linkType: soft
+
 "npm-audit-report@npm:^7.0.0":
   version: 7.0.0
   resolution: "npm-audit-report@npm:7.0.0"

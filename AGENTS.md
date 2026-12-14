@@ -439,6 +439,27 @@ quote-blind `>` mangling (fail-closed ask). In unattended contexts an escalated 
 
 If an action is asked/denied, surface it to the user — do not try to route around it.
 
+## Contacting the owner (Pushover)
+
+The `notification` MCP server exposes one tool: **`notify`** (`severity` low|normal|high|emergency,
+`title`, `message`, optional `tags`). It pages the owner's phone BEFORE a permission card can
+surprise her — **use it, don't sit blocked.**
+
+- **Before** attempting an ask-gated operation you can already predict, send `notify` FIRST with
+  one line each: _what_ you are about to do, _why_, and _which confirmation card to expect_ — then
+  attempt the gated command. The permission ask card remains the **authoritative gate**; the page
+  only ensures she is looking at it.
+- When **blocked** needing an owner decision (ambiguous instruction, missing secret, a plan that
+  needs a choice), send `notify` with the question in one line, then ask in chat.
+- Severity: `low` = informational, quiet (no sound) — do not use it for anything she must act on;
+  `normal` = a decision is needed (the default); `high` = time-sensitive (bypasses quiet hours);
+  `emergency` = **production-down class only** — repeats every 60s for up to an hour until
+  acknowledged, so never use it for routine work.
+- A failed send returns `auth_error` (credential problem — report it, do not retry) or
+  `transport_error` (retry later). Either way the ask card still gates the action: proceed with the
+  normal gated flow and say in chat that the page did not go out.
+- Design, severity→priority table, credential rotation: `docs/notification-mcp.md`.
+
 ## Commits
 
 When an agent makes a commit in this repo, it **must** use `--no-verify`:

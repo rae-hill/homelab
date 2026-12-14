@@ -13,7 +13,12 @@
 > a scope-fenced PAT and read-allow/triage-write-ask permission rules; the UniFi
 > Network+Protect pair (`docs/unifi-mcp.md`) is the fifth — workstation-only, HARD
 > READ-ONLY at the server (`UNIFI_<SERVER>_READ_ONLY`), two servers from one uv.lock
-> wheelhouse, for UniFi-log ↔ Grafana-RADIUS correlation.
+> wheelhouse, for UniFi-log ↔ Grafana-RADIUS correlation; and the notification
+> server (`docs/notification-mcp.md`) is the sixth — a first-party Effect workspace
+> package (the `proton-mail-mcp` packaging path) exposing one `notify` tool that
+> pages the owner's phone via Pushover, wired workstation-only like
+> GitHub/GitGuardian and **allowed** (not ask-gated) so it can announce an
+> imminent permission card.
 
 ## 1. The three stacks
 
