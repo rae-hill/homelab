@@ -1,0 +1,28 @@
+{
+  "name": "notification-mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Effect-TS NotificationService + stdio MCP server that reaches the owner's phone via Pushover (severity-mapped priority)",
+  "scripts": {
+    "circular": "yarn madge --circular ./src/main.ts",
+    "build": "rolldown -c",
+    "lint": "eslint src test",
+    "typecheck": "tsc -b tsconfig.json --noEmit",
+    "test": "vitest run --pass-with-no-tests",
+    "test:watch": "vitest watch"
+  },
+  "dependencies": {
+    "@effect/platform-node": "^4.1.x",
+    "effect": "^4.1.x"
+  },
+  "devDependencies": {
+    "@effect/vitest": "^4.1.x",
+    "@types/node": "^24",
+    "madge": "^8.0.0",
+    "rolldown": "^1.0.0-rc.7",
+    "vite": "^8.3.5",
+    "vitest": "^5.x"
+  }
+}

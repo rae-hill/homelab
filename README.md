@@ -43,6 +43,7 @@ everything together (Caddy, Kanidm, step-ca, Technitium DNS, observability, and 
 | `homelab-data`             | Small pure-data utilities (depth-tagged line structures for compiling config payloads)                                             |
 | `homelab-e2e-tests`        | End-to-end test suite run against a real bundled `homelab-server`                                                                  |
 | `proton-mail-mcp`          | Standalone MCP stdio server for Proton Mail Bridge (env-whitelisted read + label tools)                                            |
+| `notification-mcp`         | Effect-TS NotificationService + stdio MCP server (`notify`) that pages the owner's phone via Pushover, severity-mapped             |
 
 Each package has its own README with details. Every `packages/*` workspace is private — nothing
 there is ever published to npm.
@@ -163,7 +164,8 @@ See `docs/adding-new-homelab-endpoint.md` for the full walkthrough, and `.openco
 
 Everything is deployed from `flake.nix`:
 
-- **Node services** (`homelab-server`, `proton-mail-mcp`) bundle to a single JS file with rolldown
+- **Node services** (`homelab-server`, `proton-mail-mcp`, `notification-mcp`) bundle to a single JS
+  file with rolldown
   and are packaged as NixOS systemd services (`nix-config/modules/homelab/homelab-api/`).
   See `docs/nix-nodejs-services.md`. The homelab-api unit also ships the committed Typst assets
   for cover-letter PDF rendering (`TYPST_ASSETS_DIR` →

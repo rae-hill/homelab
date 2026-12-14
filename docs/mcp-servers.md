@@ -10,7 +10,12 @@
 > least-privilege `--tools` wrapper and a pathExists-gated sops PAT; the GitGuardian
 > incident-triage server (`docs/gitguardian-mcp.md`) is the fourth — workstation-only
 > like GitHub, built from upstream source via its own `uv.lock` (not in nixpkgs), with
-> a scope-fenced PAT and read-allow/triage-write-ask permission rules.
+> a scope-fenced PAT and read-allow/triage-write-ask permission rules; the
+> notification server (`docs/notification-mcp.md`) is the fifth — a first-party
+> Effect workspace package (the `proton-mail-mcp` packaging path) exposing one
+> `notify` tool that pages the owner's phone via Pushover, wired workstation-only
+> like GitHub/GitGuardian and **allowed** (not ask-gated) so it can announce an
+> imminent permission card.
 
 ## 1. The three stacks
 

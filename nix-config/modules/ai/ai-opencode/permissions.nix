@@ -85,6 +85,18 @@ let
   ];
 
   allowRepoEdit = allow "edit" "*";
+
+  # Notification MCP (modules/ai/mcp-notification): the `notify` tool pages the
+  # owner's phone. It is ALLOWED deliberately — the doctrine (AGENTS.md
+  # "Contacting the owner") tells agents to announce an imminent ask-gated
+  # operation, and requiring a permission card to ask for attention before the
+  # real card would double-gate the announcement and produce exactly the silence
+  # the capability exists to prevent. The tool is write-only toward Pushover
+  # (one HTTP POST, no filesystem/repo/credential reach), so the blast radius of
+  # an over-eager page is a notification, not a state change. Paging noise is
+  # handled by SEVERITY (low = quiet, no sound) rather than by gating.
+  allowNotificationNotify = allow "notification_notify" "*";
+
   askExternalDir = ask "external_directory" "*";
   askWebfetch = ask "webfetch" "*";
   askShell = ask "shell" "*";
@@ -270,6 +282,9 @@ in
       # catch-all ask (later position)
       ++ allowShellPrograms
       ++ allowGitguardianReads
+      # notification `notify` — an ALLOW, not a gate (see allowNotificationNotify);
+      # sits in the specific-allows block for the same findLast ordering reason.
+      ++ [ allowNotificationNotify ]
       # 3. destructive-form re-gates — override the allows they shadow
       ++ askGitDestructive
       # 4. absolute denies — TERMINAL
