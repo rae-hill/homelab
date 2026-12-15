@@ -28,7 +28,9 @@ in
     {
       services.kanidm = {
         # Client package must match the server major (augustus uses _1_11).
-        package = lib.mkDefault pkgs.kanidmWithSecretProvisioning_1_11;
+        # Lockstep with identity-kanidm/service.nix (server) — see the upgrade
+        # notes there; 1.11 is EOL (2026-12-01).
+        package = lib.mkDefault pkgs.kanidmWithSecretProvisioning_1_12;
 
         client.enable = true;
         client.settings.uri = c.idm.url;
