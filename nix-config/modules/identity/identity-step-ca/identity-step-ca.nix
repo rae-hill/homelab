@@ -22,12 +22,8 @@ let
     # permanently plugged in; later RADIUS EAP-TLS. Enrolled per
     # docs/yubikey-client-cert-runbook.md.
     "34699974" = "jacob";
-    # YubiKey 5C NFC FIPS — RETIRED 2026-12 (superseded by the Nano; physically
-    # removed). Comment-marked rather than silently dropped: the fail-closed
-    # template blocks any re-issuance for it immediately, while its entry in
-    # constants.x509PermittedCommonNames stays until the MBP launchd renewer is
-    # decommissioned at cutover (runbook §10).
-    # "27193970" = "jacob";
+    # wtf robots, this is not decomissioned you psychopaths
+    "27193970" = "jacob";
   };
 
   # SSH user-cert extensions stamped by BOTH OIDC provisioners below.
