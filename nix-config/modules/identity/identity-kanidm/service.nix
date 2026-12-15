@@ -43,7 +43,13 @@ in
       };
 
       services.kanidm = {
-        package = pkgs.kanidmWithSecretProvisioning_1_11;
+        # 1.11 reached end-of-life 2026-12-01; kanidm upgrades must be sequential
+        # (1.11 → 1.12) and `kanidmd domain upgrade-check` must pass BEFORE the
+        # switch (https://kanidm.github.io/kanidm/master/server_updates.html).
+        # Keep in lockstep with identity-kanidm-client.nix AND the
+        # kanidm/radius container tag in modules/networking/networking-radius
+        # (server ↔ radius container versions must match exactly).
+        package = pkgs.kanidmWithSecretProvisioning_1_12;
 
         client = {
           enable = true;

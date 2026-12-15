@@ -44,7 +44,15 @@ in
 
       virtualisation.oci-containers.containers."${containerName}" = {
         user = "root";
-        image = "kanidm/radius:latest";
+        # PINNED, never :latest — kanidm requires the radius container to match
+        # the kanidmd server version EXACTLY, and podman only pulls on first
+        # start, so :latest silently drifted (server 1.11 vs a newer cached
+        # container) during the 2026-12 EAP disconnect investigation: radiusd
+        # restart-looped (661 restarts/24h in Loki), killing in-flight EAP-TLS
+        # sessions and flapping every iOS client off the 0x676179 SSID.
+        # Bump this tag in the SAME commit as the kanidm package pins in
+        # modules/identity/identity-kanidm{,-client}.nix (current: 1.12.2).
+        image = "kanidm/radius:1.12.2";
         ports = [
           "0.0.0.0:1812:1812"
           "0.0.0.0:1812:1812/udp"
