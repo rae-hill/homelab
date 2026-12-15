@@ -61,7 +61,7 @@ in
         ];
         environment = {
           RADIUS_USER = "222:222";
-          DEBUG = "True";
+          DEBUG = "true";
           REQUESTS_CA_BUNDLE = "/data/ca.pem";
         };
         volumes = [
