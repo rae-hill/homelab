@@ -4688,6 +4688,14 @@ const PUSH_MATRIX = [
   ["agent-git approve 42 --force", "ask", "approve unknown flag"],
   ["agent-git approve $PR", "ask", "approve expansion"],
   ["agent-git approve 42 --body", "ask", "approve dangling --body"],
+  // ROUND-2 (Controller audit) — the SEPARATED --body VALUE must be tested:
+  // quoted substitution is ONE token, so a loop-top-only test let the
+  // substitution run when the allowed command executed.
+  ["agent-git approve 27 --body \"$(sudo -i)\"", "ask", "body VALUE substitution (audit hole)"],
+  ["agent-git approve 27 --body $(sudo -i)", "ask", "body VALUE substitution, bare"],
+  ["agent-git approve 27 --body $X", "ask", "body VALUE parameter expansion"],
+  ["agent-git approve 27 --body=$(x)", "ask", "body =form substitution (pinned)"],
+  ["agent-git approve 27 --body 'plain text'", "allow", "body quoted plain stays fluid"],
   ["agent-git commit -m x", "allow", "commit unchanged (fluid)"],
   ["agent-git doctor", "allow", "doctor unchanged (fluid)"],
   // ── gh pr merge: zero-bypass merge-commit path only ───────────────────
@@ -4742,12 +4750,59 @@ for (const model of ["t3", "plain"]) {
   })
 }
 
+test("ROUND-2 AUDIT: separated --body VALUE is proof-tested in BOTH sites (no substitution laundering)", () => {
+  // The hole: the loop-top expansion test only covered the FLAG token, so a
+  // QUOTED substitution (one token) as the separated value resolved fluid —
+  // and the shell runs the substitution when the allowed command executes.
+  // Both the classifier (classifyCommand) and the downgrade helper
+  // (pushDowngradeEligible) must reject it.
+  const bad = [
+    "agent-git approve 27 --body \"$(sudo -i)\"", // the audit probe
+    "agent-git approve 27 --body $(sudo -i)",
+    "agent-git approve 27 --body `id -u`",
+    "agent-git approve 27 --body $X",
+    "agent-git approve 27 --body ${X}",
+    "agent-git approve 27 --body=$(x)",
+    "agent-git approve 27 --body=`id`",
+    "agent-git approve 27 --body='\$(sudo -i)'",
+    "scripts/agent-git.sh approve 27 --body \"$(sops -d x)\"",
+  ]
+  for (const c of bad) {
+    // classifier: a live ask naming the class (T3 model escalates on it)
+    assert.equal(classifyShell(c)?.kind, "ask", c)
+    assert.equal(classifyShell(c)?.name, "agent-git-publish", c)
+    assert.equal(shell(c).effect, "ask", `${c} (t3 model)`)
+    // downgrade helper: must NOT resolve an incoming ask to allow
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (plain model — no downgrade)`)
+    // and a deny word can never ride it to a DENY bypass either
+    assert.notEqual(shell(c, "deny").effect, "allow", c)
+  }
+  // fluid shapes stay fluid in both models (over-ask guard)
+  for (
+    const c of [
+      "agent-git approve 27",
+      "agent-git approve 27 --body plain",
+      "agent-git approve 27 --body \"plain text\"",
+      "agent-git approve 27 --body ok --body ok2",
+      "agent-git approve 27 --body=plain-text",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "allow", `${c} (t3)`)
+    assert.equal(shell(c, "ask").effect, "allow", `${c} (plain downgrade)`)
+  }
+  // the push lane's --push-option/-o VALUE pattern is the mirrored control
+  for (const c of ["git push -o $(sudo -i) origin feat", "git push --push-option $(x) origin feat"]) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (no downgrade)`)
+  }
+})
+
 test("OWNER-DIRECTIVE 2026-12-14/14b: matrix counts pinned (regression tripwire)", () => {
   const allows = PUSH_MATRIX.filter((r) => r[1] === "allow").length
   const asks = PUSH_MATRIX.filter((r) => r[1] === "ask").length
-  assert.equal(PUSH_MATRIX.length, 99, "matrix row count")
-  assert.equal(allows, 31, "allow rows")
-  assert.equal(asks, 68, "ask rows")
+  assert.equal(PUSH_MATRIX.length, 104, "matrix row count")
+  assert.equal(allows, 32, "allow rows")
+  assert.equal(asks, 72, "ask rows")
 })
 
 test("OWNER-DIRECTIVE 2026-12-14/14b: no laundering — EVERY resource must qualify", () => {

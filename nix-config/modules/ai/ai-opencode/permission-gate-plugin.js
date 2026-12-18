@@ -3554,7 +3554,13 @@ function pushDowngradeEligible(resource) {
         const t = args[i]
         if (HAS_EXPANSION_RE.test(t) || t === "--") return false
         if (t === "--body") {
-          if (args[++i] === undefined) return false
+          // SEPARATED value: the loop-top expansion test only covered the
+          // FLAG token — the consumed value must be tested too (round-2 fix:
+          // `--body "$(sudo -i)"` arrived quoted as ONE token and resolved
+          // fluid, executing the substitution when the allowed command ran).
+          // Same discipline as --push-option/-o in classifyPushArgs.
+          const value = args[++i]
+          if (value === undefined || HAS_EXPANSION_RE.test(value)) return false
           continue
         }
         if (t.startsWith("--body=")) continue
@@ -3942,8 +3948,14 @@ export function classifyCommand(n, vars, depth, cwd) {
         const t = args[i]
         if (HAS_EXPANSION_RE.test(t) || t === "--") return { kind: "ask", name: "agent-git-publish" }
         if (t === "--body") {
+          // SEPARATED value — test the CONSUMED token, not just the flag
+          // (round-2 fix: `--body "$(sudo -i)"` is ONE quoted token, so the
+          // loop-top test never saw the substitution; approving it fluid ran
+          // the substitution when the allowed command executed).
           const value = args[++i]
-          if (value === undefined) return { kind: "ask", name: "agent-git-publish" }
+          if (value === undefined || HAS_EXPANSION_RE.test(value)) {
+            return { kind: "ask", name: "agent-git-publish" }
+          }
           continue
         }
         if (t.startsWith("--body=")) continue
