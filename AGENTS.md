@@ -256,13 +256,14 @@ wins), so under T3 the wildcard outvotes the entire list above, **including the 
 denies**. The config rules above govern PLAIN opencode sessions only. The mode-independent
 enforcement layer is the HM-deployed **`homelab-permission-gate` plugin**
 (`nix-config/modules/ai/ai-opencode/permission-gate.nix`): its `permission.evaluate` hook fires
-after ALL rule layers and escalates — **ASK**: `git push`/`send-pack`/`http-push` (all force
-variants — the plumbing spellings are the same publish lane, round 6 BL1: send-pack REALLY
-PUSHED; round 7: the DASHED BUILTIN twins `git-push`, `/nix/store/…/libexec/git-core/git-push`
-classify identically — ANY `git-*` command word is rewritten to its spaced form, unknown
-dashed names ask fail-closed — and server plumbing `git daemon|receive-pack|upload-pack|
-upload-archive|http-backend|shell` asks in BOTH spellings), `agent-git
-push`/`approve` (any spelling, basename-matched), `git reset` (ANY form — another agent's git
+after ALL rule layers and escalates — **ASK**: `git push` EXCEPT a
+refspec-scoped push to a provably non-default branch (owner directive 2026-12-14: explicit
+refspec whose every destination is a non-default branch → FLUID; bare `git push`, `HEAD`,
+`main`/`master` destinations, force/deletion/tags/`--all`/`--mirror`/`--prune`, unknown flags
+stay ASK; the plumbing spellings `send-pack`/`http-push` stay ASK unconditionally), `agent-git push` (same refspec rule), every
+non-zero-bypass `gh pr merge` shape (bare/`--admin`/`--squash`/`--rebase`/`--auto` — only
+`--merge` with no bypass flag is FLUID, directive 2026-12-14b; `agent-git approve` is FLUID
+likewise), `git reset` (ANY form — another agent's git
 process), `git branch -f/-D`, `git checkout -B` / `git switch -C`, `git update-ref` /
 `symbolic-ref`, `git worktree remove`, git config injection (`-c` is ALLOWLIST-gated: only
 user.name/user.email/commit.gpgsign/gpg.format pass — `alias.*`, include.path, core.fsmonitor,
@@ -495,7 +496,10 @@ git commit --no-verify -m "..."
   `approve <pr>` posts formal PR approvals as a SEPARATE reviewer bot (`rae-hill-bot-reviewer`,
   approval-only PAT in its own vault + SA — author/approver separation of duties). The owner's
   nano lane is untouched and git transport stays SSH. `agent-git commit` is allowlisted;
-  **`agent-git push` and `agent-git approve` stay ask-gated**. Bot-authored commits carry the
+  **`agent-git approve <pr>` is FLUID by owner directive 2026-12-14b** (narrow shape: one
+  numeric PR + optional `--body`); **`agent-git push` follows the same refspec rule as
+  `git push`** (explicit non-default branch → fluid; bare/unprovable/default-branch → ask-gated
+  `agent-git-publish`). Bot-authored commits carry the
   real actor in the `Agent-*` trailers (§7). Runbook + threat model: `docs/agent-git-1password.md`.
 
 ### Shared-repo git safety (multiple agents + worktrees)
@@ -534,9 +538,17 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
   delegated verdict quoted in the merge-commit body); then sync local `main` ff-only. The human
   gates on a publish — REAL inventory (2026-12-11 audit; plain opencode ask-prompts alone were
   overridden under T3 full-access, `docs/permission-gates.md`): **(i)** the
-  **permission-gate plugin** ask card on `git push`/`gh pr merge` (the plugin hook is the
-  enforcement layer that actually emits it under T3); **(ii)** the GitHub **ruleset** on `main`
-  (`required_signatures` + required approval leg — reviewer-bot lane pending, `--admin` interim
+  **permission-gate plugin** ask card on **default-branch** `git push` / every non-zero-bypass
+  merge shape (the plugin hook is the enforcement layer that actually emits it under T3).
+  **Owner directives 2026-12-14 / 2026-12-14b** moved three zero-bypass lanes to FLUID:
+  refspec-scoped pushes to a provably non-default branch, `gh pr merge --merge` (no
+  `--admin`/`--squash`/`--rebase`), and `agent-git approve <pr>` — so the card is no longer the
+  gate on the routine branch-push/zero-bypass-merge path; the **RESERVED-HUMAN** classes
+  (bypass spellings incl. `--admin`, direct `main` pushes, force/delete/tags, bare unprovable
+  pushes, deploys, secrets, self-protect, nix.conf/root routes, systemctl, sudo/sops, webfetch)
+  still card or DENY — `docs/permission-gates.md` §6b; **(ii)** the GitHub **ruleset** on `main`
+  (`required_signatures` + required approval leg — the ENFORCEMENT leg for the zero-bypass merge
+  lane now that its card is fluid; reviewer-bot lane pending, `--admin` interim
   with the delegated verdict quoted, above); **(iii)** the **YubiKey touch** for the SSH git
   transport on cold windows ONLY (`origin` is `git@github.com:…`; `gh config git_protocol`
   is `ssh` since 2026-12-11 — a cold-window `git push` needs the owner's touch on the nano to
