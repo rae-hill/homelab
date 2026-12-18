@@ -4639,6 +4639,29 @@ const PUSH_MATRIX = [
   ["git push origin tag v1", "ask", "tag keyword refspec"],
   ["git push origin refs/tags/v1", "ask", "tag namespace"],
   ["git push origin refs/notes/x", "ask", "other namespace"],
+  // ROUND-3 (reviewer Finding 2, real-git-proven): a bare dst with a
+  // NAMESPACE PREFIX DWIMs to the real ref — `heads/main` IS refs/heads/main
+  // (fast-forwarded main on a fixture remote, as did HEAD:heads/main,
+  // main:heads/main, feat:heads/main). Not a provable plain branch → ask.
+  ["git push origin heads/main", "ask", "DWIM: heads/main IS refs/heads/main"],
+  ["git push origin HEAD:heads/main", "ask", "DWIM dst heads/main"],
+  ["git push origin main:heads/main", "ask", "DWIM dst heads/main (src main)"],
+  ["git push origin feat:heads/main", "ask", "DWIM dst heads/main (src feat)"],
+  ["git push origin tags/v9", "ask", "DWIM dst tags/v9"],
+  ["git push origin HEAD:tags/v9", "ask", "DWIM dst tags/v9"],
+  ["git push origin remotes/origin/x", "ask", "DWIM dst remotes/ namespace"],
+  ["git push origin origin/x", "ask", "DWIM dst origin/ namespace"],
+  // controls: legitimate slash branches stay fluid (prefix-anchored, not
+  // "contains"), incl. names that merely END in a namespace word
+  ["git push origin fix/a/b", "allow", "multi-slash branch control"],
+  ["git push origin refs/heads/feat/x", "allow", "canonical full ref, slash branch"],
+  ["git push origin release/heads", "allow", "ending in 'heads' is not a prefix"],
+  ["git push origin feature/heads-up", "allow", "contains 'heads' is not a prefix"],
+  // REGISTERED BOUNDED RESIDUAL (reviewer Finding 1): a BARE name that
+  // resolves to a local TAG creates that tag on origin — tag-vs-branch is a
+  // local-ref fact the event cannot see. Additive only; force/bulk/explicit
+  // tag forms still ask.
+  ["git push origin v1.0.0", "allow", "bare name → tag creation (registered bound)"],
   ["git push --receive-pack=/tmp/evil origin main", "ask", "exec-flag (would run remote program)"],
   ["git push --signed origin feat", "ask", "unknown-to-parser flag fails closed"],
   ["git push origin feat --mystery", "ask", "unknown flag"],
@@ -4800,9 +4823,9 @@ test("ROUND-2 AUDIT: separated --body VALUE is proof-tested in BOTH sites (no su
 test("OWNER-DIRECTIVE 2026-12-14/14b: matrix counts pinned (regression tripwire)", () => {
   const allows = PUSH_MATRIX.filter((r) => r[1] === "allow").length
   const asks = PUSH_MATRIX.filter((r) => r[1] === "ask").length
-  assert.equal(PUSH_MATRIX.length, 104, "matrix row count")
-  assert.equal(allows, 32, "allow rows")
-  assert.equal(asks, 72, "ask rows")
+  assert.equal(PUSH_MATRIX.length, 117, "matrix row count")
+  assert.equal(allows, 37, "allow rows")
+  assert.equal(asks, 80, "ask rows")
 })
 
 test("OWNER-DIRECTIVE 2026-12-14/14b: no laundering — EVERY resource must qualify", () => {

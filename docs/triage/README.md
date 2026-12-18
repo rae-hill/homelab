@@ -1860,3 +1860,40 @@
   31 allow / 68 ask, plus a laundering pin and a RESERVED-HUMAN pin; full
   suite 141/141. permissions JSON identical (plugin-only change). NO push
   (worker lane).
+- **Round-2/3 fix cycle (2026-12-18) — Controller audit + flash-reviewer
+  verdict on the 2026-12-14 branch.** _Round 2 (Controller audit, review of
+  record after two delegated reviewers zombied):_ ONE blocking hole — the
+  SEPARATED `agent-git approve --body` VALUE skipped the expansion test in
+  BOTH sites, so `agent-git approve 27 --body "$(sudo -i)"` (one quoted
+  token) resolved FLUID and executed the substitution when the allowed
+  command ran (deny-word/arb-exec laundering through an allowed resource,
+  violating "unprovable never auto-allows"). Fixed by testing the CONSUMED
+  value (`--push-option`/`-o` pattern); probe sweep also caught `--body $X`
+  and `` --body `id -u` ``. _Round 3 (flash reviewer, full verdict against
+  head 9304327d4f):_ TWO blocking findings. **(F2, code)** dst
+  namespace-prefix DWIM — real-git-proven that `git push <remote>
+  heads/main` FAST-FORWARDS `refs/heads/main` (likewise `HEAD:heads/main`,
+  `main:heads/main`, `feat:heads/main`), falsifying the "any dst main/master
+  asks" invariant; fixed with a prefix-ANCHORED
+  `/^(?:heads|tags|remotes|origin)\//` rejection so legitimate slash
+  branches (`feat/x`, `fix/a/b`, `release/heads`, `feature/heads-up`) stay
+  fluid. **(F1, docs)** the class table claimed "tag/other-namespace
+  refspecs ask" and §6b listed tags as RESERVED-HUMAN while a BARE name
+  resolving to a local tag creates it on origin — the reviewer blocked on
+  the CONTRADICTION, not the behavior; docs rewritten to the precise
+  REGISTERED BOUNDED RESIDUAL (additive only; zero tag-triggered workflows
+  in this repo — `ci.yml`/`release.yml`/`resume-deploy*.yml` carry no
+  `tags:` triggers; force and all bulk/explicit tag forms still ask; the
+  ruleset does NOT cover `refs/tags/*`, disclosed). **(F3, doc nit)**
+  **Deviation-register correction: the round-1 commit message says "four
+  PRECEDENCE pins re-pointed"; the correct count is FIVE** — the fifth is
+  the `classifyShell("git push -u origin feat/x")` re-point (named in the
+  item-11 amendment). Messages are never rewritten; corrected here.
+  _Reviewer-cleared, untouched:_ the 141→142 suite growth, the 99-row
+  matrix and its pin flips == disclosed list, six fluidity pins unchanged,
+  60+ RESERVED-HUMAN probes still asking/denying, no laundering, real-rc
+  gates, and the round-2 `--body` fix. _Also cleared:_ single-string `&&`
+  compounds (pre-existing registered bound — the deployed splitter delivers
+  separate resources), `--repo` positional semantics, classless compounds.
+  Matrix 104 → 117 rows (37 allow / 80 ask) with the namespace-DWIM family
+  and the registered tag bound pinned; suite 142/142. NO push (worker lane).

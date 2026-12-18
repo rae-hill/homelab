@@ -3455,6 +3455,15 @@ function pushBranchName(raw) {
   if (name.startsWith("refs/heads/")) name = name.slice("refs/heads/".length)
   else if (name.startsWith("refs/")) return false // tags/, remotes/, notes/, …
   if (name === "" || name === "HEAD" || name === "@") return false
+  // NAMESPACE-PREFIX DWIM (round-3 reviewer Finding 2, real-git-proven): git
+  // resolves a bare dst with a namespace prefix to the REAL ref — `git push
+  // <remote> heads/main` fast-forwarded refs/heads/main on a fixture remote
+  // (as did `HEAD:heads/main`, `main:heads/main`, `feat:heads/main`). Such a
+  // dst is NOT a provable plain branch → ask. Anchored on the DESTINATION
+  // name so legitimate slash branches (feat/x, fix/a-b/c) stay fluid; the
+  // `refs/heads/` prefix was already stripped above, so the canonical
+  // spelling never trips this.
+  if (/^(?:heads|tags|remotes|origin)\//.test(name)) return false
   if (name.startsWith("-") || name.startsWith("/") || name.endsWith("/")) return false
   for (const ch of ["*", "?", "[", "\\", "~", "^", "@", "{", " "]) if (name.includes(ch)) return false
   // case-insensitive: a case variant of the default branch is a typo risk
