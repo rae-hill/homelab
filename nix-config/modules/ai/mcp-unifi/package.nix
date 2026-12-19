@@ -58,6 +58,24 @@
 # branch, so NO pkgs-unstable overlay is needed here (ggmcp needed unstable
 # only because its lock resolved cp314).
 #
+# `av` — the ONE wheel NOT taken from the wheelhouse (Protect only).
+# uiprotect imports `av` (PyAV) for its stream layer, and PyPI's av 17.0.1
+# manylinux wheel is an auditwheel-REPAIRED build: bundled ffmpeg/gnutls
+# copies travel in a sibling `av.libs/` directory that only the TOP-LEVEL
+# extension modules can reach, via `$ORIGIN/../av.libs`. The bundled libs
+# themselves carry NO RPATH (verified on the pristine wheel, not a nix
+# artifact), so their own transitive deps must resolve from the system — and
+# the bundle is INCOMPLETE: `libavformat` needs `libz.so.1`, which auditwheel
+# does not bundle (it is on the policy allowlist). At Protect spawn that died
+# with `ImportError: libgnutls-…so: cannot open shared object file` — the
+# first unresolved dep to be reported (network never imports av at all).
+# FIX: `av` is DROPPED from the uv export (`--no-emit-package av`) and taken
+# from nixpkgs-26.05 instead — python3Packages.av is **17.0.1, the exact
+# uv.lock pin**, built against nix ffmpeg/gnutls with ordinary store RPATHs.
+# It enters the closure via buildPythonApplication's `dependencies` →
+# site.addsitedir in the wrapper. The network app is untouched (no
+# exclusions) so its closure stays byte-identical to the verified build.
+#
 # Secrets (runbook: docs/unifi-mcp.md §4). The launchers resolve credentials
 # in this order:
 #
@@ -120,6 +138,13 @@ let
       appPackage,
       appModule,
       wheelsHash,
+      # uv package names to DROP from the locked wheelhouse because a
+      # nix-native build replaces them (see the `av` note in the header).
+      excludePackages ? [ ],
+      # nix-native python deps, added to the wrapper's sys.path via
+      # buildPythonApplication's `dependencies` — empty for the network app so
+      # its closure stays byte-identical to the shipping build.
+      nativeDeps ? [ ],
       description,
     }:
     let
@@ -132,6 +157,12 @@ let
         rev = unifiVersion;
         hash = "sha256-VPHVSPnaoUxA8tuK5JXyCPEy2on/memsVlB1YVV/mdc=";
       };
+
+      # Extra `--no-emit-package <name>` flags. The interpolation sits
+      # INLINE before `--output-file` with a before/after payload that is
+      # exactly empty when `excludePackages` is empty, so an app with no
+      # exclusions (network) keeps a byte-identical uv command.
+      noEmitArgs = lib.concatMapStrings (p: "--no-emit-package ${p} \\\n            ") excludePackages;
 
       # FOD: every locked THIRD-PARTY runtime wheel, exactly as upstream's
       # uv.lock pins it (pip hash-verifies each one against the lock).
@@ -151,7 +182,7 @@ let
           export UV_PYTHON_DOWNLOADS=never
           uv export --frozen --package ${appPackage} --no-dev \
             --no-emit-project --no-emit-workspace \
-            --output-file "$TMPDIR/requirements.txt"
+            ${noEmitArgs}--output-file "$TMPDIR/requirements.txt"
           runHook postBuild
         '';
         installPhase = ''
@@ -187,10 +218,13 @@ let
       };
 
       # Every runtime dependency comes from the locked wheelhouse installed in
-      # preInstall — nixpkgs' pythonPath stays empty and the PyPA `installer`
+      # preInstall — except any `nativeDeps`, which nixpkgs builds against
+      # system libraries (the `av` case) and which enter the closure through
+      # `dependencies` → the wrapper's site.addsitedir call. The install
+      # prefix's pythonPath stays otherwise empty and the PyPA `installer`
       # never consults the wheel METADATA floors: the lock file is the
       # dependency source of truth.
-      dependencies = [ ];
+      dependencies = nativeDeps;
       # nixpkgs' pythonRuntimeDepsCheckHook cross-checks the wheel's
       # Requires-Dist against the (deliberately empty) nixpkgs dependency list
       # and runs BEFORE preInstall's wheelhouse install — the lock file, not
@@ -237,7 +271,7 @@ let
         license = lib.licenses.mit;
         mainProgram = pname;
         # The wheelhouse FOD downloads platform-specific wheels (cp313 +
-        # manylinux for pydantic-core/rpds-py/orjson/av), so the closure is
+        # manylinux for pydantic-core/rpds-py/orjson), so the closure is
         # pinned to the platform pair the FOD ran on — workstation-only.
         platforms = [ "x86_64-linux" ];
       };
@@ -254,6 +288,8 @@ let
       module = "unifi_network_mcp";
       # FOD hash over the locked third-party wheelhouse for this app.
       wheelsHash = "sha256-vY+BV341E9q9VZR6Ckua4ININPtalrq3Kqr9aprKTyU=";
+      # No native replacements: the network closure (and thus this package)
+      # must stay byte-identical to the build verified working end-to-end.
       description = "UniFi Network MCP server (uv.lock-pinned closure)";
     };
     protect = {
@@ -262,7 +298,11 @@ let
       wheelUrl = "https://files.pythonhosted.org/packages/c5/db/c10611c76c6f2dbaf50e077a30c8d9a51908a9b00feb185e81dd2685e418/unifi_protect_mcp-0.19.0-py3-none-any.whl";
       wheelHash = "sha256-S5D8WqwsTNBLNDUuKL4jnqQEa5kqV0DPeUGQTYOdGhU=";
       module = "unifi_protect_mcp";
-      wheelsHash = "sha256-mVR8yhro2gRgFjWn6QBRYSNpVzpxbwot+JyCQFH/12c=";
+      # `av` DROPPED from the wheelhouse — see the `av` note in the module
+      # header. nixpkgs-26.05 python3Packages.av is 17.0.1, the EXACT uv.lock
+      # pin, built against nix ffmpeg/gnutls.
+      useNativeAv = true;
+      wheelsHash = "sha256-ucipOdPPl4cy3JBKSNcLXn+tzME1AMOLut2bapWg1Ec=";
       description = "UniFi Protect MCP server (uv.lock-pinned closure)";
     };
   };
@@ -284,6 +324,8 @@ let
       appPackage = spec.pname;
       appModule = spec.module;
       wheelsHash = spec.wheelsHash;
+      excludePackages = lib.optional (spec.useNativeAv or false) "av";
+      nativeDeps = lib.optional (spec.useNativeAv or false) pkgs.python3Packages.av;
     };
 
   # The launcher the agent actually spawns (opencode `mcp.servers.<name>`).
