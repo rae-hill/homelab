@@ -70,9 +70,11 @@
 #   c. the HM sops-nix default paths (~/.config/sops-nix/secrets/<name>) as a
 #      fallback for manual runs.
 #
-# Console host defaults to https://unifi.plato-splunk.media and stays
-# overridable via UNIFI_<SERVER>_HOST (documented fallback: the gateway
-# address). TLS verification is pinned ON by default
+# Console host defaults to the BARE hostname unifi.plato-splunk.media (NO
+# scheme — the app composes https://{host}:{port} itself and a scheme-prefixed
+# host fails DNS as name_not_resolved) and stays overridable via
+# UNIFI_<SERVER>_HOST (documented fallback: the gateway address, bare).
+# TLS verification is pinned ON by default
 # (UNIFI_<SERVER>_VERIFY_SSL=true, overridable for a lab self-signed console);
 # the owner console presents a Let's Encrypt certificate, so certificate
 # pinning (UNIFI_<SERVER>_SSL_FINGERPRINT) is deliberately NOT used.
@@ -241,7 +243,7 @@ let
       };
     };
 
-# Per-app packaging spec — ONE table drives the flake packages, the two
+  # Per-app packaging spec — ONE table drives the flake packages, the two
   # launchers, and the ShellCheck registry, so a bump is a single edit.
   apps = {
     network = {
@@ -335,7 +337,12 @@ let
 
         # Console target: the owner console by default, overridable (the
         # gateway-address fallback is the documented override — docs/unifi-mcp.md §3).
-        export UNIFI_${prefix}_HOST="''${UNIFI_${prefix}_HOST:-https://unifi.plato-splunk.media}"
+        # BARE hostname, NO scheme: the app composes https://{host}:{port}
+        # itself — a scheme-prefixed host fails DNS as "name_not_resolved"
+        # (it tries to resolve the literal "https" token). Diagnosed live
+        # 2026-12-19: scheme host = name_not_resolved; bare host connects
+        # (UniFi OS proxy auto-detect, LE cert verifies, login OK).
+        export UNIFI_${prefix}_HOST="''${UNIFI_${prefix}_HOST:-unifi.plato-splunk.media}"
         export UNIFI_${prefix}_VERIFY_SSL="''${UNIFI_${prefix}_VERIFY_SSL:-true}"
         export UNIFI_${prefix}_SITE="''${UNIFI_${prefix}_SITE:-default}"
 
@@ -388,8 +395,17 @@ in
   };
 
   # ShellCheck gate coverage (checks/shellcheck.nix builds every entry).
-  flake.lintedShellScripts = map (server: pkgs: mkLauncher {
-    inherit server;
-    pkgs = pkgsFor pkgs.stdenv.hostPlatform.system;
-  }) [ "network" "protect" ];
+  flake.lintedShellScripts =
+    map
+      (
+        server: pkgs:
+        mkLauncher {
+          inherit server;
+          pkgs = pkgsFor pkgs.stdenv.hostPlatform.system;
+        }
+      )
+      [
+        "network"
+        "protect"
+      ];
 }
