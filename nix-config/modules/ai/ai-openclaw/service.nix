@@ -344,7 +344,7 @@
                 // startup). Enforced 3x: tool visibility gates, handler checks, IMAP layer —
                 // see packages/proton-mail-mcp + docs/openclaw-mini-plan.md.
                 PROTON_MCP_OPERATIONS: "read,label",
-                PROTON_MCP_ALLOWED_LABELS: "Declined,Applied,Needs Follow-Up,Job Hunt",
+                PROTON_MCP_ALLOWED_LABELS: "Declined,Applied,Needs Follow-Up,Job Hunt,Violet-Bot,GitHub Thread,Finances,Subscriptions,Calendar Invite,Phishing,Security Alert",
               },
               toolFilter: { include: ["mail_*"] },
             },
