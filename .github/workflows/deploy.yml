@@ -1,0 +1,104 @@
+# Deploy the homelab fleet on merge to main (docs/agentic-cicd-plan.md §8.1,
+# phase 4). POLICY: this file is the crown jewels — whoever edits it on main
+# controls what runs with fleet-root effect (§10.3). Workflow changes are
+# owner-authored or owner-blessed; author-agent PATs have no `workflows`
+# permission (§3.2), so agent PRs cannot touch this path.
+#
+# Auth = option A (Tailscale workload identity federation, §8.5): the runner
+# joins the tailnet as an ephemeral `tag:ci` node; the tailnet ACL grants
+# `tag:ci → deployer@<host>` SSH and the per-host tailscaled `--ssh` server
+# authenticates it. No long-lived secret in GitHub (client ID + audience are
+# public identifiers), no dependency on Kanidm/step-ca — so a broken augustus
+# or cicero can still be deployed back to health, and praeconinus stays
+# deployable during a CA/IDM outage.
+#
+# Build = option (d) (§9): self-hosted runner on the workstation
+# (services.github-runners, `homelab` label) sharing the warm machine-wide
+# /nix/store; morph runs locally and pushes closures over LAN/tailnet.
+# ESCAPE HATCH: if the workstation is down, flip `runs-on` to ubuntu-latest
+# (the cold path still works — nix flakes evaluate fine on GitHub-hosted
+# runners; it is merely slow).
+
+name: Deploy
+
+on:
+  push: # = a PR merged to main; the ONLY routine trigger
+    branches: [main]
+  workflow_dispatch: # owner-only re-run / break-glass
+    inputs:
+      dry_run:
+        description: "Evaluate + activate with `dry-activate` instead of `switch`"
+        type: boolean
+        default: false
+
+# Serialize: NEVER cancel a running deploy (a half-activated fleet is worse
+# than a queued one).
+concurrency:
+  group: deploy-fleet
+  cancel-in-progress: false
+
+# House style (ci.yml precedent): no ambient token permissions.
+permissions: {}
+
+jobs:
+  fleet:
+    name: Fleet (morph)
+    # Self-hosted workstation runner (§9). Escape hatch: ubuntu-latest.
+    runs-on: [self-hosted, homelab]
+    # A cold full-fleet build is 1–3 h on a GitHub-hosted runner; the warm
+    # store makes the normal path minutes. Cap generously, never silently.
+    timeout-minutes: 180
+    permissions:
+      contents: read # actions/checkout
+      id-token: write # Tailscale workload identity federation (OIDC)
+    steps:
+      # Real .git + clean tree: deploy/lib.nix's builtins.getFlake
+      # ("git+file://…") needs BOTH (dirty-tree guard, plan §7.2).
+      - uses: actions/checkout@v4
+
+      # Nix is already present on the self-hosted workstation runner; install
+      # it only on the GitHub-hosted escape path (runs-on flipped to
+      # ubuntu-latest).
+      - name: Install Nix (GitHub-hosted escape path only)
+        if: runner.environment == 'github-hosted'
+        uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Join tailnet (workload identity federation)
+        uses: tailscale/github-action@v4
+        with:
+          # Federated identity: neither value is a secret (§10.1); they live in
+          # Actions secrets for convenience only.
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+          version: latest
+          # Verify connectivity before the deploy step — tailnet propagation
+          # is eventually consistent (§8.5 / action README "Eventual
+          # consistency").
+          ping: aedilis.neko-bicolor.ts.net,augustus.neko-bicolor.ts.net,cicero.neko-bicolor.ts.net,praeconinus.neko-bicolor.ts.net
+
+      - name: Show the deploy target
+        env:
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          echo "commit: ${GITHUB_SHA}"
+          echo "dry-run: ${DRY_RUN}"
+          tailscale status || true
+
+      # The deploy itself. Tag order (dns→idm→ca→app) is encoded in
+      # deploy/lib.nix's network.ordering.tags (shared with the manual path);
+      # morph stops the rollout on the first failed health check.
+      # NO --passwd/--passcmd: morph falls back to `sudo -n`, which the
+      # deployer sudoers rule (§8.3) satisfies on every target.
+      - name: Deploy fleet
+        env:
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          action=switch
+          if [ "${DRY_RUN}" = "true" ]; then action=dry-activate; fi
+          nix develop --command morph deploy deploy/fleet-ci.nix "${action}"

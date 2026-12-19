@@ -56,6 +56,10 @@ in
       nixos.t3code
       nixos.deploy-token-broker
       nixos.deploy-ssh-cert
+      # Self-hosted GitHub Actions runner for the merge-triggered deploy
+      # workflow (docs/agentic-cicd-plan.md §9 option (d), owner decision
+      # 2026-12-19). Label `homelab`; runs as `ghrunner`.
+      nixos.github-runner
 
       nixos.host-nixos-hardware
       nixos.host-nixos-filesystems

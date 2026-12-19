@@ -39,6 +39,9 @@ in
       nixos.system-networking-forwarding
       nixos.system-security-base
       nixos.users-human
+      # CI deploy login + activation sudo + tailnet SSH
+      # (docs/agentic-cicd-plan.md §8.3).
+      nixos.deployer-target
       nixos.caddy
       nixos.homelab-service-oidc-host
       nixos.acme

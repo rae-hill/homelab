@@ -40,6 +40,9 @@ in
       nixos.system-security-base
       nixos.system-security-pcscd
       nixos.users-human
+      # CI deploy login + activation sudo + tailnet SSH
+      # (docs/agentic-cicd-plan.md §8.3).
+      nixos.deployer-target
       nixos.step-ca
       nixos.homelab-service-apphost
       nixos.cicero-observability

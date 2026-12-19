@@ -8,6 +8,217 @@
 >
 > Order matters: phases are dependency-ordered (Kanidm client → step-ca
 > provisioner → workstation broker → first issuance → test host → fleet).
+>
+> **Two paths now exist.** The **CI path** (first section below) is the
+> routine one after phase 4: merge ⇒ deploy. Everything from "Phase 0" onward
+> is the **manual / break-glass path** and stays fully supported — it needs no
+> GitHub or Tailscale control plane and is the recovery lane.
+
+## CI path — deploy on merge (phase 4, docs/agentic-cicd-plan.md §8)
+
+> **Routine path after phase 4:** merging a PR to `main` triggers
+> `.github/workflows/deploy.yml`, which joins the tailnet as an ephemeral
+> `tag:ci` node (Tailscale workload identity federation) and runs
+> `morph deploy deploy/fleet-ci.nix switch` on the self-hosted workstation
+> runner (label `homelab`). No human shell is involved. Everything ABOVE in
+> this runbook is the **break-glass / manual path** — it stays fully working
+> and is the recovery lane when CI cannot run (GitHub/Tailscale outage,
+> workstation down, runner broken).
+
+### What CI does, step by step
+
+1. `actions/checkout@v4` on the self-hosted runner (`nixos-homelab`), giving a
+   real `.git` — `deploy/lib.nix`'s `builtins.getFlake ("git+file://…")`
+   needs it, and a dirty tree is refused by homelab-api's deploy guard.
+2. `tailscale/github-action@v4` with **workload identity federation**
+   (`oauth-client-id` + `audience`, no secret) → ephemeral node tagged
+   `tag:ci`, then `tailscale ping` to all four hosts before proceeding.
+3. `nix develop --command morph deploy deploy/fleet-ci.nix switch`.
+   - Target user `deployer` on aedilis/augustus/cicero/praeconinus.
+   - Target hosts are the **MagicDNS names** (`<host>.neko-bicolor.ts.net`).
+   - Tag order `dns→idm→ca→app` and the "no failed systemd units" health
+     check are shared with the manual path (`deploy/lib.nix`), so a broken
+     host stops the rollout exactly as before.
+   - `--passwd`/`--passcmd` are NOT passed: morph uses `sudo -n`, satisfied by
+     `deployer-sudoers.nix` (activation commands only).
+
+### Owner checklist — one-time bring-up (ordered)
+
+> Each step is owner/admin-console only. Nothing below is an agent action.
+
+**A. Tailscale admin console** (https://login.tailscale.com/admin)
+
+1. **Settings → Tailnet lock**: confirm Tailnet Lock is OFF. If it is ever
+   turned on, this workflow needs pre-signed auth keys and federation stops
+   working (action README "Tailnet Lock") — record the decision before enabling.
+2. **Access controls → Tags**: add `tag:ci`; `tagOwners` = your user
+   (`autogroup:admin` or `jacobalford1995@…`). Keep `tagged-devices` as-is for
+   existing hosts.
+3. **Settings → OAuth clients → Federated identity**: create a federated
+   identity credential:
+   - Issuer: GitHub; Repository: `rae-hill/homelab`; Workflow: `deploy.yml`;
+     Branch: `main` (and allow the `workflow_dispatch` ref if the UI offers it);
+   - Scopes: **`auth_keys` (writable)** — required for node registration;
+   - Copy the **client ID** and the **audience** it shows. Neither is secret.
+4. **Access controls → SSH rules** (the `ssh` block of the policy file). Add,
+   and make sure NOTHING else grants `tag:ci` reach:
+
+   ```jsonc
+   "ssh": [
+     // …existing rules…
+     {
+       "action": "accept",
+       "src":    ["tag:ci"],
+       "dst":    ["tag:aedilis", "tag:augustus", "tag:cicero", "tag:praeconinus"],
+       "users":  ["deployer"]
+     }
+   ]
+   ```
+
+   If your hosts are not individually tagged, use `"dst": ["aedilis","augustus","cicero","praeconinus"]`
+   (node names) instead. **Do not** grant `tag:ci` anything else — no
+   `autogroup:self`, no workstation (`nixos`), no mini, no service ports.
+   A `grant`/`ssh` rule that names `*` as destination would silently widen
+   this; audit the whole file.
+5. **Access controls → Grants**: confirm no rule grants `tag:ci` broader
+   reach than the four deploy targets (the SSH rule above is the only
+   intended path).
+
+**B. GitHub Actions repository settings** (Settings → Actions)
+
+1. **General → Runner groups / Self-hosted runners**: the runner appears after
+   the workstation deploy (step C). No click needed to _create_ it — the
+   module registers it — but if "Require approval for first-time
+   contributors" or runner-group restrictions exist, allow the default group.
+2. **Secrets → Actions**: add
+   - `TS_OAUTH_CLIENT_ID` — the federated identity client ID from A.3;
+   - `TS_AUDIENCE` — the audience from A.3.
+     Both are non-secret identifiers; storing them as secrets is only for
+     convenience (plan §10.1). _(If you ever fall back to an OAuth client
+     secret instead of federation, add `TS_OAUTH_SECRET` and change the
+     workflow's `audience:` to `oauth-secret:` — a deviation from option A,
+     prefer federation.)_
+3. **General → Workflow permissions**: leave at "Read repository contents"
+   (the workflow's top-level `permissions: {}` + per-job block already scope
+   it; this setting is a backstop).
+4. Optional: **Environments → `fleet`** with a required reviewer, if you want
+   a manual click before every deploy (the workflow does not currently
+   reference the environment; adding it is a one-line change — see the
+   §13 Q10 note).
+
+**C. Runner registration token (sops-provisioned — owner only)**
+
+The runner module (`nix-config/modules/ai/ai-github-runner/github-runner.nix`)
+reads `/run/secrets/github-runner-token`. It must contain a **fine-grained
+PAT** (`github_pat_…`, "Read and write" on _Repository self-hosted runners_,
+repo `rae-hill/homelab`), **not** a 1-hour registration token: ephemeral mode
+re-registers after every job and a registration token dies in an hour.
+
+Verified 2026-12-19: the agent's stored `gh` OAuth token (`gho_…`, scopes
+`gist`, `read:org`, `repo`) **can** mint a registration token —
+`gh api -X POST repos/rae-hill/homelab/actions/runners/registration-token`
+succeeded — but that token is 1-hour-lived and is therefore **not** what the
+module should consume. The PAT cannot be minted by an agent (it needs
+**Settings → Developer settings → Fine-grained tokens** on the owner account);
+the owner creates it:
+
+1. GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate
+   new token. Repository access: only `rae-hill/homelab`. Permissions →
+   Repository permissions → **Self-hosted runners: Read and write**. Expiry:
+   90 days (calendar-rotate).
+2. Store it in sops (owner, `sops` is agent-denied):
+   `nix-config/system-configs/nixos/secrets/github-runner.yaml`, key
+   `github_runner_token`. Then declare it in
+   `nix-config/system-configs/nixos/deploy.nix` following the existing
+   `pathExists`-gated pattern (the file documents the exact snippet):
+
+   ```nix
+   sops.secrets.github_runner_token = {
+     sopsFile = ./secrets/github-runner.yaml;
+     owner = "root";
+     mode = "0400";
+     path = "/run/secrets/github-runner-token";
+   };
+   ```
+
+3. `deploy nixos` (workstation) — or let step D's fleet rollout include it.
+   The runner unit is `ConditionPathExists`-gated, so it stays inactive (not
+   crash-looping) until the secret exists.
+4. Verify: `systemctl status github-runner-homelab`; Settings → Actions →
+   Runners shows `nixos-homelab` with labels `self-hosted, Linux, X64, homelab`.
+   _(Rotating the PAT: regenerate, `sops` edit, re-run the runner module's
+   activation — the module re-registers when the token file content changes.)_
+
+**D. Final manual deploy window** (before the first CI deploy)
+
+Deploy the phase-4 Nix changes with the **manual path** (this runbook above),
+in this order — it is the same dependency order CI will use:
+
+```sh
+deploy aedilis        # dns — deployer user, sudoers, --ssh
+deploy augustus       # idm
+deploy cicero         # ca
+deploy praeconinus    # app (aarch64; substituteOnDestination still on)
+deploy nixos          # workstation — installs the runner module (needs C done)
+deploy mini           # darwin — manual until phase 5 (§8.4)
+```
+
+Then verify the CI ingress by hand **before** trusting the workflow:
+
+```sh
+# from a workstation shell that is NOT in the tailnet ACL as tag:ci this only
+# proves the host side; the real proof is the first workflow run's ping step.
+tailscale status | grep -E 'aedilis|augustus|cicero|praeconinus'
+```
+
+**E. First supervised CI deploy**
+
+1. Merge the phase-4 PR. Do NOT walk away.
+2. Watch Actions → `Deploy`. Expected: runner picks it up (`nixos-homelab`),
+   tailnet join, `tailscale ping` all four hosts, then morph.
+3. **First run recommendation:** use **Run workflow** (`workflow_dispatch`)
+   with `dry_run: true` on `main` _before_ relying on the push trigger — it
+   evaluates, builds and pushes nothing that activates (morph `dry-activate`)
+   and surfaces auth/ACL/build problems without touching production. Then run
+   it again with `dry_run: false`.
+4. Watch **three consecutive merge-triggered deploys** before calling the path
+   routine (plan §12 phase 4).
+
+### Verifying a CI deploy landed
+
+```sh
+gh run list --workflow=deploy.yml --limit 5
+gh run view <id> --log          # per-host activation lines + health checks
+# per-host confirmation (manual path shell, cert auth):
+ssh deployer@aedilis.neko-bicolor.ts.net 'readlink /run/current-system'
+# compare against the workflow commit
+```
+
+### Rollback on the CI path
+
+- **Revert-commit:** revert the offending merge on `main` → open a PR → merge
+  → CI redeploys the previous configuration. This is the normal lane; the
+  workflow serializes so the revert deploy cannot race a broken one.
+- **Per-host generation rollback** is unchanged from the manual path:
+  `ssh <host> sudo nixos-rebuild switch --rollback` (owner/Controller; CI
+  never runs it).
+- **CI credentials must be revoked, not rotated blindly**, if the workflow or
+  runner is suspected: Tailscale console → delete the federated identity
+  (kills all future `tag:ci` joins); Actions → delete the runner; rotate the
+  PAT. Those three are independent, so revoke in that order.
+- **Workstation runner down** → the workflow queues; deploy manually with the
+  path above, or flip `runs-on` to `ubuntu-latest` (cold build, 1–3 h).
+
+### Known limitations of the CI path (by design, phase 4)
+
+- **mini is NOT deployed by CI** (phase 5). After a merge, run `deploy mini`
+  manually — it pulls `origin/main`, so ordering is already safe.
+- **The workstation (`nixos`) and home-manager configs are NOT deployed by
+  CI** (owner requirement, `deploy/fleet-ci.nix` drops the entry). The runner
+  itself only takes effect after a manual `deploy nixos`.
+- **No `--reboot`**: kernel/boot changes activate but do not reboot. Schedule
+  reboots manually if a change needs one.
+- **One runner = one deploy at a time** (concurrency group + single runner).
 
 ## Phase 0 — Prerequisites
 
@@ -157,6 +368,8 @@ If ssh auth fails: check cert validity (`step ssh inspect`), group membership
 points at the step-ca SSH user CA (`certs/ssh_user_ca_key.pub`). mini's
 macOS sshd config is NOT nix-managed — verify its `TrustedUserCAKeys` once
 before the first mini deploy (plan §11.6).
+
+A queued deploy waits for the running one; nothing is cancelled.
 
 ## Phase 7 — Fleet rollout
 

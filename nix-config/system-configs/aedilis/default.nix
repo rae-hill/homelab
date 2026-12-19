@@ -36,6 +36,9 @@ in
       nixos.system-networking-dns-host
       nixos.system-security-base
       nixos.users-human
+      # CI deploy login + activation sudo + tailnet SSH
+      # (docs/agentic-cicd-plan.md §8.3).
+      nixos.deployer-target
       nixos.homelab-service-dns-host
       nixos.technitium-aedilis
       nixos.failure-notifs
