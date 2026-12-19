@@ -216,16 +216,48 @@ Three independent fences therefore apply to any write attempt: the server's read
 4. Update the `repos/reference-repos.json` pin (`reference-repos update unifi-mcp <sha>`,
    full 40-char sha) and this doc's rev line.
 
+### 8.1 The one wheel not taken from the lock — `av` (Protect only)
+
+`uiprotect` imports **`av`** (PyAV) for its stream layer. PyPI's `av` 17.0.1 manylinux
+wheel is an **auditwheel-repaired** build: bundled ffmpeg/gnutls copies travel in a sibling
+`av.libs/` directory that only the **top-level** extension modules can reach, via
+`$ORIGIN/../av.libs`. The bundled libraries themselves carry **no RPATH** (verified on the
+pristine wheel — this is not a nix fixup artifact), so their own transitive deps must come
+from the system, and the bundle is **incomplete**: `libavformat` needs `libz.so.1`, which
+auditwheel does not bundle (it is on the manylinux policy allowlist). At Protect spawn that
+surfaced as `ImportError: libgnutls-…so: cannot open shared object file` — the first
+unresolved dep the loader reported (2026-12-19). Network never imports `av`, so it was
+unaffected.
+
+**Fix:** drop `av` from the uv export (`--no-emit-package av`) and take it from
+nixpkgs-26.05 — `python3Packages.av` is **17.0.1, the exact `uv.lock` pin**, built against
+nix ffmpeg/gnutls with ordinary store RPATHs. It enters the closure through
+`buildPythonApplication`'s `dependencies` → `site.addsitedir` in the wrapper. (A
+`postFixup` RPATH repair on the wheelhouse copy was the alternative, but the wheel is
+unusable regardless of RPATH because `libz.so.1` is absent from the bundle — the nix-native
+build is strictly better and version-exact.)
+
+When bumping upstream, check whether the new lock moves `av`: if nixpkgs carries the new
+version, bump the nix input side by re-running the fakeHash flow on the protect
+`wheelsHash` (the export no longer contains `av`). If nixpkgs lags, the fallback is
+`wheelsHash` over an `av`-inclusive export plus a `postFixup` that restores the RPATH —
+but prefer the nix-native build.
+
+**Verified 2026-12-19:** protect launcher boots with no ImportError; `[protect-cm]
+Connected to UniFi Protect` + `Global Protect connection initialized successfully` against
+the live console with the provisioned read-only credentials (65 tools, lazy).
+
 ## 9. Failure modes
 
-| Symptom                                                              | Cause                              | Fix                                                                                   |
-| -------------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------- |
-| Launcher exits: "no UniFi network username available"                | No sops secret, no `_FILE`, no env | Complete §4.2, or set `UNIFI_NETWORK_USERNAME(_FILE)`.                                |
-| Server starts, every call errors with a connection error             | Console unreachable / bad DNS      | Point `UNIFI_NETWORK_HOST` at the gateway address (§3).                               |
-| TLS verification error                                               | Console certificate not trusted    | Confirm the Let's Encrypt cert; only in a lab flip `UNIFI_<SERVER>_VERIFY_SSL=false`. |
-| `protect_alarm_*` returns 403                                        | Alarm Manager v2 needs SuperAdmin  | Expected — §5. Do not widen the account for the current workflow.                     |
-| Tool not in the agent's list                                         | Lazy registration                  | Call `unifi_tool_index` / `protect_tool_index`, then `*_load_tools`.                  |
-| A write attempt is refused with a `UNIFI_<SERVER>_READ_ONLY` message | Layer 1 working as designed        | Nothing to fix — this is the fence.                                                   |
+| Symptom                                                                        | Cause                                                                                       | Fix                                                                                            |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Launcher exits: "no UniFi network username available"                          | No sops secret, no `_FILE`, no env                                                          | Complete §4.2, or set `UNIFI_NETWORK_USERNAME(_FILE)`.                                         |
+| Server starts, every call errors with a connection error                       | Console unreachable / bad DNS                                                               | Point `UNIFI_NETWORK_HOST` at the gateway address (§3).                                        |
+| TLS verification error                                                         | Console certificate not trusted                                                             | Confirm the Let's Encrypt cert; only in a lab flip `UNIFI_<SERVER>_VERIFY_SSL=false`.          |
+| `protect_alarm_*` returns 403                                                  | Alarm Manager v2 needs SuperAdmin                                                           | Expected — §5. Do not widen the account for the current workflow.                              |
+| Tool not in the agent's list                                                   | Lazy registration                                                                           | Call `unifi_tool_index` / `protect_tool_index`, then `*_load_tools`.                           |
+| A write attempt is refused with a `UNIFI_<SERVER>_READ_ONLY` message           | Layer 1 working as designed                                                                 | Nothing to fix — this is the fence.                                                            |
+| Protect: `ImportError: libgnutls-…so: cannot open shared object file` at spawn | Fixed 2026-12-19 — see §8. The PyPI `av` wheel's bundled `av.libs` is incomplete under nix. | Rebuild from `fix/unifi-protect-av`; `av` now comes from nixpkgs (17.0.1, the exact lock pin). |
 
 ## 10. Rejected alternatives
 
@@ -236,7 +268,8 @@ Three independent fences therefore apply to any write attempt: the server's read
   adds a socket/port surface for zero benefit.
 - **nixpkgs python-modules composition** — the locked closure is ahead of nixpkgs-26.05
   (mcp 2.2.0 vs 1.26.0, aiounifi 95 vs 90, uiprotect 16.16.1 vs 10.4.1); would mean
-  maintaining forks.
+  maintaining forks. The lone exception is **`av`**, which nixpkgs happens to carry at the
+  exact lock pin (17.0.1) and which is unusable from PyPI under nix — see §8.1.
 - **Packaging sitemanager/access/drive/innerspace/api too** — sitemanager reaches
   `api.ui.com`; the homelab needs neither it nor the others.
 - **SuperAdmin console account** — unnecessary privilege for a read-only diagnosis server.
