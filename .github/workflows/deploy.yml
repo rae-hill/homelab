@@ -5,9 +5,17 @@
 # permission (§3.2), so agent PRs cannot touch this path.
 #
 # Auth = option A (Tailscale workload identity federation, §8.5): the runner
-# joins the tailnet as an ephemeral `tag:ci` node; the tailnet ACL grants
-# `tag:ci → deployer@<host>` SSH and the per-host tailscaled `--ssh` server
-# authenticates it. No long-lived secret in GitHub (client ID + audience are
+# joins the tailnet as an ephemeral `tag:client-deploy` node. TWO tailnet
+# policy legs are required for a deploy to work (runbook step A):
+#   1. an `ssh` rule `tag:client-deploy → tag:server-deploy` users [deployer]
+#      — authenticates the login;
+#   2. a network grant for the same src/dst on port 22 — carries the packets.
+#      The policy is grants-only and default-deny, so with the ssh rule alone
+#      `tailscale ping` still succeeds and then ssh hangs or is refused.
+# The tag names here MUST match the tags selected on the federated identity
+# credential in the Tailscale admin console; `--advertise-tags` is rejected
+# otherwise ("requested tags [...] are invalid or not permitted").
+# No long-lived secret in GitHub (client ID + audience are
 # public identifiers), no dependency on Kanidm/step-ca — so a broken augustus
 # or cicero can still be deployed back to health, and praeconinus stays
 # deployable during a CA/IDM outage.
@@ -87,7 +95,7 @@ jobs:
           sock="${RUNNER_TEMP}/tailscaled.sock"
           echo "TS_SOCKET=${sock}" >> "${GITHUB_ENV}"
 
-          # Per-run OIDC token -> ephemeral tag:ci node (no stored secret).
+          # Per-run OIDC token -> ephemeral tag:client-deploy node (no stored secret).
           id_token="$(curl -sSf \
             -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${TS_AUDIENCE}" | jq -r '.value')"
@@ -98,12 +106,15 @@ jobs:
 
           # Userspace networking: no /dev/net/tun, no capabilities, no root.
           # State in memory: the node is ephemeral by construction.
+          # NO --accept-routes: the targets are reached by MagicDNS name over
+          # the tailnet (through `tailscale nc` below), so subnet routes are
+          # not needed — accepting them would widen this node into any LAN
+          # subnet a peer advertises, for no benefit (least privilege).
           tailscaled --tun=userspace-networking --state=mem: \
             --socket="${sock}" --no-logs-no-support &
           tailscale --socket="${sock}" up \
-            --advertise-tags=tag:ci \
+            --advertise-tags=tag:client-deploy \
             --hostname="gh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            --accept-routes \
             --client-id="${TS_CLIENT_ID}?preauthorized=true&ephemeral=true" \
             --id-token="${id_token}" \
             --timeout=2m
@@ -125,7 +136,7 @@ jobs:
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           audience: ${{ secrets.TS_AUDIENCE }}
-          tags: tag:ci
+          tags: tag:client-deploy
           version: latest
 
       # Verify connectivity before the deploy step — tailnet propagation is

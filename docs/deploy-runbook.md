@@ -18,7 +18,7 @@
 
 > **Routine path after phase 4:** merging a PR to `main` triggers
 > `.github/workflows/deploy.yml`, which joins the tailnet as an ephemeral
-> `tag:ci` node (Tailscale workload identity federation) and runs
+> `tag:client-deploy` node (Tailscale workload identity federation) and runs
 > `morph deploy deploy/fleet-ci.nix switch` on the self-hosted workstation
 > runner (label `homelab`). No human shell is involved. Everything ABOVE in
 > this runbook is the **break-glass / manual path** — it stays fully working
@@ -31,7 +31,7 @@
    real `.git` — `deploy/lib.nix`'s `builtins.getFlake ("git+file://…")`
    needs it, and a dirty tree is refused by homelab-api's deploy guard.
 2. **Tailnet join** with **workload identity federation** (`oauth-client-id` +
-   `audience`, no secret) → ephemeral node tagged `tag:ci`. On the
+   `audience`, no secret) → ephemeral node tagged `tag:client-deploy`. On the
    self-hosted runner the workflow does this inline with a **root-free
    userspace `tailscaled`** (`--tun=userspace-networking`: no TUN device, no
    capabilities, no sudo); `ssh`/`scp` reach the tailnet through
@@ -56,9 +56,19 @@
 1. **Settings → Tailnet lock**: confirm Tailnet Lock is OFF. If it is ever
    turned on, this workflow needs pre-signed auth keys and federation stops
    working (action README "Tailnet Lock") — record the decision before enabling.
-2. **Access controls → Tags**: add `tag:ci`; `tagOwners` = your user
-   (`autogroup:admin` or `jacobalford1995@…`). Keep `tagged-devices` as-is for
-   existing hosts.
+2. **Access controls → Tags**: TWO tags, matching the live tailnet policy
+   (owner-configured 2026-12-19): `tag:client-deploy` identifies the ephemeral
+   CI node, `tag:server-deploy` identifies the deploy targets. `tagOwners` for
+   both = your user (`jacobalford1995@gmail.com`). Keep the existing
+   `tag:client-*`/`tag:server-*` pairs for other services as-is.
+   **Apply `tag:server-deploy` to exactly aedilis, augustus, cicero and
+   praeconinus** (Machines → ⋯ → Edit tags) and to NOTHING else — not `nixos`
+   (it runs the runner and must never be a target of its own CI) and not
+   `mini` (manual until phase 5).
+   CAVEAT: if one of those four is currently UNTAGGED (user-owned), adding a
+   tag moves its ownership to the tag and `autogroup:self` rules stop matching
+   it (screen-sharing, steam remote play, the `autogroup:self` dst in your own
+   ssh rule). Confirm each already carries a tag before adding this one.
 3. **Settings → OAuth clients → Federated identity**: create a federated
    identity credential:
    - Issuer: GitHub; Repository: `rae-hill/homelab`; Workflow: `deploy.yml`;
@@ -66,36 +76,70 @@
    - Scopes: **`auth_keys` (writable)** — required for node registration;
    - Copy the **client ID** and the **audience** it shows. Neither is secret.
 4. **Access controls → SSH rules** (the `ssh` block of the policy file). Add,
-   and make sure NOTHING else grants `tag:ci` reach:
+   and make sure NOTHING else grants `tag:client-deploy` reach:
 
    ```jsonc
    "ssh": [
      // …existing rules…
      {
        "action": "accept",
-       "src":    ["tag:ci"],
-       "dst":    ["tag:aedilis", "tag:augustus", "tag:cicero", "tag:praeconinus"],
+       "src":    ["tag:client-deploy"],
+       "dst":    ["tag:server-deploy"],
        "users":  ["deployer"]
      }
    ]
    ```
 
-   If your hosts are not individually tagged, use `"dst": ["aedilis","augustus","cicero","praeconinus"]`
-   (node names) instead. **Do not** grant `tag:ci` anything else — no
-   `autogroup:self`, no workstation (`nixos`), no mini, no service ports.
-   A `grant`/`ssh` rule that names `*` as destination would silently widen
-   this; audit the whole file.
-   **Also confirm or deny the tailnet DEFAULT `autogroup:self → *` SSH rule.**
-   `--ssh` is newly enabled on aedilis/augustus/cicero by this change, so
-   until you narrow it, Tailscale's built-in default policy lets ANY
-   same-tailnet user reach those hosts' sshd as ANY non-root local user
-   (including `deployer`). Decide explicitly: delete/deny that rule, or
-   restrict its `users` list. This does not grant `deployer`'s sudoers
-   commands to a human — those are host-local and scoped to `deployer`'s
-   own session — but it does widen who may log in at all.
-5. **Access controls → Grants**: confirm no rule grants `tag:ci` broader
-   reach than the four deploy targets (the SSH rule above is the only
-   intended path).
+   That is the rule exactly as it is live in the tailnet policy
+   (2026-12-19). **Do not** grant `tag:client-deploy` anything else — no
+   `autogroup:self`, no workstation (`nixos`), no `mini`, no service ports.
+   A rule naming `*` as destination would silently widen this; audit the
+   whole file. Two properties verified against Tailscale's docs, both of
+   which make this narrower than it first looks:
+   - An `ssh` block in the policy **replaces** the built-in default
+     (`autogroup:member → autogroup:self` as `autogroup:nonroot, root`, check
+     mode) — "modifying the access control policy for SSH overrides this
+     default configuration". So there is no blanket non-root self-access, and
+     the CI node is a TAGGED node (not user-owned), so it is in nobody's
+     `autogroup:self` either.
+   - SSH rules are a **queue, not a union**: the destination checks rules in
+     order and stops at the first one matching BOTH the source device and the
+     requested login. `deployer` appears in no human-src rule, so a human
+     cannot log in as `deployer` even on a host carrying both
+     `tag:server-ssh` and `tag:server-deploy`.
+5. **Access controls → Grants — REQUIRED, not optional.** An `ssh` rule
+   authenticates the login; it does not carry the packets. Tailscale's docs
+   are explicit that a Tailscale SSH connection needs BOTH a network rule for
+   port 22 AND the ssh rule ("A Tailscale SSH connection also needs network
+   access to port `22` from a grant"). This tailnet policy is grants-only (no
+   legacy `acls` section) and default-deny, so the deploy path needs:
+
+   ```jsonc
+   // CI deploy path: port 22 to the deploy targets, and nothing else.
+   {
+     "src": ["tag:client-deploy"],
+     "dst": ["tag:server-deploy"],
+     "ip":  ["22"],
+   },
+   ```
+
+   This mirrors the existing "Permit Jacob SSH" grant. **Symptom when it is
+   missing:** the workflow's `tailscale ping` step SUCCEEDS for all four hosts
+   (disco pings are path discovery, not user traffic — they prove nothing
+   about port 22) and then ssh fails with a timeout or refused connection. Do
+   not read a green ping step as proof of the grant.
+6. **Access controls → policy `tests`** (recommended: free, validated when
+   you save, and pins the blast radius against future policy edits). If the
+   console rejects a tag as a test `src`, drop this block — it is a
+   regression net, not a requirement:
+
+   ```jsonc
+   {
+     "src":    "tag:client-deploy",
+     "accept": ["aedilis:22", "augustus:22", "cicero:22", "praeconinus:22"],
+     "deny":   ["nixos:22", "mini:22", "mbp:22", "ipad:22", "augustus:443"],
+   },
+   ```
 
 **B. GitHub Actions repository settings** (Settings → Actions)
 
@@ -179,7 +223,7 @@ deploy mini           # darwin — manual until phase 5 (§8.4)
 Then verify the CI ingress by hand **before** trusting the workflow:
 
 ```sh
-# from a workstation shell that is NOT in the tailnet ACL as tag:ci this only
+# from a workstation shell that is NOT in the tailnet ACL as tag:client-deploy this only
 # proves the host side; the real proof is the first workflow run's ping step.
 tailscale status | grep -E 'aedilis|augustus|cicero|praeconinus'
 ```
@@ -217,7 +261,7 @@ ssh deployer@aedilis.neko-bicolor.ts.net 'readlink /run/current-system'
   never runs it).
 - **CI credentials must be revoked, not rotated blindly**, if the workflow or
   runner is suspected: Tailscale console → delete the federated identity
-  (kills all future `tag:ci` joins); Actions → delete the runner; rotate the
+  (kills all future `tag:client-deploy` joins); Actions → delete the runner; rotate the
   PAT. Those three are independent, so revoke in that order.
 - **Workstation runner down** → the workflow queues; deploy manually with the
   path above, or flip `runs-on` to `ubuntu-latest` (cold build, 1–3 h).
