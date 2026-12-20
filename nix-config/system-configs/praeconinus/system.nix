@@ -16,11 +16,14 @@
 
       # Praeconinus is network-isolated from step-ca, so management access is
       # Tailscale SSH (tailnet identity + tailnet SSH policy) instead of
-      # step-ca user certificates. `tailscale set --ssh` is runtime state that
-      # every deploy used to reset — declare it so the module's tailscaled-set
-      # oneshot re-applies it on each activation (nixpkgs 26.05 tailscale.nix
-      # extraSetFlags). Owner practice confirmed 2026-12-08.
-      services.tailscale.extraSetFlags = [ "--ssh" ];
+      # step-ca user certificates. The `--ssh` flag is declared in the shared
+      # nixos.deployer-target module (system-configs/praeconinus/default.nix),
+      # which every CI deploy host imports — `services.tailscale.extraSetFlags`
+      # is list-valued and CONCATENATES (system-networking.nix comment), so a
+      # second declaration here would emit `--ssh --ssh`. `tailscale set --ssh`
+      # is runtime state the module's tailscaled-set oneshot re-applies on each
+      # activation (nixpkgs 26.05 tailscale.nix extraSetFlags).
+      # Owner practice confirmed 2026-12-08.
 
       # Systemd failure notifications, direct to Pushover (failure-notifs
       # module). Attach the shared/host-level services this host runs: caddy

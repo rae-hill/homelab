@@ -1,0 +1,173 @@
+# Deploy the homelab fleet on merge to main (docs/agentic-cicd-plan.md §8.1,
+# phase 4). POLICY: this file is the crown jewels — whoever edits it on main
+# controls what runs with fleet-root effect (§10.3). Workflow changes are
+# owner-authored or owner-blessed; author-agent PATs have no `workflows`
+# permission (§3.2), so agent PRs cannot touch this path.
+#
+# Auth = option A (Tailscale workload identity federation, §8.5): the runner
+# joins the tailnet as an ephemeral `tag:ci` node; the tailnet ACL grants
+# `tag:ci → deployer@<host>` SSH and the per-host tailscaled `--ssh` server
+# authenticates it. No long-lived secret in GitHub (client ID + audience are
+# public identifiers), no dependency on Kanidm/step-ca — so a broken augustus
+# or cicero can still be deployed back to health, and praeconinus stays
+# deployable during a CA/IDM outage.
+#
+# Build = option (d) (§9): self-hosted runner on the workstation
+# (services.github-runners, `homelab` label) sharing the warm machine-wide
+# /nix/store; morph runs locally and pushes closures over LAN/tailnet.
+# ESCAPE HATCH: if the workstation is down, flip `runs-on` to ubuntu-latest
+# (the cold path still works — nix flakes evaluate fine on GitHub-hosted
+# runners; it is merely slow).
+#
+# NO SUDO ON THE SELF-HOSTED PATH (§17.2 D4): tailscale/github-action's Linux
+# install is `sudo cp` of its own downloaded payload into /usr/local/bin
+# followed by `sudo -E` execution of those paths — a root route for
+# merged-main code. The self-hosted path instead starts a USERSPACE tailscaled
+# (`--tun=userspace-networking`, no TUN device, no capabilities, no root) and
+# reaches the tailnet through `tailscale nc` as an ssh ProxyCommand. The
+# GitHub-hosted escape path may use the action: those VMs are disposable and
+# already grant the runner passwordless sudo, so no privilege boundary moves.
+
+name: Deploy
+
+on:
+  push: # = a PR merged to main; the ONLY routine trigger
+    branches: [main]
+  workflow_dispatch: # owner-only re-run / break-glass
+    inputs:
+      dry_run:
+        description: "Evaluate + activate with `dry-activate` instead of `switch`"
+        type: boolean
+        default: false
+
+# Serialize: NEVER cancel a running deploy (a half-activated fleet is worse
+# than a queued one).
+concurrency:
+  group: deploy-fleet
+  cancel-in-progress: false
+
+# House style (ci.yml precedent): no ambient token permissions.
+permissions: {}
+
+jobs:
+  fleet:
+    name: Fleet (morph)
+    # Self-hosted workstation runner (§9). Escape hatch: ubuntu-latest.
+    runs-on: [self-hosted, homelab]
+    # A cold full-fleet build is 1–3 h on a GitHub-hosted runner; the warm
+    # store makes the normal path minutes. Cap generously, never silently.
+    timeout-minutes: 180
+    permissions:
+      contents: read # actions/checkout
+      id-token: write # Tailscale workload identity federation (OIDC)
+    steps:
+      # Real .git + clean tree: deploy/lib.nix's builtins.getFlake
+      # ("git+file://…") needs BOTH (dirty-tree guard, plan §7.2).
+      - uses: actions/checkout@v4
+
+      # Nix is already present on the self-hosted workstation runner; install
+      # it only on the GitHub-hosted escape path (runs-on flipped to
+      # ubuntu-latest).
+      - name: Install Nix (GitHub-hosted escape path only)
+        if: runner.environment == 'github-hosted'
+        uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      # Root-free tailnet join: userspace tailscaled + OIDC federation. Needs
+      # no TUN device, no CAP_NET_ADMIN and no sudo (see the header).
+      - name: Join tailnet (self-hosted, root-free userspace tailscaled)
+        if: runner.environment != 'github-hosted'
+        env:
+          TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+        run: |
+          set -euo pipefail
+          sock="${RUNNER_TEMP}/tailscaled.sock"
+          echo "TS_SOCKET=${sock}" >> "${GITHUB_ENV}"
+
+          # Per-run OIDC token -> ephemeral tag:ci node (no stored secret).
+          id_token="$(curl -sSf \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${TS_AUDIENCE}" | jq -r '.value')"
+          if [ -z "${id_token}" ] || [ "${id_token}" = "null" ]; then
+            echo "::error::could not obtain a GitHub OIDC token for the tailnet audience"
+            exit 1
+          fi
+
+          # Userspace networking: no /dev/net/tun, no capabilities, no root.
+          # State in memory: the node is ephemeral by construction.
+          tailscaled --tun=userspace-networking --state=mem: \
+            --socket="${sock}" --no-logs-no-support &
+          tailscale --socket="${sock}" up \
+            --advertise-tags=tag:ci \
+            --hostname="gh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --accept-routes \
+            --client-id="${TS_CLIENT_ID}?preauthorized=true&ephemeral=true" \
+            --id-token="${id_token}" \
+            --timeout=2m
+
+          # ssh/scp and nix-copy-closure reach the tailnet through
+          # `tailscale nc` (morph reads SSH_CONFIG_FILE; it forwards the same
+          # -F to NIX_SSHOPTS for nix-copy-closure).
+          cfg="${RUNNER_TEMP}/tailnet_ssh_config"
+          printf 'Host *.neko-bicolor.ts.net\n  ProxyCommand tailscale --socket=%s nc %%h %%p\n' \
+            "${sock}" > "${cfg}"
+          echo "SSH_CONFIG_FILE=${cfg}" >> "${GITHUB_ENV}"
+
+      # GitHub-hosted escape path only. The action's `sudo` is acceptable
+      # HERE (and nowhere else): the VM is disposable and the runner user
+      # already has passwordless sudo, so no privilege boundary moves.
+      - name: Join tailnet (GitHub-hosted escape path)
+        if: runner.environment == 'github-hosted'
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+          version: latest
+
+      # Verify connectivity before the deploy step — tailnet propagation is
+      # eventually consistent (§8.5 / action README "Eventual consistency").
+      - name: Verify tailnet reachability
+        run: |
+          set -euo pipefail
+          ts() { if [ -n "${TS_SOCKET:-}" ]; then tailscale --socket="${TS_SOCKET}" "$@"; else tailscale "$@"; fi; }
+          for host in aedilis augustus cicero praeconinus; do
+            ts ping -c 1 "${host}.neko-bicolor.ts.net"
+          done
+
+      - name: Show the deploy target
+        env:
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          echo "commit: ${GITHUB_SHA}"
+          echo "dry-run: ${DRY_RUN}"
+          if [ -n "${TS_SOCKET:-}" ]; then
+            tailscale --socket="${TS_SOCKET}" status || true
+          else
+            tailscale status || true
+          fi
+
+      # The deploy itself. Tag order (dns→idm→ca→app) is encoded in
+      # deploy/lib.nix's network.ordering.tags (shared with the manual path);
+      # morph stops the rollout on the first failed health check.
+      # NO --passwd/--passcmd: morph falls back to `sudo -n`, which the
+      # deployer sudoers rule (§8.3) satisfies on every target.
+      # SSH_SKIP_HOST_KEY_CHECK: the transport is already authenticated
+      # end-to-end by WireGuard node keys + the tailnet ACL, and the Tailscale
+      # SSH host keys are self-generated artifacts (not CA-backed), so host-key
+      # verification would add no independent assurance; pinning them is
+      # tracked in plan §17.5. morph sets the flag for both ssh/scp and
+      # nix-copy-closure.
+      - name: Deploy fleet
+        env:
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          SSH_SKIP_HOST_KEY_CHECK: "1"
+        run: |
+          set -euo pipefail
+          action=switch
+          if [ "${DRY_RUN}" = "true" ]; then action=dry-activate; fi
+          nix develop --command morph deploy deploy/fleet-ci.nix "${action}"

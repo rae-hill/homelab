@@ -1,0 +1,62 @@
+# morph deployment for the homelab NixOS fleet — CI path
+# (docs/agentic-cicd-plan.md §8.2). Driven by .github/workflows/deploy.yml on
+# every merge to main:
+#
+#   nix develop --command morph deploy deploy/fleet-ci.nix switch
+#
+# Differences from deploy/fleet.nix (the manual/break-glass file), and ONLY
+# these — everything else (flake bridge, health check, tag ordering) comes
+# from the shared deploy/lib.nix:
+#
+#  1. targetUser = "deployer" on all four NixOS hosts — the CI login is the
+#     restricted service user (modules/deploy/deployer-user.nix +
+#     deployer-sudoers.nix), never jacob/admin.
+#  2. targetHost = the MagicDNS names for ALL hosts, including augustus and
+#     cicero. The CI leg reaches hosts only through the tailnet (the workflow's
+#     Tailscale action joins the runner as tag:ci), so public DNS is neither
+#     needed nor wanted — and praeconinus's isolation from step-ca (option A,
+#     §8.5) is preserved: nothing here depends on step-ca or Kanidm.
+#  3. The `nixos` (workstation) entry is DROPPED: the workstation and the
+#     home-manager configs are excluded from CI by owner requirement.
+#  4. praeconinus keeps substituteOnDestination = true (aarch64 cross-build
+#     relief — unchanged semantics).
+#
+# Why a second file instead of env-var branching inside fleet.nix: morph
+# evaluation is impure (`builtins.getFlake` on a path) so `builtins.getEnv`
+# would technically work, but an impure env-dependent fleet definition is
+# exactly the kind of invisible divergence fleet.nix's SYNC warning guards
+# against. Two files over one shared lib keep the manual path untouched
+# (break-glass must keep working verbatim).
+let
+  lib' = import ./lib.nix { };
+in
+{
+  network = lib'.network;
+
+  aedilis = lib'.mkHost "aedilis" {
+    targetHost = "aedilis.neko-bicolor.ts.net";
+    targetUser = "deployer";
+    tags = [ "dns" ];
+  };
+
+  augustus = lib'.mkHost "augustus" {
+    targetHost = "augustus.neko-bicolor.ts.net";
+    targetUser = "deployer";
+    tags = [ "idm" ];
+  };
+
+  cicero = lib'.mkHost "cicero" {
+    targetHost = "cicero.neko-bicolor.ts.net";
+    targetUser = "deployer";
+    tags = [ "ca" ];
+  };
+
+  praeconinus = lib'.mkHost "praeconinus" {
+    targetHost = "praeconinus.neko-bicolor.ts.net";
+    targetUser = "deployer";
+    tags = [ "app" ];
+    # aarch64-linux built on the x86_64-linux runner; let the target substitute
+    # cacheable paths instead of receiving the full closure over ssh.
+    substituteOnDestination = true;
+  };
+}

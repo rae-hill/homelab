@@ -1,0 +1,11 @@
+# actionlint config (https://github.com/rhysd/actionlint/blob/main/docs/config.md)
+#
+# The deploy workflow targets a self-hosted runner registered by
+# nix-config/modules/ai/ai-github-runner/github-runner.nix with the custom
+# label `homelab` (ephemeral runner `nixos-homelab` on the workstation,
+# docs/agentic-cicd-plan.md §9 option (d)). actionlint cannot discover custom
+# labels from GitHub, so declare them here to keep `actionlint
+# .github/workflows/` clean.
+self-hosted-runner:
+  labels:
+    - homelab
