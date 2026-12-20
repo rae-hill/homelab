@@ -5,6 +5,32 @@ Newest entries first. Agents: append, don't rewrite history.
 
 ---
 
+## 2026-12-19 — Session 12: base includes moved INTO the config dir (nix-darwin symlink chain broke the guarded reader)
+
+- **Symptom on mini:** gateway exits on config load with "Include file failed security
+  checks (regular file, max 2097152 bytes, no hardlinks)". Error 1 ("Include path escapes
+  config directory") was already handled by `OPENCLAW_INCLUDE_ROOTS`.
+- **Diagnosis (repos/openclaw v2026.10.5 src/config/includes.ts):** the guarded reader
+  (`readConfigIncludeFileWithGuards`) pins the fs-safe open to the REALPATH-matched root
+  (`rootRealDir`, here `/nix/store`) while opening the `/etc` spelling. On nix-darwin
+  `/etc/openclaw/base/X` is a DOUBLE symlink chain (`→ /etc/static/… → /nix/store/…`;
+  per-file `ln -s` in `modules/system/etc.nix`), so the pinned open rejects it. REAL files
+  inside the config dir pass trivially (lexical root = config dir, realpath inside it,
+  regular, nlink 1).
+- **Fix (service.nix):** the wrapper now syncs real copies of the base sections into
+  `~/.openclaw/base/*.json5` at every start (idempotent; Nix stays authoritative), and the
+  seed's five `$include`s are RELATIVE (`base/gateway.json5` …). A second one-time
+  migration rewrites `/etc/openclaw/base/` include paths in a live `openclaw.json` to
+  `base/` (backup `openclaw.json.pre-base-migration.bak`, no-op for configs already on
+  `base/` — including the owner's by-hand fix on mini). `/etc/openclaw/base` and both
+  `OPENCLAW_INCLUDE_ROOTS` exports are retained (other tooling references them).
+- **Tradeoff (accepted):** `~/.openclaw/base/` is inside the config dir, so openclaw's
+  "exterior include" write refusal no longer applies; the copies keep the store's 0444
+  mode so writers fail at the OS instead, and a manual edit (or root-owned write) would be
+  overwritten at the next gateway start.
+
+---
+
 ## 2026-12-05 — Session 11: immutable config REPLACED with Nix base + user-override model ($include); OPENCLAW_NIX_MODE dropped (implemented, NOT yet deployed)
 
 - **Ask (jacob):** remove the config immutability ("annoying"); keep a declarative Nix base

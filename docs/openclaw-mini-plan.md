@@ -35,7 +35,7 @@ control (channels TBD — OpenClaw supports WhatsApp, Telegram, Discord, Slack, 
 | Run command  | `openclaw gateway run` (foreground, launchd-managed)                                                                                                           |
 | Run as       | user `jacob` (`launchd.user.agents` → `~/Library/LaunchAgents`)                                                                                                |
 | Port         | `18789` (TCP, **127.0.0.1 only** — gateway WS + OpenAI-compat HTTP + Control UI)                                                                               |
-| Config       | `/etc/openclaw/openclaw.json` (JSON5, Nix-managed) via `OPENCLAW_CONFIG_PATH`                                                                                  |
+| Config       | `~/.openclaw/openclaw.json` (user-owned, seeded once) `$include`s `~/.openclaw/base/*.json5` (wrapper-synced from Nix)                                         |
 | State        | `~/.openclaw/` (mutable: sessions, credentials, workspace)                                                                                                     |
 | Secrets      | sops `nix-config/secrets/mini.yaml` → env vars (never in config text)                                                                                          |
 | Gateway auth | token on by default; `OPENCLAW_GATEWAY_TOKEN` from sops                                                                                                        |
@@ -89,6 +89,13 @@ specialArgs = {
   needed) — rejected: no Aqua session, unsupported by upstream, breaks iMessage/keychain paths.
 
 ### D3 — Declarative config + mutable state split
+
+> **Revised 2026-12-19 (implemented shape):** the config is no longer a Nix-rendered
+> `/etc/openclaw/openclaw.json`. The user-owned `~/.openclaw/openclaw.json` is seeded once
+> and `$include`s the Nix-managed base sections (`base/gateway.json5` …) — real copies the
+> gateway wrapper syncs from Nix into `~/.openclaw/base/` at every start. The historical
+> `/etc` plan below is kept for context; see `service.nix` (module header) and the
+> progress log for the full model and the nix-darwin double-symlink reason for the copy.
 
 - Nix renders `environment.etc."openclaw/openclaw.json".text` (JSON5) with the _skeleton_:
   `gateway` (port/bind/auth mode), `models.providers`, `mcp.servers`, tool policies, sandboxing.
