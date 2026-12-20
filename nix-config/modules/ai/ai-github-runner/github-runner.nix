@@ -11,48 +11,43 @@
 # `runs-on` in .github/workflows/deploy.yml to `ubuntu-latest`.
 #
 # HARDENING (plan §9 + §10.3 — `ghrunner` runs merged-main code):
-#   - dedicated non-wheel, no-sudo user; NO extraGroups at all (so not in
+#   - dedicated non-wheel user with NO extraGroups at all (so not in
 #     `deploy-token-broker` — that socket is jacob-only);
-#   - ProtectHome (module default) keeps /home/jacob invisible;
-#   - ProtectSystem=strict (module default) — the runner cannot write outside
-#     its state/runtime/log dirs and the workspace;
+#   - **no sudo grant of any kind** (see "NO SUDO" below) and no setuid
+#     helpers on the runner's PATH;
+#   - every sandbox knob stays at the nixpkgs module's hardened default —
+#     PrivateDevices/PrivateMounts/PrivateUsers/PrivateTmp on,
+#     ProtectSystem=strict, ProtectHome on (so /home/jacob is invisible),
+#     NoNewPrivileges on, empty CapabilityBoundingSet;
 #   - ephemeral = true: one job per registration, state wiped between jobs
-#     (no cross-job state on a shared workstation);
-#   - the module's own hardening (NoNewPrivileges, PrivateUsers,
-#     RestrictAddressFamilies, SystemCallFilter …) is kept as-is.
+#     (no cross-job state on a shared workstation).
 #
-# GITHUB-ACTION COMPATIBILITY (why a few hardening bits are relaxed with
-# reasons — each verified against the action sources, not guessed):
-#   - PrivateMounts=false: the Tailscale action (`tailscale/github-action@v4`)
-#     starts `tailscaled` with `sudo`, binds a unix socket, and installs
-#     binaries into /usr/local/bin. It CANNOT run inside a private mount/pid
-#     namespace from a non-root parent. This is the single largest relaxation
-#     and it is deliberate: the deploy job's whole purpose is joining the
-#     tailnet as tag:ci.
-#   - PrivateUsers=false: the action and morph's ssh/nix-copy-closure calls
-#     need real uid mapping of the runner's files.
-#   - ProtectSystem=full instead of strict: actions/checkout and the Node
-#     toolchain write under /usr/local (tool cache) — full keeps /usr and
-#     /boot read-only but permits /usr/local writes, which the Tailscale
-#     action requires.
-#   - NoNewPrivileges MUST stay false: the action runs `sudo`.
+# NO SUDO — why the Tailscale GitHub Action is NOT used (plan §17.2 D4):
+# the action's Linux install path is unconditional `sudo cp` of its own
+# downloaded tarball payload to /usr/local/bin/tailscale{,d}, followed by
+# `sudo -e`execution of those paths (action src/main.ts `installTailscaleLinux`
+# and `installCachedBinaries`; `startTailscaleDaemon`/`connectToTailscale` use
+# `sudo -E`). Pinning the source or destination cannot make that safe: the
+# CONTENT is whatever the action resolves at run time, so any sudoers rule that
+# lets it install is a root route for merged-main code (the round-1 review's
+# F4 finding). The workflow therefore does the same workload identity
+# federation inline, with **userspace networking**:
+#     tailscaled --tun=userspace-networking --state=mem: --socket=…
+# which needs no TUN device, no capabilities and no root; ssh/scp reach the
+# tailnet through `tailscale nc` as an ssh ProxyCommand. This restores the
+# plan's original "no sudo" hardening claim for §9.
 #
-# SUDO: ghrunner needs passwordless sudo for exactly the Tailscale action's
-# operations (see the sudoers fragment) — NOT for deploys. Deploys ride
-# Tailscale SSH to `deployer@target`, never local privilege. The sudo grant is
-# scoped to: running tailscale/tailscaled, and copying/chmod'ing the two
-# binaries in /usr/local/bin. No shell, no general command.
+# GITHUB-ACTION COMPATIBILITY: none needed. The runner unit keeps the module
+# defaults; the only override is a tighter UMask.
 #
-# NIX DAEMON: builds run through the daemon (`nix build` as ghrunner needs
-# allowed-users membership) — ghrunner is NOT added to trusted-users: the
-# deploy path evaluates the reviewed merged flake and needs no root-configured
-# substituter or hook authority (plan §10.3 residual reasoning; the daemon
-# setting in allowed-users is the minimum).
-{ inputs, ... }:
+# NIX DAEMON: builds run through the daemon (`nix build`/`nix develop` as
+# ghrunner need allowed-users membership) — ghrunner is NOT added to
+# trusted-users: the deploy path evaluates the reviewed merged flake and needs
+# no root-configured substituter or hook authority (plan §10.3 residual).
+{ ... }:
 {
   flake.modules.nixos.github-runner =
     {
-      config,
       lib,
       pkgs,
       ...
@@ -64,51 +59,6 @@
 
       runnerUser = "ghrunner";
       runnerGroup = "ghrunner";
-
-      # The Tailscale action's binary target (action source: cmdTailscaleFullPath
-      # = /usr/local/bin/tailscale, install via `sudo cp` + `sudo chmod`).
-      tsBin = "/usr/local/bin";
-
-      # Exactly the action's invocations (src/main.ts installTailscaleLinux /
-      # installCachedBinaries / startTailscaleDaemon / connectToTailscale):
-      #   sudo cp <nix-store>/tailscale <nix-store>/tailscaled /usr/local/bin
-      #   sudo cp <cached>/tailscale /usr/local/bin/tailscale
-      #   sudo chmod +x /usr/local/bin/tailscale
-      #   sudo -E /usr/local/bin/tailscaled --state=mem: …
-      #   sudo -E /usr/local/bin/tailscale up --advertise-tags=… --id-token=…
-      #
-      # secure_path pins how ONE-NAME commands (`sudo cp`, `sudo chmod`)
-      # resolve before sudoers matching, so the alias entries are stable across
-      # coreutils generation bumps (without it, sudo resolves through the
-      # caller's PATH into a generation-pinned /nix/store path that changes on
-      # every update and silently breaks the rule).
-      #
-      # SETENV is required for the two `sudo -E` calls (sudo refuses -E
-      # otherwise). It is attached ONLY to the tailscale binaries alias, not
-      # to the install alias. Residual, stated plainly: SETENV on a root-run
-      # binary admits LD_PRELOAD-style env injection; that does not widen what
-      # merged-main code on this runner can already do (it runs as ghrunner
-      # with nix allowed-users, i.e. arbitrary code execution by design).
-      # The `up` call carries a per-run OIDC token, so argument pinning is
-      # impossible without breaking federation; the COMMAND is pinned instead.
-      sudoers = ''
-        Defaults:${runnerUser} secure_path = /run/current-system/sw/bin
-
-        Cmnd_Alias GHRUNNER_TAILSCALE = \
-          ${tsBin}/tailscale, \
-          ${tsBin}/tailscaled, \
-          ${tsBin}/tailscale *, \
-          ${tsBin}/tailscaled *
-
-        Cmnd_Alias GHRUNNER_TS_INSTALL = \
-          /run/current-system/sw/bin/cp * ${tsBin}, \
-          /run/current-system/sw/bin/cp * ${tsBin}/tailscale, \
-          /run/current-system/sw/bin/cp * ${tsBin}/tailscaled, \
-          /run/current-system/sw/bin/chmod +x ${tsBin}/tailscale, \
-          /run/current-system/sw/bin/chmod +x ${tsBin}/tailscaled
-
-        ${runnerUser} ALL=(root) NOPASSWD: GHRUNNER_TS_INSTALL, SETENV: GHRUNNER_TAILSCALE
-      '';
     in
     {
       users.groups.${runnerGroup} = { };
@@ -127,10 +77,6 @@
       # trusted-users — see the header).
       nix.settings.allowed-users = [ runnerUser ];
 
-      security.sudo.extraConfig = lib.mkAfter sudoers;
-
-      # Suppress the module's DynamicUser default (we supply a real user) and
-      # relax exactly the sandbox knobs the Tailscale action needs.
       services.github-runners.homelab = {
         enable = true;
         url = "https://github.com/rae-hill/homelab";
@@ -149,24 +95,25 @@
         # working; a bare registration token expires in 1 h and breaks the
         # second job.
         tokenType = "access";
+        # Binaries the workflow needs beyond the module's defaults
+        # (bash/coreutils/git/gnutar/gzip + nix):
+        #   - openssh: morph shells out to `ssh`/`scp` for the deploy and
+        #     nix-copy-closure (the devshell does not put openssh on PATH);
+        #   - tailscale: the root-free userspace tailscaled/tailscale pair
+        #     (see NO SUDO above);
+        #   - curl + jq: fetch and parse the GitHub OIDC token for workload
+        #     identity federation.
+        extraPackages = with pkgs; [
+          openssh
+          tailscale
+          curl
+          jq
+        ];
         serviceOverrides = {
-          # --- REQUIRED relaxations (see the header's compatibility notes) ---
-          PrivateMounts = false;
-          PrivateUsers = false;
-          ProtectSystem = "full";
-          NoNewPrivileges = false;
-          # /usr/local writes for the Tailscale action's binary install.
-          ReadWritePaths = [ "/usr/local/bin" ];
-          # --- Extra hardening that the module does not set ---
-          ProtectKernelTunables = true;
-          ProtectKernelModules = true;
-          ProtectControlGroups = true;
-          ProtectClock = true;
-          ProtectHostname = true;
-          RestrictRealtime = true;
-          RestrictSUIDSGID = true;
-          LockPersonality = true;
-          # The runner's own dirs.
+          # Nothing is relaxed relative to the module's hardening defaults
+          # (PrivateDevices/PrivateMounts/PrivateUsers/PrivateTmp on,
+          # ProtectSystem=strict, ProtectHome on, NoNewPrivileges on, empty
+          # CapabilityBoundingSet). Only the umask is tightened.
           UMask = "0077";
         };
       };

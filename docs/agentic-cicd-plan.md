@@ -771,6 +771,13 @@ machine path so deploys survive 1Password being down.
   a) removes even this; the trade is build time (§9). Fork-PR risk is
   negligible (private repo, no external contributors) but keep "require
   approval for all outside collaborators" on the Actions settings regardless.
+- **`deployer` on `trusted-users` = daemon-root-equivalent on the four
+  targets** (canonical residual; see §17.2 D3). `trusted-users` can set
+  arbitrary daemon-level config and push unsigned paths, i.e. it is
+  root-equivalent by construction, and it is the same capability class the
+  first bullet already concedes to the CI credential. It is NOT narrower than
+  root; do not read it as a hardening measure — it is a correctness measure
+  that keeps `nix-copy-closure` working without minting per-host signing keys.
 - **Reviewer PAT leak ⇒ fake green reviews.** Bounded by: 90-day expiry,
   reviewer-user-only sops recipient set (§5.2/§6.2), and the fact that a
   green status still cannot merge anything without the owner's click — the
@@ -1111,20 +1118,20 @@ deprecation, federation inputs).
 
 ### 17.1 What landed (repo changes; branch `feat/cicd-phase4`)
 
-| Path                                                                          | What it does                                                                                                                                                                                                                                                        |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.github/workflows/deploy.yml`                                                | Push-to-`main` + `workflow_dispatch` (with a `dry_run` input); concurrency group `deploy-fleet`, never cancelled; job on `[self-hosted, homelab]`; WIF tailnet join + `tailscale ping` verification; `morph deploy deploy/fleet-ci.nix switch`. `ci.yml` untouched. |
-| `deploy/lib.nix`                                                              | NEW: the flake bridge / health check / tag ordering extracted from `fleet.nix`, so the manual and CI fleets share one definition.                                                                                                                                   |
-| `deploy/fleet.nix`                                                            | Rewritten as a thin consumer of `lib.nix`; **values unchanged** (verified per host: hosts, users, tags, flags identical).                                                                                                                                           |
-| `deploy/fleet-ci.nix`                                                         | NEW: CI fleet — all four hosts as `deployer`, MagicDNS names, `nixos` entry dropped, praeconinus `substituteOnDestination` kept.                                                                                                                                    |
-| `nix-config/modules/deploy/deployer-user.nix`                                 | NEW: `deployer` normal user, no groups, no keys; `allowed-users` + `trusted-users` for `nix-store --serve` receive (see D3).                                                                                                                                        |
-| `nix-config/modules/deploy/deployer-sudoers.nix`                              | NEW: activation-only `Cmnd_Alias` (nix-env `--set` + switch-to-configuration), user-scoped `secure_path` pin, sibling-import assertion.                                                                                                                             |
-| `nix-config/modules/deploy/deployer-target.nix`                               | NEW: per-host aggregate (user + sudoers + `--ssh`); imported by aedilis/augustus/cicero/praeconinus.                                                                                                                                                                |
-| `nix-config/modules/ai/ai-github-runner/github-runner.nix`                    | NEW: `services.github-runners.homelab` as `ghrunner`, ephemeral, label `homelab`, hardening + the Tailscale-action-required relaxations, scoped sudo for the action's install/up.                                                                                   |
-| `nix-config/system-configs/{aedilis,augustus,cicero,praeconinus}/default.nix` | Import `nixos.deployer-target`.                                                                                                                                                                                                                                     |
-| `nix-config/system-configs/praeconinus/system.nix`                            | Drops its hand-set `--ssh` (now owned by the shared module; list concatenation would otherwise emit `--ssh --ssh`).                                                                                                                                                 |
-| `nix-config/system-configs/nixos/default.nix`                                 | Import `nixos.github-runner`.                                                                                                                                                                                                                                       |
-| `docs/deploy-runbook.md`                                                      | New CI section first (routine path), manual phases retained as break-glass, owner click-by-click checklist, rollback, limitations.                                                                                                                                  |
+| Path                                                                          | What it does                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `.github/workflows/deploy.yml`                                                | Push-to-`main` + `workflow_dispatch` (with a `dry_run` input); concurrency group `deploy-fleet`, never cancelled; job on `[self-hosted, homelab]`; **root-free** inline WIF tailnet join on the self-hosted path (userspace `tailscaled`, `tailscale nc` ProxyCommand), action-based join on the GitHub-hosted escape path only; `tailscale ping` verification; `morph deploy deploy/fleet-ci.nix switch`. `ci.yml` untouched. |
+| `deploy/lib.nix`                                                              | NEW: the flake bridge / health check / tag ordering extracted from `fleet.nix`, so the manual and CI fleets share one definition.                                                                                                                                                                                                                                                                                              |
+| `deploy/fleet.nix`                                                            | Rewritten as a thin consumer of `lib.nix`; **values unchanged** (verified per host: hosts, users, tags, flags identical).                                                                                                                                                                                                                                                                                                      |
+| `deploy/fleet-ci.nix`                                                         | NEW: CI fleet — all four hosts as `deployer`, MagicDNS names, `nixos` entry dropped, praeconinus `substituteOnDestination` kept.                                                                                                                                                                                                                                                                                               |
+| `nix-config/modules/deploy/deployer-user.nix`                                 | NEW: `deployer` normal user, no groups, no keys; `allowed-users` + `trusted-users` for `nix-store --serve` receive (see D3).                                                                                                                                                                                                                                                                                                   |
+| `nix-config/modules/deploy/deployer-sudoers.nix`                              | NEW: activation-only `Cmnd_Alias` (nix-env `--set` + switch-to-configuration), user-scoped `secure_path` pin, sibling-import assertion.                                                                                                                                                                                                                                                                                        |
+| `nix-config/modules/deploy/deployer-target.nix`                               | NEW: per-host aggregate (user + sudoers + `--ssh`); imported by aedilis/augustus/cicero/praeconinus.                                                                                                                                                                                                                                                                                                                           |
+| `nix-config/modules/ai/ai-github-runner/github-runner.nix`                    | NEW: `services.github-runners.homelab` as `ghrunner`, ephemeral, label `homelab`, **module-default hardening with no relaxations at all** (no sudo grant of any kind) + `openssh`/`tailscale`/`curl`/`jq` on the unit PATH.                                                                                                                                                                                                    |
+| `nix-config/system-configs/{aedilis,augustus,cicero,praeconinus}/default.nix` | Import `nixos.deployer-target`.                                                                                                                                                                                                                                                                                                                                                                                                |
+| `nix-config/system-configs/praeconinus/system.nix`                            | Drops its hand-set `--ssh` (now owned by the shared module; list concatenation would otherwise emit `--ssh --ssh`).                                                                                                                                                                                                                                                                                                            |
+| `nix-config/system-configs/nixos/default.nix`                                 | Import `nixos.github-runner`.                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `docs/deploy-runbook.md`                                                      | New CI section first (routine path), manual phases retained as break-glass, owner click-by-click checklist, rollback, limitations.                                                                                                                                                                                                                                                                                             |
 
 ### 17.2 Deviations from the plan text (each justified)
 
@@ -1143,19 +1150,49 @@ deprecation, federation inputs).
   fails with "cannot add path … lacks a signature by a trusted key". The
   alternatives — `require-sigs = false` global to each host, or per-target
   signing keys distributed to CI — are worse (broader weakening / a new root
-  key to manage). Residual: trusted-users is daemon-root-equivalent, i.e. the
-  same class §10.3 already concedes to the CI credential.
-- **D4 — runner sudo is required and scoped.** §9's hardening list says
-  "no sudo"; the Tailscale action hard-requires `sudo` for `/usr/local/bin`
-  installs and `tailscaled`/`tailscale up` (action source `src/main.ts`). The
-  module grants a `Cmnd_Alias` for exactly those binaries + the two install
-  commands. The action's `up` carries a per-run OIDC token, so argument
-  pinning is impossible; the COMMAND is pinned. No shell, no general sudo.
-- **D5 — runner sandbox relaxations.** `PrivateMounts=false`,
-  `PrivateUsers=false`, `ProtectSystem=full` (not strict),
-  `NoNewPrivileges=false` — all forced by the same action mechanics
-  (tailscaled spawn, unix socket, /usr/local writes). `ProtectHome` stays on,
-  so `/home/jacob` is invisible to the runner regardless of its mode.
+  key to manage). **Residual, stated canonically in §10.3: `trusted-users` is
+  daemon-root-equivalent, i.e. the same class §10.3 already concedes to the
+  CI credential. This is a correctness measure, not a hardening one.**
+- **D4 — runner sudo: ELIMINATED, not scoped** (amended 2026-12-19, round-2
+  review F4). §9's hardening list says "no sudo"; the first cut of this
+  branch granted a narrow `Cmnd_Alias` for `tailscale/github-action@v4`'s
+  install + `up`. That was **unsound and is removed**: the action's Linux
+  install is an unconditional `sudo cp` of its own downloaded tarball payload
+  to `/usr/local/bin/tailscale{,d}`, immediately followed by `sudo -E`
+  execution of those paths (`src/main.ts` `installTailscaleLinux`,
+  `installCachedBinaries`, `startTailscaleDaemon`, `connectToTailscale`).
+  The _content_ is whatever the action resolves at run time, so pinning the
+  source or the destination — the two directions the review suggested —
+  still leaves merged-main code choosing bytes that root executes
+  (`cp * /usr/local/bin/tailscale` matches `/` and spaces; even a fully
+  literal rule just installs attacker-chosen content). **No sudoers rule can
+  make this safe.** The self-hosted path therefore does the federation
+  inline with a userspace `tailscaled`
+  (`--tun=userspace-networking --state=mem:`): no TUN device, no
+  `CAP_NET_ADMIN`, no root, no `/usr/local` writes — verified up with a
+  **zero-capability** bounding set (see §17.3). `ssh`/`scp`/
+  `nix-copy-closure` reach the tailnet through `tailscale nc` as an ssh
+  `ProxyCommand` (`SSH_CONFIG_FILE`, which morph also forwards to
+  `NIX_SSHOPTS`). The `tailscale/github-action` remains ONLY on the
+  GitHub-hosted escape path, where its `sudo` moves no privilege boundary
+  (disposable VM, runner already has passwordless sudo). Consequence: the
+  runner's `CapabilityBoundingSet`, `PrivateDevices`, `PrivateMounts`,
+  `PrivateUsers`, `ProtectSystem` and `NoNewPrivileges` are all back at the
+  nixpkgs module's hardened defaults (§17.3).
+- **D5 — runner sandbox relaxations: NONE** (superseded; was the F1/F3
+  finding). The first cut relaxed `PrivateMounts`/`PrivateUsers`/
+  `ProtectSystem`/`NoNewPrivileges` and added `/usr/local/bin` to
+  `ReadWritePaths` "for the Tailscale action", with a comment claiming each
+  was "verified against the action sources". That claim was **overstated and
+  the relaxations were wrong**: `ReadWritePaths=/usr/local/bin` fails unit
+  start on NixOS (`226/NAMESPACE`, `/usr/local` does not exist), and
+  `PrivateDevices=true` plus an empty `CapabilityBoundingSet` leaves
+  `tailscaled` with no `/dev/net/tun` and no `CAP_NET_ADMIN`. With the action
+  gone (D4) every one of those knobs returns to the module default; the only
+  override left is a tighter `UMask = "0077"`. Corrected statement: the
+  relaxations were forced by an action whose install path was itself
+  unsafe, so the right fix was to remove the action, not to widen the
+  sandbox.
 - **D6 — token type is a fine-grained PAT, not a registration token.** §8.2
   says "registration token via sops". With `ephemeral = true` the runner
   re-registers after every job; a registration token expires in 1 h
@@ -1197,6 +1234,32 @@ Also verified during implementation:
 - `gh api …/actions/runners` works with the stored token (runner list visible,
   currently empty).
 
+### 17.3b Round-2 re-verification (2026-12-19, after the review's F1–F5)
+
+Config-reads and measurements are listed separately on purpose — an eval'd
+value is not a runtime result, and the round-1 table conflated them.
+
+**Measured (commands run, results observed):**
+
+| Claim                                                    | Method                                                                                                                                                  | Result                                                                                                                                                                                   |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Userspace `tailscaled` needs no privileges               | `unshare --user --map-root-user` + `capsh --drop=all` (zero effective + bounding caps), then start `tailscaled --tun=userspace-networking --state=mem:` | **PASS** — socket up, `ipn state: Logged out`; only benign warnings (UDP buffer hints, absent `/dev/tpmrm0`)                                                                             |
+| …whereas default TUN mode cannot                         | same jail, `tailscaled --state=mem:` with `--tun` default                                                                                               | **FAILS as expected** — 18 `permission denied` (no `/dev/net/tun`, no `CAP_NET_ADMIN`)                                                                                                   |
+| The runner unit PATH resolves every binary the job needs | render `…github-runner-homelab.environment.PATH`, then `env -i PATH=$RENDERED nix develop --command …` probing each name                                | **PASS** — `ssh`, `scp`, `nix-copy-closure`, `morph`, `nix`, `tailscale`, `curl`, `jq` all resolve; **`sudo` MISSING** (asserted absent, see below)                                      |
+| No sudo is granted anywhere                              | `grep` the rendered unit + module for `sudo`/`/usr/local/bin`/`GHRUNNER`                                                                                | **PASS** — no `security.sudo` rules, no `ReadWritePaths`, no `/usr/local` reference in the module                                                                                        |
+| Workflow YAML is well-formed                             | `nix run nixpkgs#actionlint -- -shellcheck= .github/workflows/deploy.yml`                                                                               | **PASS** — rc 0 (caught and fixed a YAML `:`-in-scalar authoring bug)                                                                                                                    |
+| Runner unit renders module-default hardening             | `nix eval … .systemd.units."github-runner-homelab.service".text`                                                                                        | **PASS** — `PrivateDevices/PrivateMounts/PrivateTmp/PrivateUsers=true`, `ProtectSystem=strict`, `ProtectHome=true`, `NoNewPrivileges=true`, `CapabilityBoundingSet=` empty, `UMask=0077` |
+
+**Config-reads (static inspection — NOT runtime evidence):**
+
+- The rendered unit text above is a render, not a `systemctl start`; the unit
+  has never started on this host because the token file does not exist yet
+  (`ConditionPathExists`), which is the owner's bring-up step (§17.4).
+- `tailscale nc` was exercised only against a **logged-out** daemon (no
+  federation credential here); that proves the subcommand/dial path exists,
+  not that an authenticated peer accepts the connection. The authenticated
+  leg needs the owner's `tag:ci` bring-up.
+
 ### 17.4 What awaits the owner (blocking the flip)
 
 1. Tailscale admin console: `tag:ci` + tagOwners, the federated identity
@@ -1224,3 +1287,35 @@ federated identity + ACL exist. Locally verified instead: the workflow YAML
 parses, `fleet-ci.nix` evaluates per host, the sudoers/runner configs eval,
 and the Nix-side validation gates pass. The first real run must be supervised
 (runbook E: dispatch `dry_run: true` first).
+
+**SSH host-key trust (round-1 finding F5) — decision + residual.** morph only
+disables host-key checking when `SSH_SKIP_HOST_KEY_CHECK` is set
+(`ssh.go` `createSSHContext`; it forwards the same option to
+`nix-copy-closure` via `NIX_SSHOPTS`). The deployer user has no
+`~/.ssh/known_hosts` and the Tailscale SSH servers **self-generate** their
+host keys (`tailssh/hostkeys.go` `getHostKeys` — it uses the system OpenSSH
+keys when root can read them, otherwise mints Tailscale-specific ones),
+so there is nothing declaratively pinnable at build time. The workflow sets
+**`SSH_SKIP_HOST_KEY_CHECK=1`**, and the honest justification is that the
+transport is already authenticated end-to-end by WireGuard node keys under
+the tailnet ACL — host-key verification would add no independent assurance
+here, because the same control plane that would vouch for the key already
+decides who may connect. Residuals carried forward, not hidden:
+
+1. A **malicious/compromised tailnet node that hijacks a fleet host's name**
+   can present any host key and be accepted. Mitigated only by the ACL
+   (`tag:ci` → four named hosts, nothing else) and Tailscale's own node-key
+   authentication — the same trust root that already gates the deploy.
+2. **TOFU pinning is possible but unowned.** A per-run `ssh-keyscan`
+   into a job-temp `known_hosts` would catch a changed key mid-run but is
+   itself unauthenticated first-use trust — it buys consistency, not
+   identity. Deliberately not implemented; if wanted, it belongs with a
+   declarative known_hosts pin generated from the tailnet admin API, which
+   is a separate change.
+3. The `nix-copy-closure` leg inherits the same flag by construction, so it is
+   equally unverified. Not a separate hole, but worth stating once.
+
+**Also unverifiable until the flip:** the GitHub OIDC `id-token` exchange
+against the real Tailscale federated identity (the workflow's `curl` +
+`jq` path was only syntax-checked), the ACL actually permitting
+`tag:ci → deployer@<host>`, and `tailscale ping` success for all four hosts.

@@ -30,9 +30,14 @@
 1. `actions/checkout@v4` on the self-hosted runner (`nixos-homelab`), giving a
    real `.git` — `deploy/lib.nix`'s `builtins.getFlake ("git+file://…")`
    needs it, and a dirty tree is refused by homelab-api's deploy guard.
-2. `tailscale/github-action@v4` with **workload identity federation**
-   (`oauth-client-id` + `audience`, no secret) → ephemeral node tagged
-   `tag:ci`, then `tailscale ping` to all four hosts before proceeding.
+2. **Tailnet join** with **workload identity federation** (`oauth-client-id` +
+   `audience`, no secret) → ephemeral node tagged `tag:ci`. On the
+   self-hosted runner the workflow does this inline with a **root-free
+   userspace `tailscaled`** (`--tun=userspace-networking`: no TUN device, no
+   capabilities, no sudo); `ssh`/`scp` reach the tailnet through
+   `tailscale nc` as a ProxyCommand. The GitHub-hosted escape path may use
+   `tailscale/github-action@v4` instead — its `sudo` is harmless on a
+   disposable VM. Then `tailscale ping` to all four hosts.
 3. `nix develop --command morph deploy deploy/fleet-ci.nix switch`.
    - Target user `deployer` on aedilis/augustus/cicero/praeconinus.
    - Target hosts are the **MagicDNS names** (`<host>.neko-bicolor.ts.net`).
@@ -80,6 +85,14 @@
    `autogroup:self`, no workstation (`nixos`), no mini, no service ports.
    A `grant`/`ssh` rule that names `*` as destination would silently widen
    this; audit the whole file.
+   **Also confirm or deny the tailnet DEFAULT `autogroup:self → *` SSH rule.**
+   `--ssh` is newly enabled on aedilis/augustus/cicero by this change, so
+   until you narrow it, Tailscale's built-in default policy lets ANY
+   same-tailnet user reach those hosts' sshd as ANY non-root local user
+   (including `deployer`). Decide explicitly: delete/deny that rule, or
+   restrict its `users` list. This does not grant `deployer`'s sudoers
+   commands to a human — those are host-local and scoped to `deployer`'s
+   own session — but it does widen who may log in at all.
 5. **Access controls → Grants**: confirm no rule grants `tag:ci` broader
    reach than the four deploy targets (the SSH rule above is the only
    intended path).
