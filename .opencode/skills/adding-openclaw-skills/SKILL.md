@@ -16,14 +16,16 @@ should never require editing mini by hand.
 openclaw-skills/<name>/SKILL.md          (repo root, git-tracked — one dir per skill)
   └─ openclawSkills derivation           (nix-config/modules/ai/ai-openclaw/service.nix,
                                           runCommand copies the dir into the store)
-      └─ skills.load.extraDirs: ["<store path>"]   (rendered into /etc/openclaw/base/skills.json5,
-          └─ skills.entries."<name>".env: { … }     one of the Nix-owned base sections that the
-             (non-secret runtime env,               user-owned ~/.openclaw/openclaw.json pulls
-              injected per run)                     in via $include — sibling keys there override)
+      └─ skills.load.extraDirs: ["<store path>"]   (rendered into the Nix base skills section,
+          └─ skills.entries."<name>".env: { … }     synced by the gateway wrapper into
+             (non-secret runtime env,               ~/.openclaw/base/skills.json5; the
+              injected per run)                     user-owned ~/.openclaw/openclaw.json pulls
+                                                    it in via relative $include — sibling
+                                                    keys there override)
               └─ gateway restart tie: the wrapper exports OPENCLAW_NIX_CONFIG_BASE=<openclawBase
                  store path>, and openclawBase embeds openclawSkills — so any skills change
-                 changes the launchd command → nix-darwin reloads the agent → the gateway
-                 re-resolves includes against the new /etc/openclaw/base symlink
+                 changes the launchd command → nix-darwin reloads the agent → the wrapper
+                 re-syncs ~/.openclaw/base, which the gateway re-reads at startup
 ```
 
 `extraDirs` is the **lowest precedence** skill source: a bundled or workspace skill with
@@ -118,9 +120,15 @@ Authoritative references (prefer over web docs — pinned to the deployed versio
 - `~/.openclaw/openclaw.json` on mini is **user-owned** (seeded once by the wrapper):
   hand edits, `openclaw config set`, and Control UI writes all land there, and sibling
   keys next to a section's `$include` deep-merge OVER the Nix base (arrays concatenate,
-  not replace). `/etc/openclaw/base/*.json5` stays **Nix-only** — openclaw's writers
-  refuse include-owned keys ("would flatten $include-owned config"), so skills wiring
-  changes flow through nix-config only. `OPENCLAW_NIX_MODE` is NOT set anymore.
+  not replace). The base files live at `~/.openclaw/base/*.json5` and are **wrapper-synced
+  from Nix at every gateway start** — treat them as read-only (the copies keep the store's
+  0444 mode, so writes fail; an edit that did slip through would be overwritten on the
+  next start). Writes on Nix-owned keys go through the relative include now (the old
+  "would flatten $include-owned config" refusal only covered exterior
+  `OPENCLAW_INCLUDE_ROOTS`), so skills wiring changes still flow through nix-config only.
+  `OPENCLAW_NIX_MODE` is NOT set anymore. `/etc/openclaw/base` is still rendered
+  (other tooling/docs use it) but is NOT the include target — on nix-darwin it is a
+  double symlink chain the guarded include reader rejects.
 - openclaw persists config writes as plain JSON — JSON5 comments in the user file are
   stripped by the first `config set`/UI save. Base files keep their comments (never
   written). Same for the store copy of the skills: never hand-edit.

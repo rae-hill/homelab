@@ -5,24 +5,41 @@
 #
 # Config model — Nix-rendered BASE + user-owned overrides (replaced the former
 # immutable-config layout of copy-at-start + OPENCLAW_NIX_MODE=1):
-# - Nix renders read-only base SECTIONS (gateway, logging, mcp, skills, update) into the
-#   store, exposed at /etc/openclaw/base/ via environment.etc (openclawBase below).
+# - Nix renders the base SECTIONS (gateway, logging, mcp, skills, update) into the
+#   store. environment.etc exposes them at /etc/openclaw/base/ (kept for other tooling
+#   and docs), and the gateway wrapper SYNCS them as REAL copies into
+#   ~/.openclaw/base/*.json5 at every start (openclawBase below).
 # - The gateway wrapper SEEDS ~/.openclaw/openclaw.json exactly once (a real file —
-#   openclaw avoids symlinked config layouts). The seed $includes each base section and
-#   authors the user-owned sections directly; the wrapper never rewrites it afterwards.
+#   openclaw avoids symlinked config layouts). The seed $includes each base section by
+#   RELATIVE path ("base/gateway.json5", …) and authors the user-owned sections
+#   directly; the wrapper never rewrites it afterwards (except the one-time
+#   base-include migration described below).
+# - Why copies inside the config dir instead of $including /etc/openclaw/base: on
+#   nix-darwin, /etc/openclaw/base/X is a DOUBLE symlink chain
+#   (/etc/openclaw/base/X → /etc/static/… → /nix/store/…; per-file ln -s in nix-darwin
+#   modules/system/etc.nix). The guarded include reader (repos/openclaw v2026.10.5
+#   src/config/includes.ts readConfigIncludeFileWithGuards) pins its open to the
+#   REALPATH-matched root (/nix/store) while opening the /etc spelling, so macOS
+#   rejects it: "Include file failed security checks (regular file, max 2097152 bytes,
+#   no hardlinks)". REAL files inside the config dir pass trivially: lexical root =
+#   config dir, realpath inside it, regular file, nlink 1.
+# - TRADEOFF vs the former read-only /etc design: ~/.openclaw/base/ sits inside the
+#   config dir, so the wrapper rewrites the files from Nix at every start — a manual
+#   edit survives only until the next gateway start — and openclaw's writer boundary no
+#   longer classifies the includes as exterior ("would flatten $include-owned config"
+#   no longer fires; write-through would target base/). The copies keep the store's
+#   0444 mode, so ordinary writers fail at the OS with a permission error instead; see
+#   gatewayWrapper. Treat base/ as read-only; overrides belong in sibling keys in
+#   openclaw.json.
 # - The user file is LIVE. Sibling keys next to a section's $include deep-merge OVER the
 #   base (objects recurse, sibling wins; arrays CONCATENATE — a base array cannot be
 #   replaced by a sibling, only by dropping that $include and authoring the section).
 #   `openclaw config set`, Control UI saves, and doctor write into this file for every
 #   section that is not Nix-owned; gateway.reload.mode is "hybrid" so edits hot-apply.
-# - Writes targeting a Nix-owned section are refused by openclaw itself (includes
-#   admitted through OPENCLAW_INCLUDE_ROOTS are read-only for its writers) with a
-#   "would flatten $include-owned config" pointer — the base can never be clobbered or
-#   flattened from the runtime side. Override with a sibling key or change nix-config.
-# - Base changes deploy via restart tie: the wrapper embeds the base derivation path
+# - Base changes flow via the restart tie: the wrapper embeds the base derivation path
 #   (OPENCLAW_NIX_CONFIG_BASE), so a new base (or new openclawSkills / proton-mail-mcp
 #   inputs) changes the launchd plist command → nix-darwin reloads the agent → the
-#   gateway re-resolves includes against the new /etc/openclaw/base symlink.
+#   wrapper re-syncs ~/.openclaw/base and the gateway re-reads the includes.
 # - OPENCLAW_NIX_MODE is deliberately NOT set — it makes the WHOLE config immutable
 #   (resolveIsConfigReadOnly, vendored src/config/paths.ts). What we still need without
 #   it: service lifecycle stays external (OPENCLAW_SERVICE_REPAIR_POLICY=external, both
@@ -33,14 +50,17 @@
 #   off by default, so it stays silent too.
 # - $include caveats verified against vendored v2026.10.5 (src/config/includes.ts,
 #   io.read-helpers.ts, include-write-boundary.ts + @openclaw/fs-safe root-file.ts):
-#   include reads reject SYMLINK-ESCAPING paths (lexical root check + realpath recheck
-#   against OPENCLAW_INCLUDE_ROOTS — hence "/etc/openclaw:/nix/store") and HARDLINKED
-#   files (fs-safe defaults rejectHardlinks=true; nix store auto-optimisation hardlinks
-#   byte-identical files, so every base file must have store-unique content — each
-#   carries a file-specific header comment). Env substitution (${VAR} secret refs) runs
-#   AFTER include resolution, so base sections keep using the wrapper-exported vars.
-#   Configs using $include are exempt from openclaw's automatic startup migrations —
-#   schema changes on version bumps must be made in this file (as before).
+#   includes resolve inside the config dir plus OPENCLAW_INCLUDE_ROOTS, and every read
+#   is re-validated after realpath resolution and at open time by the fs-safe guarded
+#   reader (regular file, ≤ 2 MiB, no hardlinks — rejectHardlinks defaults true). The
+#   include targets here are REAL copies inside ~/.openclaw (see the double-symlink
+#   diagnosis above), so all checks pass trivially; the file-specific header comments
+#   stay anyway (identification, and a safety belt should anything ever $include the
+#   /etc/openclaw/base path directly — store auto-optimisation hardlinks byte-identical
+#   files). Env substitution (${VAR} secret refs) runs AFTER include resolution, so base
+#   sections keep using the wrapper-exported vars. Configs using $include are exempt
+#   from openclaw's automatic startup migrations — schema changes on version bumps must
+#   be made in this file (as before).
 #
 # Mutable state (sessions, credentials, workspace) lives in ~jacob/.openclaw. Secrets
 # come from sops (/run/secrets, owner jacob) and are exported by the wrapper — the
@@ -269,17 +289,21 @@
         },
       '');
 
-      # Nix-managed BASE config sections, exposed at /etc/openclaw/base (environment.etc
-      # below) and pulled into the user-owned ~/.openclaw/openclaw.json via $include.
-      # Read-only from openclaw's side: includes admitted through OPENCLAW_INCLUDE_ROOTS
-      # are excluded from write-through, so `config set` on a Nix-owned key refuses with a
-      # pointer message instead of flattening the base (vendored docs: gateway/
-      # configuration/common-tasks.md "$include"; src/config/include-write-boundary.ts).
+      # Nix-managed BASE config sections, rendered into the store under
+      # /etc/openclaw/base (environment.etc below — kept for other tooling and docs) and
+      # SYNCED by the gateway wrapper as real copies into ~/.openclaw/base/, which the
+      # user-owned ~/.openclaw/openclaw.json $includes by relative path ("base/X.json5").
+      # Copies instead of /etc include reads: on nix-darwin the /etc path is a double
+      # symlink chain into the store, which the guarded include reader rejects on macOS
+      # ("failed security checks") — files inside the config dir pass trivially. See the
+      # module header for the full diagnosis and the user-writable tradeoff (a base/ edit
+      # survives only until the next gateway start, which rewrites from Nix).
       #
-      # Each file MUST have store-unique content: the guarded include reader rejects
-      # hardlinked files (nlink > 1 — fs-safe default), and nix store auto-optimisation
-      # hardlinks byte-identical store files. The file-specific headers (plus embedded
-      # store paths in mcp/skills) make collisions effectively impossible.
+      # The files live in ~/.openclaw (not the store) at read time, so the hardlink
+      # rejection no longer applies; the store-unique file headers stay as identification
+      # and a safety belt (never $include the /etc spelling directly — nix store
+      # auto-optimisation hardlinks byte-identical files and the guarded reader rejects
+      # nlink > 1).
       #
       # JSON5, comments allowed (// only, never #). Secrets are NEVER rendered here —
       # only ${VAR} env substitution (uppercase names; wrapper exports them; inside the
@@ -391,8 +415,9 @@
       '';
 
       # One-time seed for the USER-OWNED config (~/.openclaw/openclaw.json), written only
-      # when that file is absent (or right after the one-time migration of the former
-      # Nix-rendered file — see gatewayWrapper), so later seed edits never clobber user
+      # when that file is absent (or right after the one-time migrations in
+      # gatewayWrapper — the former Nix-rendered layout, and the former absolute
+      # /etc/openclaw/base $include paths), so later seed edits never clobber user
       # data. NOTE: openclaw persists writes as plain JSON — the explanatory comments
       # below are stripped the first time `config set`/Control UI writes this file; the
       # override rules live durably in .opencode/skills/adding-openclaw-skills/SKILL.md.
@@ -401,17 +426,21 @@
         // ~/.openclaw/openclaw.json — USER-OWNED OpenClaw config (seeded once by the
         // nix-config gateway wrapper; safe to edit; `openclaw config set` writes here).
         //
-        // Nix-managed sections load from /etc/openclaw/base via $include (read-only).
+        // Nix-managed sections load from ~/.openclaw/base via relative $include. The
+        // wrapper re-syncs those files from Nix at EVERY gateway start — treat base/
+        // as read-only (a local edit or a write-through there survives only until the
+        // next start). Override in THIS file instead:
         //   override a Nix key:  add it as a SIBLING next to the section's $include —
         //                        siblings deep-merge over the base (arrays CONCATENATE)
         //   own a whole section: delete its $include line and author the section here
-        //   `openclaw config set <nix-owned key>` refuses with a pointer message.
+        // `openclaw config set` on a Nix-owned key writes through into base/ (the
+        // relative include is inside the config dir), so avoid it for those keys.
         {
-          gateway: { $include: "/etc/openclaw/base/gateway.json5" },
-          logging: { $include: "/etc/openclaw/base/logging.json5" },
-          mcp: { $include: "/etc/openclaw/base/mcp.json5" },
-          skills: { $include: "/etc/openclaw/base/skills.json5" },
-          update: { $include: "/etc/openclaw/base/update.json5" },
+          gateway: { $include: "base/gateway.json5" },
+          logging: { $include: "base/logging.json5" },
+          mcp: { $include: "base/mcp.json5" },
+          skills: { $include: "base/skills.json5" },
+          update: { $include: "base/update.json5" },
 
           // User-owned from the start: agent/model/session/channel preferences.
           agents: {
@@ -433,11 +462,14 @@
       ++ lib.optional grafanaMcpEnabled "grafana_sa_token";
       secretPath = name: config.sops.secrets.${name}.path;
 
-      # Waits for sops-install-secrets (boot race with the login agent), seeds the
-      # user-owned config on first run (with a one-time migration off the former
-      # Nix-rendered layout), then execs the gateway. The config file is never
-      # rewritten after seeding — base updates flow through the $include'd
-      # /etc/openclaw/base symlink + the OPENCLAW_NIX_CONFIG_BASE restart tie.
+      # Waits for sops-install-secrets (boot race with the login agent), syncs the
+      # Nix-managed base sections into ~/.openclaw/base (real copies — the /etc
+      # double-symlink chain is rejected by the guarded include reader on macOS; see the
+      # module header), seeds the user-owned config on first run (with one-time
+      # migrations off the former Nix-rendered layout and the former absolute
+      # /etc/openclaw/base $include paths), then execs the gateway. The config file is
+      # never rewritten after seeding — base updates re-sync base/ at the next start
+      # (OPENCLAW_NIX_CONFIG_BASE restart tie) and the gateway re-reads the includes.
       gatewayWrapper = pkgs.writeShellScript "openclaw-gateway" ''
         set -eu
 
@@ -452,8 +484,13 @@
 
         mkdir -p "$HOME/.openclaw" "$HOME/Library/Logs/openclaw"
 
+        # The launchd plist gives us a coreutils-only PATH; broaden it for the gateway,
+        # the migrations/sync below (sed), and any stdio MCP servers it spawns
+        # (NIX_PROFILES also folds in at runtime).
+        export PATH="$HOME/.nix-profile/bin:/run/current-system/sw/bin:${openclaw}/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+
         config="$HOME/.openclaw/openclaw.json"
-        # One-time migration: under the former layout this file was re-copied from
+        # One-time migration #1: under the former layout this file was re-copied from
         # /etc/openclaw/openclaw.json at EVERY start and every openclaw writer refused
         # (OPENCLAW_NIX_MODE=1), so a file carrying the old render marker provably
         # contains no user data. Back it up and re-seed with the $include layout.
@@ -464,6 +501,18 @@
               ;;
           esac
         fi
+        # One-time migration #2: rewrite absolute /etc/openclaw/base $include paths to
+        # the relative base/ form (real files inside the config dir — /etc is a double
+        # symlink chain on nix-darwin that the guarded include reader rejects). Plain
+        # quoted-prefix substitution on the include values only, backed up first; a
+        # config already on base/ (including a hand-fixed one) matches nothing and is a
+        # NO-OP. The backup is refreshed only when the migration actually fires.
+        if [ -e "$config" ] && grep -q '"/etc/openclaw/base/' "$config"; then
+          cp -p "$config" "$config.pre-base-migration.bak"
+          sed 's#"/etc/openclaw/base/#"base/#g' "$config" > "$config.tmp"
+          chmod 0600 "$config.tmp"
+          mv "$config.tmp" "$config"
+        fi
         # Seed only when absent: from here on the file is USER-OWNED and survives
         # deploys and restarts.
         if [ ! -e "$config" ]; then
@@ -471,20 +520,29 @@
           chmod 0600 "$config"
         fi
 
-        # The launchd plist gives us a coreutils-only PATH; broaden it for the gateway and
-        # any stdio MCP servers it spawns (NIX_PROFILES also folds in at runtime).
-        export PATH="$HOME/.nix-profile/bin:/run/current-system/sw/bin:${openclaw}/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+        # Sync the Nix-managed base sections as REAL copies inside the config dir (must
+        # happen before openclaw reads the config). Idempotent: the files are rewritten
+        # from the store at EVERY start, so a local edit to base/ survives only until
+        # the next gateway start — nix-config owns that directory. The copies keep the
+        # store's read-only mode (0444), so `openclaw config set` on a Nix-owned key
+        # fails with a permission error instead of silently diverging until restart;
+        # the guarded include reader only needs a readable regular file (nlink 1).
+        # Tradeoff (accepted): the former /etc design refused such writes inside
+        # openclaw; here the OS refuses them, with the same net effect.
+        baseDir="$HOME/.openclaw/base"
+        mkdir -p "$baseDir"
+        cp -f "${openclawBase}"/*.json5 "$baseDir/"
 
         export OPENCLAW_CONFIG_PATH="$HOME/.openclaw/openclaw.json"
         # $include confinement: openclaw resolves include paths only inside the config
-        # directory plus OPENCLAW_INCLUDE_ROOTS. The lexical check needs /etc/openclaw;
-        # the realpath recheck needs /nix/store (/etc entries are store symlinks).
-        # Includes under these roots are read-only for openclaw's writers. Also set
-        # system-wide (environment.variables) so the interactive CLI resolves them.
+        # directory plus OPENCLAW_INCLUDE_ROOTS. The seed's relative base/ includes need
+        # no extra root; these exports are retained for the /etc/openclaw/base spelling
+        # (other tooling/docs reference it, and older configs may still use it) and for
+        # the store realpath leg. Also set system-wide (environment.variables) so the
+        # interactive CLI resolves them.
         export OPENCLAW_INCLUDE_ROOTS="/etc/openclaw:/nix/store"
-        # Restart tie: the user config $includes from /etc/openclaw/base, a symlink
-        # swapped at activation, but the gateway re-resolves includes only at startup.
-        # Embedding the base derivation here changes THIS wrapper's hash whenever the
+        # Restart tie: the wrapper re-syncs ~/.openclaw/base from this derivation at
+        # every start, so embedding it here changes THIS wrapper's hash whenever the
         # base changes (skills and proton-mail-mcp included — both are base inputs) →
         # the launchd plist command changes → nix-darwin reloads the agent.
         export OPENCLAW_NIX_CONFIG_BASE="${openclawBase}"
@@ -523,16 +581,20 @@
       ++ lib.optional onepasswordMcpEnabled onepasswordMcpSa
       ++ lib.optional grafanaMcpEnabled grafanaMcp;
 
-      # Nix-managed base config sections, exposed as /etc/openclaw/base (a symlink into
-      # the store) and $included by the user-owned ~/.openclaw/openclaw.json — see
+      # Nix-managed base config sections, still exposed as /etc/openclaw/base (a symlink
+      # into the store) for other tooling and docs — the GATEWAY reads the copies the
+      # wrapper syncs into ~/.openclaw/base instead (the /etc double-symlink chain is
+      # rejected by openclaw's guarded include reader on nix-darwin). See
       # openclawBase/openclawSeed above for the merge + override semantics.
       environment.etc."openclaw/base".source = openclawBase;
 
-      # Every openclaw process on mini (gateway via the wrapper, interactive CLI via the
-      # login environment) must resolve $include paths under /etc/openclaw/base: includes
-      # are confined to the config directory unless OPENCLAW_INCLUDE_ROOTS lists extra
-      # roots. /nix/store covers the realpath recheck leg (/etc entries are store
-      # symlinks and the guarded reader re-validates canonical paths against the roots).
+      # Include confinement for EVERY openclaw process on mini (gateway via the wrapper,
+      # interactive CLI via the login environment): includes resolve inside the config
+      # directory unless OPENCLAW_INCLUDE_ROOTS lists extra roots. The seed's relative
+      # base/ includes need no extra root; the exports stay so the /etc/openclaw/base
+      # spelling keeps working for other tooling and legacy configs. /nix/store covers
+      # the realpath recheck leg (/etc entries are store symlinks and the guarded
+      # reader re-validates canonical paths against the roots).
       environment.variables.OPENCLAW_INCLUDE_ROOTS = "/etc/openclaw:/nix/store";
 
       # Per-service sops file (module-local secrets/<host>.yaml), consumed by the
