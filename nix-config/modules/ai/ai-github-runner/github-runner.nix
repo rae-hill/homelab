@@ -121,12 +121,12 @@
       # SOLVENCY: the token file must exist before the unit starts, or the
       # service restart-loops. Two supported provisioning mechanisms:
       #   (a) sops (owner, preferred — this repo's secret path):
-      #       sops.secrets.github_runner_token = { sopsFile = …/nixos.yaml;
-      #         owner = "root"; mode = "0400"; path = tokenFile; }
-      #       The declaration is NOT added here yet because the secret file
-      #       does not exist in the tree and sops-nix validates sopsFile at
-      #       eval time (pathExists-gate pattern: host-nixos-deploy). The
-      #       owner adds it live, exactly like step_deploy_oidc_client_secret.
+      #       the pathExists-gated sops.secrets.github_runner_token
+      #       declaration ALREADY LIVES in system-configs/nixos/deploy.nix
+      #       (host-nixos-deploy module); the owner only creates the secret
+      #       file system-configs/nixos/secrets/github-runner.yaml with key
+      #       github_runner_token (docs/deploy-runbook.md step C) — eval stays
+      #       green before and after, exactly like step_deploy_oidc_client_secret.
       #   (b) a plain root-owned 0400 file (test/bring-up only):
       #       install -m 0400 /dev/null /run/secrets/github-runner-token
       #       — root filesystem is tmpfs-backed for /run, so this vanishes on
