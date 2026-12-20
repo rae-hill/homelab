@@ -26,7 +26,7 @@ usage: deploy <host|all|list> [extra args -> morph]
 hosts:
   aedilis | augustus | cicero | praeconinus   morph (remote NixOS)
   nixos                                       local nixos-rebuild switch
-  mini                                        ssh + darwin-rebuild (on mini)
+  mini                                        ssh + sudo darwin-rebuild (on mini)
   all                                         fleet (tag order) + nixos + mini
 
 examples:
@@ -110,8 +110,27 @@ deploy_nixos() {
 deploy_mini() {
   echo "deploy: mini — darwin-rebuild over ssh; mini pulls origin/main," >&2
   echo "deploy:   so merged state is what lands (Controller: merge to origin/main BEFORE mini)" >&2
-  ssh jacob@mini.plato-splunk.media \
-    'set -e; cd ~/git/homelab && git pull --ff-only && darwin-rebuild switch --flake ".#mini"'
+  # nix-darwin now requires ROOT for switch/activate/rollback/check:
+  # repos/nix-darwin/pkgs/nix-tools/darwin-rebuild.sh:149 exits 1 with
+  # "system activation must now be run as root" otherwise, and the CHANGELOG
+  # records "darwin-rebuild must now be run as root … all activation scripts
+  # are now executed as root". Migration prerequisites are already satisfied:
+  # system.primaryUser = "jacob" (system-configs/mini/programs.nix) and there
+  # are no extra/pre/postUserActivation overrides (those options were removed).
+  #   -t          remote sudo needs a TTY to prompt on. There is no NOPASSWD
+  #               anywhere in this repo and none may be added
+  #               (docs/morph-deploy-plan.md §9), so the prompt is the design.
+  #   env PATH=…  LOAD-BEARING: macOS sudo applies a secure_path that omits
+  #               /run/current-system/sw/bin and the nix profile bin, so
+  #               without it neither darwin-rebuild nor nix resolves and the
+  #               failure is "command not found" rather than activation.
+  #               Quoted inside the single-quoted remote command, so $PATH
+  #               expands REMOTELY (jacob's PATH), which is what we want.
+  # The `git pull` stays UNPRIVILEGED on purpose — running it under sudo would
+  # leave root-owned files inside jacob's checkout.
+  # Owner-verified working invocation, 2026-12-19.
+  ssh -t jacob@mini.plato-splunk.media \
+    'set -e; cd ~/git/homelab && git pull --ff-only && sudo env PATH="$PATH" darwin-rebuild switch --flake ".#mini"'
 }
 
 target="${1:-}"
