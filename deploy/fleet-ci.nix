@@ -13,7 +13,7 @@
 #     deployer-sudoers.nix), never jacob/admin.
 #  2. targetHost = the MagicDNS names for ALL hosts, including augustus and
 #     cicero. The CI leg reaches hosts only through the tailnet (the workflow's
-#     Tailscale action joins the runner as tag:ci), so public DNS is neither
+#     Tailscale action joins the runner as tag:client-deploy), so public DNS is neither
 #     needed nor wanted — and praeconinus's isolation from step-ca (option A,
 #     §8.5) is preserved: nothing here depends on step-ca or Kanidm.
 #  3. The `nixos` (workstation) entry is DROPPED: the workstation and the

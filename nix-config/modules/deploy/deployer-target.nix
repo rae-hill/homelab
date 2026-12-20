@@ -4,7 +4,7 @@
 # Adds:
 #   1. the restricted `deployer` login (deployer-user.nix);
 #   2. activation-only sudo for it (deployer-sudoers.nix);
-#   3. Tailscale SSH (`--ssh`) so tailscaled authenticates the `tag:ci` node
+#   3. Tailscale SSH (`--ssh`) so tailscaled authenticates the `tag:client-deploy` node
 #      against the tailnet ACL (sshd is bypassed entirely on this path).
 #
 # praeconinus already carried a hand-written `--ssh` (its management path is

@@ -5,9 +5,17 @@
 # permission (§3.2), so agent PRs cannot touch this path.
 #
 # Auth = option A (Tailscale workload identity federation, §8.5): the runner
-# joins the tailnet as an ephemeral `tag:ci` node; the tailnet ACL grants
-# `tag:ci → deployer@<host>` SSH and the per-host tailscaled `--ssh` server
-# authenticates it. No long-lived secret in GitHub (client ID + audience are
+# joins the tailnet as an ephemeral `tag:client-deploy` node. TWO tailnet
+# policy legs are required for a deploy to work (runbook step A):
+#   1. an `ssh` rule `tag:client-deploy → tag:server-deploy` users [deployer]
+#      — authenticates the login;
+#   2. a network grant for the same src/dst on port 22 — carries the packets.
+#      The policy is grants-only and default-deny, so with the ssh rule alone
+#      `tailscale ping` still succeeds and then ssh hangs or is refused.
+# The tag names here MUST match the tags selected on the federated identity
+# credential in the Tailscale admin console; `--advertise-tags` is rejected
+# otherwise ("requested tags [...] are invalid or not permitted").
+# No long-lived secret in GitHub (client ID + audience are
 # public identifiers), no dependency on Kanidm/step-ca — so a broken augustus
 # or cicero can still be deployed back to health, and praeconinus stays
 # deployable during a CA/IDM outage.
@@ -57,6 +65,22 @@ jobs:
     # A cold full-fleet build is 1–3 h on a GitHub-hosted runner; the warm
     # store makes the normal path minutes. Cap generously, never silently.
     timeout-minutes: 180
+    # ENVIRONMENT-SCOPED SECRETS: TS_OAUTH_CLIENT_ID / TS_AUDIENCE live on the
+    # `github-actions-deploy` environment, and GitHub injects environment
+    # secrets ONLY into a job that names that environment — without this line
+    # they expand to empty strings and the OIDC exchange fails obscurely.
+    # Declaring it also CHANGES THE OIDC `sub` CLAIM: from
+    # `repo:rae-hill/homelab:ref:refs/heads/main` to
+    # `repo:rae-hill/homelab:environment:github-actions-deploy` (environment
+    # takes precedence over ref/pull_request), which is the subject the
+    # Tailscale federated identity credential was created to match. The
+    # environment's deployment branch rule (`main` only) is the COMPENSATING
+    # CONTROL for the branch scoping that the environment-form subject loses:
+    # without it a workflow_dispatch from ANY branch presents an identical
+    # subject and gets the same tag:client-deploy fleet access. Do NOT add
+    # required reviewers here — that would make every merge-triggered deploy
+    # wait on a human click and defeat unattended deploys.
+    environment: github-actions-deploy
     permissions:
       contents: read # actions/checkout
       id-token: write # Tailscale workload identity federation (OIDC)
@@ -65,9 +89,55 @@ jobs:
       # ("git+file://…") needs BOTH (dirty-tree guard, plan §7.2).
       - uses: actions/checkout@v4
 
+      # FAIL FAST on unprovisioned federation secrets — for BOTH tailnet-join
+      # paths, which is why this is its own UNGATED step. TS_OAUTH_CLIENT_ID /
+      # TS_AUDIENCE are ENVIRONMENT secrets of `github-actions-deploy`; GitHub
+      # injects them only because the job declares `environment:` below, so an
+      # env-scoped secret with no environment on the job expands to the EMPTY
+      # STRING. Unguarded, that surfaces as an opaque Tailscale
+      # "failed to exchange JWT for access token: ... 400: invalid request"
+      # (observed live: run 50587461649 — ~6 s, before morph, log showed
+      # `TS_AUDIENCE:` empty). Not gated on runner.environment so it ALSO
+      # covers the GitHub-hosted escape path, which hands the same two values
+      # straight to tailscale/github-action — the path a panicking operator
+      # reaches for when the workstation runner is down. This step is also the
+      # control that catches a typo'd environment name, since GitHub
+      # auto-creates an environment with no branch policy.
+      - name: Assert federation secrets are present
+        env:
+          TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+        run: |
+          set -euo pipefail
+          fail=0
+          # Whitespace-only counts as missing: it passes `-z` but breaks curl.
+          case "${TS_CLIENT_ID}" in
+            *[![:space:]]*) ;;
+            *)
+              echo "::error::secrets.TS_OAUTH_CLIENT_ID is empty or blank. It must be an ENVIRONMENT secret of 'github-actions-deploy', and this job must declare that environment (whose deployment branch rule must allow the ref)."
+              fail=1
+              ;;
+          esac
+          case "${TS_AUDIENCE}" in
+            *[![:space:]]*) ;;
+            *)
+              echo "::error::secrets.TS_AUDIENCE is empty or blank. Same cause and same fix as TS_OAUTH_CLIENT_ID."
+              fail=1
+              ;;
+          esac
+          [ "${fail}" -eq 0 ] || exit 1
+
       # Nix is already present on the self-hosted workstation runner; install
       # it only on the GitHub-hosted escape path (runs-on flipped to
       # ubuntu-latest).
+      # NOTE: `runner.environment` here is the RUNNER TYPE context
+      # ('github-hosted' | 'self-hosted'), set by the runner service — it is
+      # UNRELATED to the job-level `environment:` key above, which governs
+      # secret scoping, protection rules and the OIDC `sub` claim. Declaring
+      # the job environment does not change what `runner.environment`
+      # evaluates to, which step runs, or `runs-on` selection. A future editor
+      # writing `if: environment == ...` would get an EMPTY context and a
+      # permanently dead branch.
       - name: Install Nix (GitHub-hosted escape path only)
         if: runner.environment == 'github-hosted'
         uses: cachix/install-nix-action@v31
@@ -87,7 +157,11 @@ jobs:
           sock="${RUNNER_TEMP}/tailscaled.sock"
           echo "TS_SOCKET=${sock}" >> "${GITHUB_ENV}"
 
-          # Per-run OIDC token -> ephemeral tag:ci node (no stored secret).
+          # Secrets were already asserted non-empty (and non-blank) by the
+          # ungated "Assert federation secrets are present" step above, which
+          # covers this path AND the GitHub-hosted escape path.
+
+          # Per-run OIDC token -> ephemeral tag:client-deploy node (no stored secret).
           id_token="$(curl -sSf \
             -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${TS_AUDIENCE}" | jq -r '.value')"
@@ -98,12 +172,15 @@ jobs:
 
           # Userspace networking: no /dev/net/tun, no capabilities, no root.
           # State in memory: the node is ephemeral by construction.
+          # NO --accept-routes: the targets are reached by MagicDNS name over
+          # the tailnet (through `tailscale nc` below), so subnet routes are
+          # not needed — accepting them would widen this node into any LAN
+          # subnet a peer advertises, for no benefit (least privilege).
           tailscaled --tun=userspace-networking --state=mem: \
             --socket="${sock}" --no-logs-no-support &
           tailscale --socket="${sock}" up \
-            --advertise-tags=tag:ci \
+            --advertise-tags=tag:client-deploy \
             --hostname="gh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            --accept-routes \
             --client-id="${TS_CLIENT_ID}?preauthorized=true&ephemeral=true" \
             --id-token="${id_token}" \
             --timeout=2m
@@ -125,7 +202,7 @@ jobs:
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           audience: ${{ secrets.TS_AUDIENCE }}
-          tags: tag:ci
+          tags: tag:client-deploy
           version: latest
 
       # Verify connectivity before the deploy step — tailnet propagation is
@@ -134,8 +211,39 @@ jobs:
         run: |
           set -euo pipefail
           ts() { if [ -n "${TS_SOCKET:-}" ]; then tailscale --socket="${TS_SOCKET}" "$@"; else tailscale "$@"; fi; }
+          # --until-direct=false IS LOAD-BEARING. `tailscale ping` defaults to
+          # --until-direct=true and EXITS 1 when the pong arrives via a DERP
+          # relay ("direct connection not established"), which under `set -e`
+          # aborts the job before morph ever runs. The structural argument is
+          # what matters: a fresh EPHEMERAL node is DERP-first by definition,
+          # because hole punching has not happened yet — so the default would
+          # fail every single run regardless of which hosts are relayed at any
+          # given moment. (At measurement time on tailscale 1.104.5 from this
+          # runner host, praeconinus answered via DERP(den) with rc=1; augustus
+          # did too until the owner allowed UDP 41641 between the workstation
+          # and server VLANs, after which it became a 1ms direct LAN path. Path
+          # state is transient — do not rely on it.) Reachability, not
+          # directness, is what this gate is for.
+          #
+          # THE BOUNDED RETRY IS ALSO LOAD-BEARING. `-c 1` still exits 1
+          # INSTANTLY with "no matching peer" when the target is absent from the
+          # local netmap, and a just-joined ephemeral node's netmap may not have
+          # converged yet — the same flake class one layer deeper. Three attempts
+          # 5s apart: a genuinely unreachable host still fails, after ~15s.
           for host in aedilis augustus cicero praeconinus; do
-            ts ping -c 1 "${host}.neko-bicolor.ts.net"
+            reachable=0
+            for attempt in 1 2 3; do
+              if ts ping --until-direct=false -c 1 "${host}.neko-bicolor.ts.net"; then
+                reachable=1
+                break
+              fi
+              echo "::warning::${host} not pingable yet (attempt ${attempt}/3) — waiting for netmap convergence"
+              sleep 5
+            done
+            if [ "${reachable}" -ne 1 ]; then
+              echo "::error::${host} unreachable after 3 attempts — check the tailnet ACL (port 22 grant + ssh rule) and that the host is online"
+              exit 1
+            fi
           done
 
       - name: Show the deploy target
