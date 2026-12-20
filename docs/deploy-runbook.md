@@ -346,12 +346,24 @@ broker returns "Permission denied" on the socket, this is why.
 ## Phase 5 — First issuance (the live claim verification)
 
 ```sh
+# 0. Both steps below need the deploy-token-broker GROUP (the socket is
+#    srw-rw---- to it) AND a session that actually carries it — supplementary
+#    groups do not apply to sessions started before the workstation deploy.
+#    Prefix with `sg deploy-token-broker -c '…'`, or re-login. A failure here
+#    looks like "token broker returned no token" with NO new journalctl entry,
+#    because the connection dies at the socket before systemd spawns a unit.
+#
+# NOTE: use `nc -U`, NOT `socat`. socat is not in the operator's shell PATH —
+# it is only in deploy-ssh-cert's own runtimeInputs (deploy-ssh-cert.nix:39),
+# so the helper itself is unaffected. The system nc is libressl's and supports
+# -U (Use UNIX domain socket).
 # 1. Broker smoke test — prints a JWT (ey…) with no trailing newline:
-socat - UNIX-CONNECT:/run/deploy-token-broker/token.sock | head -c 40; echo
+nc -U /run/deploy-token-broker/token.sock </dev/null | head -c 40; echo
 
 # 2. VERIFY the client-credentials token claims (plan §3.5 is doc-derived —
-#    this is the live proof). Capture one token and decode:
-T="$(socat - UNIX-CONNECT:/run/deploy-token-broker/token.sock)"
+#    this is the live proof). Each connection burns one SINGLE-USE token, so
+#    capture once and do not reuse it for issuance:
+T="$(nc -U /run/deploy-token-broker/token.sock </dev/null)"
 step crypto jwt show <<< "$T"        # or: cut -d. -f2 <<<"$T" | base64 -d 2>/dev/null | jq
 #    EXPECT:  iss = https://idm.plato-splunk.media/oauth2/openid/step-deploy
 #             aud = step-deploy   (string or single-element list)
