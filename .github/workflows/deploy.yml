@@ -65,6 +65,22 @@ jobs:
     # A cold full-fleet build is 1–3 h on a GitHub-hosted runner; the warm
     # store makes the normal path minutes. Cap generously, never silently.
     timeout-minutes: 180
+    # ENVIRONMENT-SCOPED SECRETS: TS_OAUTH_CLIENT_ID / TS_AUDIENCE live on the
+    # `github-actions-deploy` environment, and GitHub injects environment
+    # secrets ONLY into a job that names that environment — without this line
+    # they expand to empty strings and the OIDC exchange fails obscurely.
+    # Declaring it also CHANGES THE OIDC `sub` CLAIM: from
+    # `repo:rae-hill/homelab:ref:refs/heads/main` to
+    # `repo:rae-hill/homelab:environment:github-actions-deploy` (environment
+    # takes precedence over ref/pull_request), which is the subject the
+    # Tailscale federated identity credential was created to match. The
+    # environment's deployment branch rule (`main` only) is the COMPENSATING
+    # CONTROL for the branch scoping that the environment-form subject loses:
+    # without it a workflow_dispatch from ANY branch presents an identical
+    # subject and gets the same tag:client-deploy fleet access. Do NOT add
+    # required reviewers here — that would make every merge-triggered deploy
+    # wait on a human click and defeat unattended deploys.
+    environment: github-actions-deploy
     permissions:
       contents: read # actions/checkout
       id-token: write # Tailscale workload identity federation (OIDC)
@@ -94,6 +110,17 @@ jobs:
           set -euo pipefail
           sock="${RUNNER_TEMP}/tailscaled.sock"
           echo "TS_SOCKET=${sock}" >> "${GITHUB_ENV}"
+
+          # FAIL FAST on unprovisioned secrets. These live as ENVIRONMENT
+          # secrets (github-actions-deploy), which GitHub injects ONLY because
+          # this job declares `environment:` above — an env-scoped secret with
+          # no `environment:` on the job expands to the empty string, and the
+          # failure surfaces as a confusing curl/audience error deep in the
+          # OIDC exchange. Say the real thing instead.
+          if [ -z "${TS_CLIENT_ID:-}" ] || [ -z "${TS_AUDIENCE:-}" ]; then
+            echo "::error::TS_OAUTH_CLIENT_ID / TS_AUDIENCE are empty. They are environment secrets of 'github-actions-deploy'; this job must declare that environment (and the environment's deployment branch rule must allow the ref)."
+            exit 1
+          fi
 
           # Per-run OIDC token -> ephemeral tag:client-deploy node (no stored secret).
           id_token="$(curl -sSf \
@@ -145,8 +172,17 @@ jobs:
         run: |
           set -euo pipefail
           ts() { if [ -n "${TS_SOCKET:-}" ]; then tailscale --socket="${TS_SOCKET}" "$@"; else tailscale "$@"; fi; }
+          # --until-direct=false IS LOAD-BEARING. `tailscale ping` defaults to
+          # --until-direct=true and EXITS 1 when the pong arrives via a DERP
+          # relay ("direct connection not established"), which under `set -e`
+          # aborts the job before morph ever runs. A fresh ephemeral node is
+          # DERP-first by definition (hole punching has not happened yet), so
+          # the default would fail every run — measured live from this runner
+          # host with tailscale 1.104.5: augustus and praeconinus both answer
+          # `via DERP(den)` with rc=1. Reachability, not directness, is what
+          # this gate is for.
           for host in aedilis augustus cicero praeconinus; do
-            ts ping -c 1 "${host}.neko-bicolor.ts.net"
+            ts ping --until-direct=false -c 1 "${host}.neko-bicolor.ts.net"
           done
 
       - name: Show the deploy target

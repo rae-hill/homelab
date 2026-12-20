@@ -607,8 +607,9 @@ Per host (augustus, cicero, aedilis, praeconinus):
    authenticates the login but does not carry the packets, and a grants-only
    default-deny policy blocks port 22 without it (runbook step A.5). Beyond
    that, tighten grants so `tag:client-deploy` can reach **nothing else** (no
-   workstation, no mini until phase 5, no service ports). Live in the tailnet
-   policy as of 2026-12-19 except the port-22 grant. Tailscale SSH
+   workstation, no mini until phase 5, no service ports). All three legs —
+   both tags, the ssh rule and the port-22 grant — are LIVE in the tailnet
+   policy as of 2026-12-20. Tailscale SSH
    bypasses local sshd (tailscaled handles auth against the ACL), so
    `users-human.nix`'s `authorizedPrincipals`/`authorizedKeys` and the
    step-ca cert machinery are untouched by this path.
@@ -956,9 +957,15 @@ outside the PR flow.
   `.github/workflows/deploy.yml` (owner-authored or owner-blessed, §10.3),
   shellcheck-gate harvest for any new scripts.
 - Owner/admin-console: Tailscale federated identity (`auth_keys` scope,
-  `tag:client-deploy`), tailnet ACL: `tagOwners` + ssh rule `tag:client-deploy → deployer@{4 hosts}`
+  credential tag `tag:client-deploy`, and — because the secrets are
+  environment-scoped — the `github-actions-deploy` environment), tailnet ACL:
+  `tagOwners` for `tag:client-deploy` + `tag:server-deploy`, ssh rule
+  `tag:client-deploy → dst [tag:server-deploy]` users `[deployer]`, AND the
+  network grant on port 22 for the same src/dst (both legs required)
   - deny-everything-else grants for tag:client-deploy; GitHub Actions secrets
-    `TS_OAUTH_CLIENT_ID`/`TS_AUDIENCE`; register the self-hosted runner.
+    `TS_OAUTH_CLIENT_ID`/`TS_AUDIENCE` on the `github-actions-deploy`
+    ENVIRONMENT (not repo level) with a `main`-only deployment branch rule;
+    register the self-hosted runner.
 - Sequenced bring-up: deploy the target-side nix changes MANUALLY first
   (deployer user + sudoers + `--ssh` — break-glass path, exactly today's
   mechanics); verify `tailscale ssh deployer@aedilis true` from a manually
@@ -1268,10 +1275,21 @@ value is not a runtime result, and the round-1 table conflated them.
 
 ### 17.4 What awaits the owner (blocking the flip)
 
-1. Tailscale admin console: `tag:client-deploy` + tagOwners, the federated identity
-   (`auth_keys` scope), the SSH ACL rule, and an audit that `tag:client-deploy` reaches
-   nothing else (§8.3 item 4). Click-by-click in `docs/deploy-runbook.md`.
-2. GitHub Actions secrets `TS_OAUTH_CLIENT_ID` / `TS_AUDIENCE`.
+1. Tailscale admin console: `tag:client-deploy` AND `tag:server-deploy` +
+   tagOwners for both; apply `tag:server-deploy` to aedilis/augustus/cicero/
+   praeconinus only; the federated identity (`auth_keys` scope, credential tag
+   `tag:client-deploy`); the SSH ACL rule `tag:client-deploy → dst
+   [tag:server-deploy]` users `[deployer]`; **the network grant on port 22 for
+   the same src/dst** (an ssh rule authenticates but does not carry packets);
+   and an audit that `tag:client-deploy` reaches nothing else (§8.3 item 4).
+   Click-by-click in `docs/deploy-runbook.md`. **DONE 2026-12-20** (verified:
+   Tailnet Lock off via `tailscale lock status`; the four targets tagged and
+   `nixos`/`mini` not, via the live netmap).
+2. GitHub Actions secrets `TS_OAUTH_CLIENT_ID` / `TS_AUDIENCE` — as
+   ENVIRONMENT secrets of `github-actions-deploy`, which the workflow's `fleet`
+   job declares; that environment carries a `main`-only deployment branch rule
+   as the compensating control for the branch scoping the environment-form OIDC
+   `sub` claim loses. **DONE 2026-12-20.**
 3. Fine-grained PAT (`self-hosted runners: R/W`, 90 d) → sops →
    `system-configs/nixos/secrets/github-runner.yaml` + the declaration in
    `deploy.nix` (runbook C).

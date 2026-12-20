@@ -73,6 +73,12 @@
    identity credential:
    - Issuer: GitHub; Repository: `rae-hill/homelab`; Workflow: `deploy.yml`;
      Branch: `main` (and allow the `workflow_dispatch` ref if the UI offers it);
+   - **Tags: select `tag:client-deploy`.** This is the step that is easiest to
+     miss and hardest to diagnose: the tags passed to `--advertise-tags` MUST
+     match the tags selected on the credential, or registration fails with
+     `requested tags [...] are invalid or not permitted`. If the credential was
+     created for a GitHub Actions **environment**, also record the environment
+     name here — it changes the OIDC `sub` claim (see B.2).
    - Scopes: **`auth_keys` (writable)** — required for node registration;
    - Copy the **client ID** and the **audience** it shows. Neither is secret.
 4. **Access controls → SSH rules** (the `ssh` block of the policy file). Add,
@@ -104,9 +110,13 @@
      `autogroup:self` either.
    - SSH rules are a **queue, not a union**: the destination checks rules in
      order and stops at the first one matching BOTH the source device and the
-     requested login. `deployer` appears in no human-src rule, so a human
-     cannot log in as `deployer` even on a host carrying both
-     `tag:server-ssh` and `tag:server-deploy`.
+     requested login. In THIS policy no human-src rule names `deployer`, so a
+     human cannot log in as `deployer` even on a host carrying both
+     `tag:server-ssh` and `tag:server-deploy`. That conclusion is only as good
+     as the `users` lists: a human-src rule naming `autogroup:nonroot` (the
+     default's value, quoted above) WOULD match `deployer`, since it is a
+     non-root local user. If you ever edit the human rule, re-check its
+     `users` list before relying on this.
 5. **Access controls → Grants — REQUIRED, not optional.** An `ssh` rule
    authenticates the login; it does not carry the packets. Tailscale's docs
    are explicit that a Tailscale SSH connection needs BOTH a network rule for
@@ -128,10 +138,24 @@
    (disco pings are path discovery, not user traffic — they prove nothing
    about port 22) and then ssh fails with a timeout or refused connection. Do
    not read a green ping step as proof of the grant.
+   **Related trap in that same ping step:** `tailscale ping` defaults to
+   `--until-direct=true` and **exits 1 when the pong comes back via a DERP
+   relay**, printing "direct connection not established". Under the workflow's
+   `set -euo pipefail` that aborts the job before morph runs — and a fresh
+   ephemeral node is DERP-first by definition. The workflow therefore passes
+   `--until-direct=false` (measured live on tailscale 1.104.5: augustus and
+   praeconinus both answer `via DERP(den)` with rc=1 from the runner host,
+   which is on a segregated VLAN with no LAN path to the servers). If you ever
+   see the reachability step fail while `tailscale ping` "works" by hand, check
+   for a DERP-relayed pong.
 6. **Access controls → policy `tests`** (recommended: free, validated when
    you save, and pins the blast radius against future policy edits). If the
    console rejects a tag as a test `src`, drop this block — it is a
-   regression net, not a requirement:
+   regression net, not a requirement. The `mbp` / `ipad` names are the
+   policy's own `hosts`-map aliases (not MagicDNS node names, which are
+   `jacobs-macbook-pro` / `ipad174`) and are already used by the live policy's
+   existing tests, so they resolve; if a future policy drops the `hosts`
+   section, switch these to the real node names:
 
    ```jsonc
    {
@@ -147,21 +171,46 @@
    the workstation deploy (step C). No click needed to _create_ it — the
    module registers it — but if "Require approval for first-time
    contributors" or runner-group restrictions exist, allow the default group.
-2. **Secrets → Actions**: add
-   - `TS_OAUTH_CLIENT_ID` — the federated identity client ID from A.3;
-   - `TS_AUDIENCE` — the audience from A.3.
-     Both are non-secret identifiers; storing them as secrets is only for
-     convenience (plan §10.1). _(If you ever fall back to an OAuth client
-     secret instead of federation, add `TS_OAUTH_SECRET` and change the
-     workflow's `audience:` to `oauth-secret:` — a deviation from option A,
-     prefer federation.)_
+2. **Secrets — these are ENVIRONMENT secrets, and that has consequences.**
+   `TS_OAUTH_CLIENT_ID` (the federated identity client ID from A.3) and
+   `TS_AUDIENCE` (its audience) live on the **`github-actions-deploy`
+   environment**, not at repository level. Both are non-secret identifiers;
+   storing them as secrets is only for convenience (plan §10.1). GitHub
+   injects environment secrets **only** into a job that declares
+   `environment:`, so `deploy.yml`'s `fleet` job declares
+   `github-actions-deploy` — without that line both expand to empty strings
+   and the OIDC exchange fails with a confusing curl/audience error (the
+   workflow now fails fast with an explicit message instead).
+   **Declaring an environment changes the OIDC `sub` claim.** GitHub's
+   precedence is environment > pull_request > ref, so the subject becomes
+   `repo:rae-hill/homelab:environment:github-actions-deploy` INSTEAD OF
+   `repo:rae-hill/homelab:ref:refs/heads/main`, and the Tailscale federated
+   identity's Subject must match that form (A.3 — select the environment when
+   creating the credential). The trade: the subject no longer names a branch,
+   so without a compensating control a `workflow_dispatch` from ANY branch
+   would present an identical subject and get the same `tag:client-deploy`
+   fleet access.
+   **Compensating control (required):** the environment's _Deployment branches
+   and tags_ rule allows `main` only — either the "Default branch" preset
+   (`protected_branches: true`) or a `main` custom pattern. Then GitHub refuses
+   the environment on other branches, so those runs get neither the secrets nor
+   a matching subject. Note `can_admins_bypass: true` on the environment: this
+   is a guardrail, not a hard boundary.
+   **Do NOT add required reviewers** to this environment — every
+   merge-triggered deploy would then wait for a human click, defeating
+   unattended deploys (which is the point of phase 4).
+   _(If you ever fall back to an OAuth client secret instead of federation, add
+   `TS_OAUTH_SECRET` to the same environment and change the workflow's
+   `audience:` to `oauth-secret:` — a deviation from option A, prefer
+   federation.)_
 3. **General → Workflow permissions**: leave at "Read repository contents"
    (the workflow's top-level `permissions: {}` + per-job block already scope
    it; this setting is a backstop).
-4. Optional: **Environments → `fleet`** with a required reviewer, if you want
-   a manual click before every deploy (the workflow does not currently
-   reference the environment; adding it is a one-line change — see the
-   §13 Q10 note).
+4. **Environments → `github-actions-deploy`** is NOT optional — the job
+   references it (see B.2). Keep its protection rules to the `main` branch
+   rule only. If you additionally want a manual click before every deploy,
+   that is a deliberate trade against unattended operation; the §13 Q10 note
+   covers it.
 
 **C. Runner registration token (sops-provisioned — owner only)**
 
