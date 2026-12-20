@@ -492,7 +492,7 @@ jobs:
     permissions:
       contents: read # checkout
       id-token: write # tailscale workload identity federation
-    environment: fleet # optional protection rule, §13 Q10
+    environment: github-actions-deploy # REQUIRED, not optional — see D8 (superseded) + runbook B.2/B.4
     steps:
       - uses: actions/checkout@v4 # real .git + clean tree: fleet.nix's
       # builtins.getFlake ("git+file://" + …)
@@ -607,9 +607,11 @@ Per host (augustus, cicero, aedilis, praeconinus):
    authenticates the login but does not carry the packets, and a grants-only
    default-deny policy blocks port 22 without it (runbook step A.5). Beyond
    that, tighten grants so `tag:client-deploy` can reach **nothing else** (no
-   workstation, no mini until phase 5, no service ports). All three legs —
-   both tags, the ssh rule and the port-22 grant — are LIVE in the tailnet
-   policy as of 2026-12-20. Tailscale SSH
+   workstation, no mini until phase 5, no service ports). All the legs —
+   `tagOwners` for both tags, the ssh rule, and the port-22 grant — are LIVE in
+   the tailnet policy as of 2026-12-19 (independently re-verified: Tailnet Lock
+   off, `tag:server-deploy` on all four targets and absent from `nixos`/`mini`).
+   Tailscale SSH
    bypasses local sshd (tailscaled handles auth against the ACL), so
    `users-human.nix`'s `authorizedPrincipals`/`authorizedKeys` and the
    step-ca cert machinery are untouched by this path.
@@ -712,19 +714,19 @@ if the module supports it (prevents cross-job state).
 
 ### 10.1 Where every credential lives
 
-| Credential                                                     | Kind                                          | Lives in                                                                                                         | Reaches                                                                                        | Rotation                                                   |
-| -------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Author fine-grained PAT                                        | GitHub token, 90d                             | **sops**: `modules/ai/mcp-github/secrets/nixos.yaml` → jacob HM sops 0400; value only in the wrapper's child env | PR create/update on rae-hill/homelab                                                           | Recreate PAT → `sops` edit (owner) → `home-manager switch` |
-| Reviewer fine-grained PAT                                      | GitHub token, 90d                             | **sops**: reviewer-only age recipient file (NOT the shared all-hosts key group), 0400 owner `reviewer`           | PR review + `agent-review/qwen4-max` status                                                    | Same, reviewer stack                                       |
-| Reviewer GitHub account creds + 2FA seed                       | Human-style login                             | **1Password** (owner vault)                                                                                      | Account recovery                                                                               | Owner                                                      |
-| T3 webhook HMAC secret                                         | Shared secret                                 | T3 task config + GitHub repo webhook settings; **1Password** note for the human                                  | Proves webhook sender                                                                          | T3 task "Rotate" + update GitHub webhook                   |
-| `TS_OAUTH_CLIENT_ID` / `TS_AUDIENCE`                           | **Non-secret** federated-identity identifiers | GitHub Actions secrets (convenience) or variables                                                                | Runner → Tailscale control plane                                                               | Recreate federated identity in Tailscale admin console     |
-| Tailscale OAuth client secret (ONLY if federation is rejected) | Long-lived secret                             | GitHub Actions secret `TS_OAUTH_SECRET`                                                                          | Same                                                                                           | Admin console                                              |
-| CI SSH key for mini (ONLY if §8.4 option (b))                  | Long-lived secret                             | GitHub Actions secret + pubkey on mini                                                                           | `jacob@mini` ssh                                                                               | Rotate keypair; redeploy pubkey                            |
-| Deployer sudoers rule                                          | Not a secret — nix config                     | `nix-config/modules/deploy/deployer-sudoers.nix` (git, reviewed)                                                 | Activation commands as root                                                                    | Code review + normal deploy                                |
-| `step_deploy_oidc_client_secret` (EXISTING)                    | Kanidm basic secret                           | sops `identity-kanidm/secrets/step-deploy-m2m.yaml` (unchanged)                                                  | Manual/break-glass deploy path only — **CI never touches it**                                  | `deploy-runbook.md` phase 1                                |
-| Nano sk key + `ssh_sk_pin` (EXISTING)                          | Hardware-backed                               | YubiKey + sops (unchanged)                                                                                       | Owner/supervisor git push over SSH, break-glass deploys                                        | `nano-yubikey-ssh-enrollment.md`                           |
-| GitHub `GITHUB_TOKEN` (workflow-scoped)                        | Per-run automatic                             | workflow only                                                                                                    | `contents: read` + `id-token: write` per job; top-level `permissions: {}` (ci.yml house style) | Per-run                                                    |
+| Credential                                                     | Kind                                          | Lives in                                                                                                                                                                                                                                           | Reaches                                                                                        | Rotation                                                   |
+| -------------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Author fine-grained PAT                                        | GitHub token, 90d                             | **sops**: `modules/ai/mcp-github/secrets/nixos.yaml` → jacob HM sops 0400; value only in the wrapper's child env                                                                                                                                   | PR create/update on rae-hill/homelab                                                           | Recreate PAT → `sops` edit (owner) → `home-manager switch` |
+| Reviewer fine-grained PAT                                      | GitHub token, 90d                             | **sops**: reviewer-only age recipient file (NOT the shared all-hosts key group), 0400 owner `reviewer`                                                                                                                                             | PR review + `agent-review/qwen4-max` status                                                    | Same, reviewer stack                                       |
+| Reviewer GitHub account creds + 2FA seed                       | Human-style login                             | **1Password** (owner vault)                                                                                                                                                                                                                        | Account recovery                                                                               | Owner                                                      |
+| T3 webhook HMAC secret                                         | Shared secret                                 | T3 task config + GitHub repo webhook settings; **1Password** note for the human                                                                                                                                                                    | Proves webhook sender                                                                          | T3 task "Rotate" + update GitHub webhook                   |
+| `TS_OAUTH_CLIENT_ID` / `TS_AUDIENCE`                           | **Non-secret** federated-identity identifiers | GitHub Actions **ENVIRONMENT** secrets of `github-actions-deploy` — the SCOPE is load-bearing (it puts the environment form into the OIDC `sub` claim); not repo-level, and NOT variables (invisible to the `secrets.` context the workflow reads) | Runner → Tailscale control plane                                                               | Recreate federated identity in Tailscale admin console     |
+| Tailscale OAuth client secret (ONLY if federation is rejected) | Long-lived secret                             | GitHub Actions secret `TS_OAUTH_SECRET`                                                                                                                                                                                                            | Same                                                                                           | Admin console                                              |
+| CI SSH key for mini (ONLY if §8.4 option (b))                  | Long-lived secret                             | GitHub Actions secret + pubkey on mini                                                                                                                                                                                                             | `jacob@mini` ssh                                                                               | Rotate keypair; redeploy pubkey                            |
+| Deployer sudoers rule                                          | Not a secret — nix config                     | `nix-config/modules/deploy/deployer-sudoers.nix` (git, reviewed)                                                                                                                                                                                   | Activation commands as root                                                                    | Code review + normal deploy                                |
+| `step_deploy_oidc_client_secret` (EXISTING)                    | Kanidm basic secret                           | sops `identity-kanidm/secrets/step-deploy-m2m.yaml` (unchanged)                                                                                                                                                                                    | Manual/break-glass deploy path only — **CI never touches it**                                  | `deploy-runbook.md` phase 1                                |
+| Nano sk key + `ssh_sk_pin` (EXISTING)                          | Hardware-backed                               | YubiKey + sops (unchanged)                                                                                                                                                                                                                         | Owner/supervisor git push over SSH, break-glass deploys                                        | `nano-yubikey-ssh-enrollment.md`                           |
+| GitHub `GITHUB_TOKEN` (workflow-scoped)                        | Per-run automatic                             | workflow only                                                                                                                                                                                                                                      | `contents: read` + `id-token: write` per job; top-level `permissions: {}` (ci.yml house style) | Per-run                                                    |
 
 Nothing new goes into 1Password _as the delivery mechanism_ — 1Password holds
 human-recovery copies only (the `ssh_sk_pin` convention,
@@ -1026,10 +1028,17 @@ reliable; archive transition notes.
 9. **Reviewer model spend:** `openrouter/qwen/qwen4-max` metered on every PR
    — cap policy (e.g. cheap-model pre-pass, qwen4-max only for nix/deploy-
    plane or >N-line diffs)?
-10. **Deploy environment protection:** add a GitHub `environment: fleet`
-    required-reviewer rule (owner clicks twice: merge, then approve-deploy)
-    for the phase-4 canary period, then remove? Or never (merge = deploy, as
-    specified)?
+10. **Deploy environment protection — ANSWERED, and not as originally framed.**
+    An environment is now REQUIRED (not an optional protection rule): the
+    secrets are environment-scoped and the Tailscale credential expects the
+    environment-form OIDC `sub` (see D8, superseded). The open question narrows
+    to _required reviewers_: deliberately NOT configured, because every
+    merge-triggered deploy would then wait on a human click, which defeats
+    unattended deploys — the whole point of phase 4. The environment instead
+    carries a `main`-only deployment branch rule, which is load-bearing as the
+    compensating control for the branch scoping the environment-form subject
+    loses (runbook B.2). Revisit only if you decide you want a human in the
+    loop per deploy.
 
 ## 14. Not covered here
 
@@ -1215,9 +1224,20 @@ deprecation, federation inputs).
 - **D7 — mini deferred (phase 5).** §8.4 says feasible-but-later; the repo has
   no Tailscale module for mini (GUI app), so the ACL/darwin path is unverified
   here. `deploy mini` remains manual; the workflow has no mini job.
-- **D8 — no `environment: fleet`.** The §8.1 draft marks it "optional"; the
+- **D8 — SUPERSEDED 2026-12-19: the environment is REQUIRED, not optional.**
+  Originally: "no `environment: fleet` — the §8.1 draft marks it optional; the
   workflow omits it so no repo-settings click is load-bearing for the first
-  run (adding it later is one line — runbook B.4).
+  run." All three clauses are now false. `deploy.yml` declares
+  `environment: github-actions-deploy` because (a) the owner provisioned
+  `TS_OAUTH_CLIENT_ID`/`TS_AUDIENCE` as ENVIRONMENT secrets, which GitHub
+  injects only into a job naming that environment, and (b) her Tailscale
+  federated identity credential was created for that environment, so the OIDC
+  `sub` it expects is the environment form — which _replaces_ the ref form, so
+  the two must agree or the exchange 400s. And a repo-settings click IS
+  load-bearing: the environment's `main`-only deployment branch rule is the
+  compensating control for the branch scoping the environment-form subject
+  loses (without it, a `workflow_dispatch` from any branch presents an
+  identical subject). See runbook A.3/B.2/B.4 and §17.4 item 2.
 - **D9 — `dry_run` dispatch input + `tailscale ping` step added.** §12 phase 4
   says "add a dispatch input for dry-run"; §8.1's draft is silent on the ping
   (the action README recommends it). Both are additive.
@@ -1282,14 +1302,14 @@ value is not a runtime result, and the round-1 table conflated them.
    [tag:server-deploy]` users `[deployer]`; **the network grant on port 22 for
    the same src/dst** (an ssh rule authenticates but does not carry packets);
    and an audit that `tag:client-deploy` reaches nothing else (§8.3 item 4).
-   Click-by-click in `docs/deploy-runbook.md`. **DONE 2026-12-20** (verified:
+   Click-by-click in `docs/deploy-runbook.md`. **DONE 2026-12-19** (verified:
    Tailnet Lock off via `tailscale lock status`; the four targets tagged and
    `nixos`/`mini` not, via the live netmap).
 2. GitHub Actions secrets `TS_OAUTH_CLIENT_ID` / `TS_AUDIENCE` — as
    ENVIRONMENT secrets of `github-actions-deploy`, which the workflow's `fleet`
    job declares; that environment carries a `main`-only deployment branch rule
    as the compensating control for the branch scoping the environment-form OIDC
-   `sub` claim loses. **DONE 2026-12-20.**
+   `sub` claim loses. **DONE 2026-12-19.**
 3. Fine-grained PAT (`self-hosted runners: R/W`, 90 d) → sops →
    `system-configs/nixos/secrets/github-runner.yaml` + the declaration in
    `deploy.nix` (runbook C).

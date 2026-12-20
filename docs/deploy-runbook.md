@@ -71,14 +71,22 @@
    ssh rule). Confirm each already carries a tag before adding this one.
 3. **Settings → OAuth clients → Federated identity**: create a federated
    identity credential:
-   - Issuer: GitHub; Repository: `rae-hill/homelab`; Workflow: `deploy.yml`;
-     Branch: `main` (and allow the `workflow_dispatch` ref if the UI offers it);
+   - Issuer: GitHub; Repository: `rae-hill/homelab`; Workflow: `deploy.yml`.
+   - **Environment: select `github-actions-deploy` — and select it INSTEAD OF
+     a branch.** The environment form of the OIDC `sub` claim
+     (`repo:rae-hill/homelab:environment:github-actions-deploy`) _replaces_
+     the ref form (`…:ref:refs/heads/main`); GitHub's precedence is
+     environment > pull_request > ref. A credential built for a branch can
+     therefore NEVER match a job that declares an environment, and the failure
+     looks like a tag problem (`400: invalid request` at the token exchange)
+     rather than what it is. This is the live configuration.
+     _Counterfactual:_ only if you deliberately drop `environment:` from the
+     job (reverting to repository-level secrets) would you instead set
+     Branch: `main` and allow the `workflow_dispatch` ref — never both.
    - **Tags: select `tag:client-deploy`.** This is the step that is easiest to
      miss and hardest to diagnose: the tags passed to `--advertise-tags` MUST
      match the tags selected on the credential, or registration fails with
-     `requested tags [...] are invalid or not permitted`. If the credential was
-     created for a GitHub Actions **environment**, also record the environment
-     name here — it changes the OIDC `sub` claim (see B.2).
+     `requested tags [...] are invalid or not permitted`.
    - Scopes: **`auth_keys` (writable)** — required for node registration;
    - Copy the **client ID** and the **audience** it shows. Neither is secret.
 4. **Access controls → SSH rules** (the `ssh` block of the policy file). Add,
@@ -138,16 +146,25 @@
    (disco pings are path discovery, not user traffic — they prove nothing
    about port 22) and then ssh fails with a timeout or refused connection. Do
    not read a green ping step as proof of the grant.
-   **Related trap in that same ping step:** `tailscale ping` defaults to
-   `--until-direct=true` and **exits 1 when the pong comes back via a DERP
-   relay**, printing "direct connection not established". Under the workflow's
-   `set -euo pipefail` that aborts the job before morph runs — and a fresh
-   ephemeral node is DERP-first by definition. The workflow therefore passes
-   `--until-direct=false` (measured live on tailscale 1.104.5: augustus and
-   praeconinus both answer `via DERP(den)` with rc=1 from the runner host,
-   which is on a segregated VLAN with no LAN path to the servers). If you ever
-   see the reachability step fail while `tailscale ping` "works" by hand, check
-   for a DERP-relayed pong.
+   **Related trap in that same ping step (two layers):** `tailscale ping`
+   defaults to `--until-direct=true` and **exits 1 when the pong comes back via
+   a DERP relay**, printing "direct connection not established"; under the
+   workflow's `set -euo pipefail` that aborts the job before morph runs. The
+   workflow therefore passes `--until-direct=false`. The load-bearing argument
+   is structural, not a measurement: a fresh **ephemeral** node is DERP-first by
+   definition (hole punching has not happened yet), so the default would fail
+   every run. _(Path state is transient and host-specific — at measurement time
+   on tailscale 1.104.5 from the runner host, praeconinus answered via DERP with
+   rc=1 and so did augustus, until the owner allowed UDP 41641 between the
+   workstation and server VLANs and augustus became a 1 ms direct LAN path. Do
+   not treat any particular host's relay state as fixed.)_
+   The second layer: `-c 1` **also** exits 1 instantly with "no matching peer"
+   when the target is not yet in the local netmap — the same flake class one
+   layer deeper. The workflow wraps the loop in a bounded retry (3 attempts, 5 s
+   apart), so a single failure is retried and only a persistent one is real; a
+   genuinely unreachable host still fails, after ~15 s. If you ever see the
+   reachability step fail while `tailscale ping` "works" by hand, suspect first
+   a DERP-relayed pong, then netmap non-convergence, and only then the ACL.
 6. **Access controls → policy `tests`** (recommended: free, validated when
    you save, and pins the blast radius against future policy edits). If the
    console rejects a tag as a test `src`, drop this block — it is a
@@ -174,8 +191,15 @@
 2. **Secrets — these are ENVIRONMENT secrets, and that has consequences.**
    `TS_OAUTH_CLIENT_ID` (the federated identity client ID from A.3) and
    `TS_AUDIENCE` (its audience) live on the **`github-actions-deploy`
-   environment**, not at repository level. Both are non-secret identifiers;
-   storing them as secrets is only for convenience (plan §10.1). GitHub
+   environment**, not at repository level. Both are non-secret identifiers, so
+   storing them in Actions _at all_ is convenience (plan §10.1) — but their
+   **SCOPE is not convenience, it is load-bearing**: they must live on the
+   `github-actions-deploy` environment, because that scope is what puts the
+   environment form into the OIDC `sub` claim that the Tailscale credential
+   matches. Moving them to repository-level secrets, or to Actions _variables_,
+   silently reverts the subject to the ref form (variables are additionally
+   invisible to the `secrets.` context the workflow reads) and breaks a join
+   that previously worked. GitHub
    injects environment secrets **only** into a job that declares
    `environment:`, so `deploy.yml`'s `fleet` job declares
    `github-actions-deploy` — without that line both expand to empty strings

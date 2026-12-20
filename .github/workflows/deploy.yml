@@ -89,9 +89,55 @@ jobs:
       # ("git+file://…") needs BOTH (dirty-tree guard, plan §7.2).
       - uses: actions/checkout@v4
 
+      # FAIL FAST on unprovisioned federation secrets — for BOTH tailnet-join
+      # paths, which is why this is its own UNGATED step. TS_OAUTH_CLIENT_ID /
+      # TS_AUDIENCE are ENVIRONMENT secrets of `github-actions-deploy`; GitHub
+      # injects them only because the job declares `environment:` below, so an
+      # env-scoped secret with no environment on the job expands to the EMPTY
+      # STRING. Unguarded, that surfaces as an opaque Tailscale
+      # "failed to exchange JWT for access token: ... 400: invalid request"
+      # (observed live: run 50587461649 — ~6 s, before morph, log showed
+      # `TS_AUDIENCE:` empty). Not gated on runner.environment so it ALSO
+      # covers the GitHub-hosted escape path, which hands the same two values
+      # straight to tailscale/github-action — the path a panicking operator
+      # reaches for when the workstation runner is down. This step is also the
+      # control that catches a typo'd environment name, since GitHub
+      # auto-creates an environment with no branch policy.
+      - name: Assert federation secrets are present
+        env:
+          TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+        run: |
+          set -euo pipefail
+          fail=0
+          # Whitespace-only counts as missing: it passes `-z` but breaks curl.
+          case "${TS_CLIENT_ID}" in
+            *[![:space:]]*) ;;
+            *)
+              echo "::error::secrets.TS_OAUTH_CLIENT_ID is empty or blank. It must be an ENVIRONMENT secret of 'github-actions-deploy', and this job must declare that environment (whose deployment branch rule must allow the ref)."
+              fail=1
+              ;;
+          esac
+          case "${TS_AUDIENCE}" in
+            *[![:space:]]*) ;;
+            *)
+              echo "::error::secrets.TS_AUDIENCE is empty or blank. Same cause and same fix as TS_OAUTH_CLIENT_ID."
+              fail=1
+              ;;
+          esac
+          [ "${fail}" -eq 0 ] || exit 1
+
       # Nix is already present on the self-hosted workstation runner; install
       # it only on the GitHub-hosted escape path (runs-on flipped to
       # ubuntu-latest).
+      # NOTE: `runner.environment` here is the RUNNER TYPE context
+      # ('github-hosted' | 'self-hosted'), set by the runner service — it is
+      # UNRELATED to the job-level `environment:` key above, which governs
+      # secret scoping, protection rules and the OIDC `sub` claim. Declaring
+      # the job environment does not change what `runner.environment`
+      # evaluates to, which step runs, or `runs-on` selection. A future editor
+      # writing `if: environment == ...` would get an EMPTY context and a
+      # permanently dead branch.
       - name: Install Nix (GitHub-hosted escape path only)
         if: runner.environment == 'github-hosted'
         uses: cachix/install-nix-action@v31
@@ -111,16 +157,9 @@ jobs:
           sock="${RUNNER_TEMP}/tailscaled.sock"
           echo "TS_SOCKET=${sock}" >> "${GITHUB_ENV}"
 
-          # FAIL FAST on unprovisioned secrets. These live as ENVIRONMENT
-          # secrets (github-actions-deploy), which GitHub injects ONLY because
-          # this job declares `environment:` above — an env-scoped secret with
-          # no `environment:` on the job expands to the empty string, and the
-          # failure surfaces as a confusing curl/audience error deep in the
-          # OIDC exchange. Say the real thing instead.
-          if [ -z "${TS_CLIENT_ID:-}" ] || [ -z "${TS_AUDIENCE:-}" ]; then
-            echo "::error::TS_OAUTH_CLIENT_ID / TS_AUDIENCE are empty. They are environment secrets of 'github-actions-deploy'; this job must declare that environment (and the environment's deployment branch rule must allow the ref)."
-            exit 1
-          fi
+          # Secrets were already asserted non-empty (and non-blank) by the
+          # ungated "Assert federation secrets are present" step above, which
+          # covers this path AND the GitHub-hosted escape path.
 
           # Per-run OIDC token -> ephemeral tag:client-deploy node (no stored secret).
           id_token="$(curl -sSf \
@@ -175,14 +214,36 @@ jobs:
           # --until-direct=false IS LOAD-BEARING. `tailscale ping` defaults to
           # --until-direct=true and EXITS 1 when the pong arrives via a DERP
           # relay ("direct connection not established"), which under `set -e`
-          # aborts the job before morph ever runs. A fresh ephemeral node is
-          # DERP-first by definition (hole punching has not happened yet), so
-          # the default would fail every run — measured live from this runner
-          # host with tailscale 1.104.5: augustus and praeconinus both answer
-          # `via DERP(den)` with rc=1. Reachability, not directness, is what
-          # this gate is for.
+          # aborts the job before morph ever runs. The structural argument is
+          # what matters: a fresh EPHEMERAL node is DERP-first by definition,
+          # because hole punching has not happened yet — so the default would
+          # fail every single run regardless of which hosts are relayed at any
+          # given moment. (At measurement time on tailscale 1.104.5 from this
+          # runner host, praeconinus answered via DERP(den) with rc=1; augustus
+          # did too until the owner allowed UDP 41641 between the workstation
+          # and server VLANs, after which it became a 1ms direct LAN path. Path
+          # state is transient — do not rely on it.) Reachability, not
+          # directness, is what this gate is for.
+          #
+          # THE BOUNDED RETRY IS ALSO LOAD-BEARING. `-c 1` still exits 1
+          # INSTANTLY with "no matching peer" when the target is absent from the
+          # local netmap, and a just-joined ephemeral node's netmap may not have
+          # converged yet — the same flake class one layer deeper. Three attempts
+          # 5s apart: a genuinely unreachable host still fails, after ~15s.
           for host in aedilis augustus cicero praeconinus; do
-            ts ping --until-direct=false -c 1 "${host}.neko-bicolor.ts.net"
+            reachable=0
+            for attempt in 1 2 3; do
+              if ts ping --until-direct=false -c 1 "${host}.neko-bicolor.ts.net"; then
+                reachable=1
+                break
+              fi
+              echo "::warning::${host} not pingable yet (attempt ${attempt}/3) — waiting for netmap convergence"
+              sleep 5
+            done
+            if [ "${reachable}" -ne 1 ]; then
+              echo "::error::${host} unreachable after 3 attempts — check the tailnet ACL (port 22 grant + ssh rule) and that the host is online"
+              exit 1
+            fi
           done
 
       - name: Show the deploy target
