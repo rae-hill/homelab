@@ -331,6 +331,97 @@ in
                   };
                 };
               }
+              # Browserless deploy token source — a DEDICATED JWK provisioner
+              # that mints tokens LOCALLY on the workstation (step ca token)
+              # instead of consuming an OIDC access token from the Kanidm M2M
+              # client. WHY the OIDC path was abandoned (verified against the
+              # vendored sources, 2026-12-19):
+              #   - Kanidm's client_credentials grant returns an ENCRYPTED JWE
+              #     (5 dot-separated parts): the payload is built by
+              #     JweBuilder::into_json (repos/kanidm/server/lib/src/idm/
+              #     oauth2.rs:1919-1933) and sealed with the client's
+              #     jwe_a128gcm_encrypt — not a JWS.
+              #   - That payload is Oauth2TokenType::ClientAccess { scopes,
+              #     session_id, uuid, exp, iat, nbf } (oauth2.rs:1910-1917):
+              #     NO iss, NO aud, NO sub. id_token is None (oauth2.rs:1967).
+              #   - step-cli's --token feeds go-jose's compact JWS parser, which
+              #     requires exactly three parts; live error: "compact JWS
+              #     format must have three parts". And an OIDC provisioner
+              #     verifies iss/aud/sub plus a JWKS signature, so even a
+              #     decrypted token could not validate. The kanidm-deploy OIDC
+              #     block above is therefore INERT end-to-end; it, the
+              #     deploy-token-broker and the Kanidm `step-deploy` M2M client
+              #     retire in a SEPARATE follow-up PR (left declared here so
+              #     this change is revertible on its own).
+              #
+              # WHY a dedicated JWK provisioner rather than reusing one of the
+              # per-host JWK provisioners below (augustus./cicero./nixos./
+              # aedilis.<baseDomain>): those have NO ssh template, so a user
+              # cert's principals would come from the CLIENT REQUEST
+              # (repos/step-ca/authority/provisioner/jwk.go:246-264 defaults
+              # then overrides them from the token's step.ssh claims), while
+              # the CA's ssh user policy allows principal "*" (see
+              # authority.policy.ssh.user above) — reusing one would turn a
+              # host-cert key into a mint for arbitrary-principal USER certs.
+              # Server-side principal pinning (templateData below) is the
+              # whole point; it is copied VERBATIM from the kanidm-deploy
+              # block so retiring that block does not change cert shape.
+              #
+              # Residual, accepted: a JWK private-key holder can also ask for
+              # certType=host (it travels in the token). That is inherent to
+              # the JWK type and identical to the four host provisioners; the
+              # ssh host policy still constrains names, and the private key
+              # lives only in the owner's sops store (0400 jacob on the
+              # workstation) — the same access class as the per-host
+              # provisioner passwords.
+              #
+              # Token mint (workstation helper, modules/deploy/deploy-ssh-cert.nix):
+              #   step ca token <subject> --ssh --provisioner deploy \
+              #     --key <private JWK> --provisioner-password-file <password> …
+              # `step ssh certificate` cannot mint its own JWK token — its flag
+              # set registers flags.Provisioner + flags.Token but no
+              # --key/provisioner-password option
+              # (repos/step-cli/command/ssh/certificate.go:173-216), while
+              # `step ca token` accepts --key (repos/step-cli/command/ca/
+              # token.go:244-248) — hence the two-step design.
+              {
+                type = "JWK";
+                name = "deploy";
+                # Public half only; the private JWK is sops-provisioned on the
+                # workstation (system-configs/nixos/deploy.nix). kid = RFC 7638
+                # thumbprint of this key (`step crypto jwk thumbprint`).
+                key = {
+                  "use" = "sig";
+                  "kty" = "EC";
+                  "kid" = "OgvsYB4FsY0CtxQD-FVDfVQRvx2V5xqDCMxXl_Vqskg";
+                  "crv" = "P-256";
+                  "alg" = "ES256";
+                  "x" = "xPQx1bP0SVGyTe0d1abp2WhYKxPMh5s400bC1MltzbE";
+                  "y" = "qTHtJ1lmCTqPMP9AaJKMV1ZGbl68GeMgFYURDXqG0uk";
+                };
+                claims = {
+                  enableSSHCA = true;
+                  defaultUserSSHCertDuration = "2h";
+                  maxUserSSHCertDuration = "8h";
+                };
+                options.ssh = {
+                  # DefaultTemplate shape (crypto/sshutil/templates.go:182-189);
+                  # .CriticalOptions may be absent from the data map (renders null).
+                  template = ''
+                    {
+                      "type": {{ toJson .Type }},
+                      "keyId": {{ toJson .KeyID }},
+                      "principals": {{ toJson .Principals }},
+                      "extensions": {{ toJson .Extensions }},
+                      "criticalOptions": {{ toJson .CriticalOptions }}
+                    }
+                  '';
+                  templateData = {
+                    Principals = c.deploy.sshPrincipals;
+                    Extensions = sshUserCertExtensions;
+                  };
+                };
+              }
               {
                 type = "JWK";
                 name = "augustus.${c.baseDomain}";

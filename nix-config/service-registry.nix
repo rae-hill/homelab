@@ -214,13 +214,29 @@ in
     };
 
     # Browserless fleet-deploy SSH cert flow (docs/morph-deploy-plan.md):
-    # workstation token broker (Kanidm client-credentials) + on-demand
-    # step-ca SSH user certs for the YubiKey nano sk key.
+    # on-demand step-ca SSH user certs for the YubiKey nano sk key.
+    # Token source (2026-12-19): the dedicated `deploy` JWK provisioner, minted
+    # LOCALLY on the workstation from a sops-provisioned private JWK — the
+    # Kanidm client-credentials broker path below is superseded-pending-removal
+    # (it returns a JWE with no iss/aud/sub; see identity-step-ca.nix).
     deploy = {
+      # Dedicated JWK provisioner (identity-step-ca.nix) whose SSH template
+      # pins the cert principals server-side. NOT one of the per-host JWK
+      # provisioners: they have no template, so principals would come from the
+      # client request while the CA ssh user policy allows "*".
+      jwkProvisioner = "deploy";
+      # sops-provisioned token-signing material on the workstation
+      # (system-configs/nixos/deploy.nix -> modules/identity/identity-step-ca/
+      # secrets/deploy-jwk.yaml). Owner 0400 jacob; paths, never values.
+      jwkPrivateKeyPath = "/run/secrets/deploy-jwk.priv";
+      jwkPasswordPath = "/run/secrets/deploy-jwk-password";
       # Unix socket of the socket-activated token broker on the workstation
       # (modules/deploy/deploy-token-broker.nix). Group-locked; mints one
       # fresh OIDC client-credentials token per connection (step-ca enforces
       # single-use tokens, so there is deliberately no cache).
+      # SUPERSEDED-PENDING-REMOVAL: no consumer since deploy-ssh-cert switched
+      # to the local JWK mint; the broker module + wiring retire in a separate
+      # follow-up PR together with the Kanidm `step-deploy` M2M client.
       tokenSocketPath = "/run/deploy-token-broker/token.sock";
       # Principals stamped into every deploy SSH user cert by the step-ca
       # `kanidm-deploy` provisioner template (templateData). jacob logs into

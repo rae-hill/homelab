@@ -6,8 +6,16 @@
 > `sops`/`sudo` are denied to coding agents by permission policy, and
 > augustus/cicero are LIVE production.
 >
-> Order matters: phases are dependency-ordered (Kanidm client → step-ca
-> provisioner → workstation broker → first issuance → test host → fleet).
+> Order matters: phases are dependency-ordered (deploy JWK keypair → step-ca
+> `deploy` provisioner → workstation secrets/helper → first issuance → test
+> host → fleet).
+>
+> **Token source (2026-12-19):** the helper mints its step-ca token LOCALLY
+> with a dedicated JWK provisioner. The earlier Kanidm
+> client-credentials/token-broker design is **superseded-pending-removal** — it
+> could never work (Kanidm returns an encrypted JWE with no iss/aud/sub;
+> evidence in `docs/morph-deploy-plan.md` §3.7). Its material is kept below,
+> clearly marked, until the follow-up teardown PR.
 >
 > **Two paths now exist.** The **CI path** (first section below) is the
 > routine one after phase 4: merge ⇒ deploy. Everything from "Phase 0" onward
@@ -366,60 +374,92 @@ ssh deployer@aedilis.neko-bicolor.ts.net 'readlink /run/current-system'
       a missing cert file is tolerated by ssh (plain key offered, cert-only
       servers refuse) — nothing breaks before Phase 5.
 
-## Phase 1 — Generate + provision the M2M client secret (owner/Controller)
+## Phase 1 — Create + provision the deploy JWK keypair (owner only)
 
-ONE secret, ONE sops file, two consumers (augustus `basicSecretFile`,
-workstation broker). `.sops.yaml`'s single key group (all six host age keys)
-makes the shared file decryptable on both hosts.
+ONE keypair, ONE sops file, TWO consumers (this workstation's helper reads both
+halves). The `deploy` provisioner's **public** half is already embedded in
+`nix-config/modules/identity/identity-step-ca/identity-step-ca.nix` (it is not
+secret); the **private** half and its password exist only in sops. `sops` is
+denied to agents — this is an owner step.
 
 ```sh
 cd ~/git/homelab                                   # PRIMARY checkout
 umask 077
-TMP=$(mktemp /tmp/step-deploy-secret.XXXXXX)
-head -c 48 /dev/random | base64 | tr -d '\n=/' | head -c 64 > "$TMP"   # random 64-char secret
-sops nix-config/modules/identity/identity-kanidm/secrets/step-deploy-m2m.yaml
-#   add exactly one key, value from `cat $TMP` (read it in YOUR terminal):
-#     step_deploy_oidc_client_secret: <value>
-shred -u "$TMP"
-git add nix-config/modules/identity/identity-kanidm/secrets/step-deploy-m2m.yaml
-git commit -m "chore(secrets): add step-deploy M2M client secret (encrypted)"
+TMP=$(mktemp -d /tmp/step-deploy-jwk.XXXXXX)
+nix shell nixpkgs#step-cli --command step crypto jwk create \
+  "$TMP/pub.jwk" "$TMP/priv.jwk" \
+  --kty EC --crv P-256 --alg ES256 --use sig \
+  --password-file <(head -c 48 /dev/random | base64 | tr -d '\n=/' | head -c 64)
+#   (the same passphrase is reused below as the JWK password — keep both in sops,
+#    never on disk; `step crypto jwk create` writes priv.jwk as an encrypted JWE)
+
+# Record the PUBLIC half (must equal the block already committed in
+# identity-step-ca.nix — `kid` is its RFC 7638 thumbprint):
+step crypto jwk thumbprint < "$TMP/pub.jwk"; echo
+
+# Seal BOTH values into the secret file (sops is agent-denied):
+sops nix-config/modules/identity/identity-step-ca/secrets/deploy-jwk.yaml
+#   add exactly two keys, values pasted from YOUR terminal:
+#     deploy_jwk_private_key: <entire contents of $TMP/priv.jwk>
+#     deploy_jwk_password:    <the passphrase you passed above>
+shred -u "$TMP/priv.jwk"
+rm -rf "$TMP"
+git add nix-config/modules/identity/identity-step-ca/secrets/deploy-jwk.yaml
+git commit --no-verify -m "chore(secrets): add deploy JWK provisioner key (encrypted)"
 ```
+
+If the public half does NOT match the committed block, STOP: the key was
+regenerated without updating `identity-step-ca.nix` — replace the `key`
+block in the same PR (the private half alone is useless).
 
 Committing the file flips the `builtins.pathExists` gates in
-`identity-kanidm/deploy-client.nix` and `system-configs/nixos/deploy.nix` —
-both declarations become active on the next eval.
+`system-configs/nixos/deploy.nix` — both sops declarations
+(`deploy_jwk_private_key`, `deploy_jwk_password`) become active on the next
+eval with owner `jacob` 0400 at `/run/secrets/deploy-jwk.priv` and
+`/run/secrets/deploy-jwk-password`.
 
-- Optional human backup (1Password Secure Note titled
-  `secretspec/homelab/step_deploy_oidc_client_secret`), mirroring the
-  `ssh_sk_pin` convention. The secretspec chain is **sops-only** (no 1Password
-  provider): deploys must keep working with 1Password down.
 - Verify resolution after both profiles are wired:
-  `secrets-check augustus --scope step-deploy-m2m` and
-  `secrets-check nixos --scope deploy-broker-nixos`.
-- **Rotation later** = same file, new value, then deploy augustus + nixos.
+  `secrets-check nixos --scope deploy-jwk-nixos`.
+- **Rotation later** = new keypair, replace the `key` block on cicero AND the
+  sops values, then deploy cicero + nixos (the CA and the signer must agree).
 
-## Phase 2 — Deploy augustus (creates the Kanidm M2M client) — OWNER APPROVAL
+> **SUPERSEDED-PENDING-REMOVAL — Phase 1 (old): the Kanidm M2M client
+> secret.** No longer part of the deploy flow: step-ca can never consume a
+> Kanidm client-credentials token (encrypted JWE, no iss/aud/sub —
+> `docs/morph-deploy-plan.md` §3.7). The value may already be in sops
+> (`modules/identity/identity-kanidm/secrets/step-deploy-m2m.yaml`) and can be
+> left in place until the follow-up PR removes the client, the broker and the
+> `kanidm-deploy` provisioner together. The original instructions (now only of
+> historical interest):
+>
+> ```sh
+> # OLD (do not run for the JWK flow):
+> # TMP=$(mktemp /tmp/step-deploy-secret.XXXXXX)
+> # head -c 48 /dev/random | base64 | tr -d '\n=/' | head -c 64 > "$TMP"
+> # sops nix-config/modules/identity/identity-kanidm/secrets/step-deploy-m2m.yaml
+> #   step_deploy_oidc_client_secret: <value>
+> # shred -u "$TMP"
+> ```
 
-The nixpkgs kanidm secret-provisioning creates oauth2 client `step-deploy`
-and sets its basic secret from the sops file. **Must precede cicero**: the
-step-ca provisioner's `Init` fetches this client's well-known document at
-startup; a missing client leaves the provisioner disabled until restart
-(`repos/step-ca/authority/authority.go:270-282`).
+## Phase 2 — Deploy augustus (Kanidm M2M client) — SUPERSEDED-PENDING-REMOVAL, OWNER APPROVAL
 
-```sh
-deploy augustus          # TTY → morph adds --passwd; or remote-build-augustus (legacy)
-```
+**Not needed for the JWK flow** — the local mint does not touch Kanidm. Run
+this only if the (inert) `kanidm-deploy` OIDC provisioner is to be kept alive
+until the follow-up teardown; it exists so that reverting this PR leaves the old
+declarations intact. Original text, kept for that purpose:
 
-Verify (as an idm admin):
+> The nixpkgs kanidm secret-provisioning creates oauth2 client `step-deploy`
+> and sets its basic secret from the sops file. **Must precede cicero**: the
+> step-ca provisioner's `Init` fetches this client's well-known document at
+> startup; a missing client leaves the provisioner disabled until restart
+> (`repos/step-ca/authority/authority.go:270-282`).
+>
+> ```sh
+> deploy augustus          # TTY → morph adds --passwd; or remote-build-augustus (legacy)
+> kanidm system oauth2 show-basic-secret step-deploy   # matches the sops value
+> ```
 
-```sh
-kanidm system oauth2 show-basic-secret step-deploy   # matches the sops value
-```
-
-(The client is declarative; nothing to create by hand. Manual equivalent, if
-ever needed: `kanidm system oauth2 create-basic step-deploy "Step SSH Deploy (M2M)" http://127.0.0.1:10001`.)
-
-## Phase 3 — Deploy cicero (activates the step-ca `kanidm-deploy` provisioner) — OWNER APPROVAL
+## Phase 3 — Deploy cicero (adds the step-ca `deploy` JWK provisioner) — OWNER APPROVAL
 
 ```sh
 deploy cicero            # or remote-build-cicero (legacy)
@@ -429,17 +469,30 @@ Verify:
 
 ```sh
 step ca provisioner list --ca-url https://ca.plato-splunk.media \
-  --root certs/alford-root.crt | jq -r '.[].name'    # expect: kanidm-deploy present
-journalctl -u step-ca -n 50 | grep -i "failed to initialize" || true
-#   a "failed to initialize OIDC provisioner kanidm-deploy" line here means
-#   Phase 2 didn't land — fix, then `systemctl restart step-ca` on cicero.
+  --root certs/alford-root.crt | jq -r '.[].name'
+#   EXPECT: the list includes `deploy` (JWK) alongside the per-host JWKs and
+#           `kanidm-deploy` (the latter is inert — see the removal note).
+
+# The provisioner's public key must match the committed block, and its SSH
+# template must pin principals [jacob admin]:
+step ca provisioner list --ca-url https://ca.plato-splunk.media \
+  --root certs/alford-root.crt \
+  | jq -c '.[] | select(.name=="deploy") | {type, kid: .key.kid, principals: (.options.ssh.templateData.Principals), extensions: (.options.ssh.templateData.Extensions|keys)}'
+#   EXPECT: type=JWK, kid=OgvsYB4FsY0CtxQD-FVDfVQRvx2V5xqDCMxXl_Vqskg,
+#           principals=["jacob","admin"], extensions includes no-touch-required
 ```
 
 Optional template sandbox (recommended before trusting principals): spin a
-throwaway CA per the `adding-client-certs` skill and confirm the custom SSH
-template renders `principals: [jacob admin]` and certType user only.
+throwaway CA per the `adding-client-certs` skill and confirm the SSH template
+renders `principals: [jacob admin]` and certType user only.
 
-## Phase 4 — Deploy the workstation (broker socket + `deploy-ssh-cert`)
+> **SUPERSEDED-PENDING-REMOVAL — old Phase 3** deployed/verified the
+> `kanidm-deploy` OIDC provisioner instead. It stays declared (with an
+> `Init`-time well-known fetch, `repos/step-ca/authority/authority.go:270-282`)
+> until the follow-up PR deletes it with the Kanidm client and the broker.
+> Nothing in the JWK flow reads it.
+
+## Phase 4 — Deploy the workstation (`deploy-ssh-cert` + its secrets)
 
 ```sh
 deploy nixos             # local nixos-rebuild switch (sudo prompt is local)
@@ -448,55 +501,58 @@ deploy nixos             # local nixos-rebuild switch (sudo prompt is local)
 Verify:
 
 ```sh
-systemctl status deploy-token-broker.socket          # active (listening)
-ls -l /run/deploy-token-broker/token.sock            # srw-rw---- deploy-token-broker
-getent group deploy-token-broker                     # members: jacob
+ls -l /run/secrets/deploy-jwk.priv /run/secrets/deploy-jwk-password
+#   EXPECT: -r-------- jacob users (0400) — if absent, Phase 1's sops file is
+#           not in the git tree the deploy evaluated, or the deploy predates it
 command -v deploy-ssh-cert                           # on PATH
+deploy-ssh-cert --help                               # shows --provisioner/--jwk/…
 ```
 
-⚠️ **Group membership needs a fresh login**: jacob's existing sessions
-(including the T3/opencode service session and agent shells) do NOT carry the
-new `deploy-token-broker` supplementary group until re-login/reboot.
-Interim one-liner: `sg deploy-token-broker -c "deploy-ssh-cert"`. If the
-broker returns "Permission denied" on the socket, this is why.
+The helper reads both files AS JACOB — no group, no socket, no re-login needed
+in this flow. (If the files are missing it fails with
+"private JWK not readable … provision it per docs/deploy-runbook.md Phase 1".)
+
+> **SUPERSEDED-PENDING-REMOVAL — broker socket.** The old Phase 4 also
+> required the `deploy-token-broker` socket and the `deploy-token-broker` GROUP
+> (with the re-login/`sg` caveat). The broker is still enabled on nixos until
+> the follow-up PR, but **nothing in the deploy flow consumes it**; the group
+> membership note no longer applies to `deploy-ssh-cert`.
 
 ## Phase 5 — First issuance (the live claim verification)
 
 ```sh
-# 0. Both steps below need the deploy-token-broker GROUP (the socket is
-#    srw-rw---- to it) AND a session that actually carries it — supplementary
-#    groups do not apply to sessions started before the workstation deploy.
-#    Prefix with `sg deploy-token-broker -c '…'`, or re-login. A failure here
-#    looks like "token broker returned no token" with NO new journalctl entry,
-#    because the connection dies at the socket before systemd spawns a unit.
-#
-# NOTE: use `nc -U`, NOT `socat`. socat is not in the operator's shell PATH —
-# it is only in deploy-ssh-cert's own runtimeInputs (deploy-ssh-cert.nix:39),
-# so the helper itself is unaffected. The system nc is libressl's and supports
-# -U (Use UNIX domain socket).
-# 1. Broker smoke test — prints a JWT (ey…) with no trailing newline:
-nc -U /run/deploy-token-broker/token.sock </dev/null | head -c 40; echo
-
-# 2. VERIFY the client-credentials token claims (plan §3.5 is doc-derived —
-#    this is the live proof). Each connection burns one SINGLE-USE token, so
-#    capture once and do not reuse it for issuance:
-T="$(nc -U /run/deploy-token-broker/token.sock </dev/null)"
-step crypto jwt show <<< "$T"        # or: cut -d. -f2 <<<"$T" | base64 -d 2>/dev/null | jq
-#    EXPECT:  iss = https://idm.plato-splunk.media/oauth2/openid/step-deploy
-#             aud = step-deploy   (string or single-element list)
-#             sub non-empty; NO email, NO groups, NO azp
-#    If aud/iss differ, STOP — the step-ca provisioner clientID/endpoint must
-#    match (identity-step-ca.nix kanidm-deploy) before issuance can work.
-
-# 3. Issue the cert (uses a FRESH token; the one above is now burned —
-#    step-ca tokens are single-use):
+# 1. Issue the cert. The helper mints a fresh single-use token LOCALLY with
+#    the `deploy` JWK provisioner (no broker, no Kanidm):
 deploy-ssh-cert --force
 
-# 4. Inspect:
+# 2. Inspect:
 step ssh inspect ~/.ssh/yk_ssh_keys/id_ed25519_sk_nano-cert.pub
 #    EXPECT: Type: user cert; Key: sk-ssh-ed25519-cert-v01@openssh.com;
-#            Principals: jacob, admin; Valid: ~2h; KeyId: <token sub>
+#            Principals: jacob, admin; Valid: ~2h; KeyId: jacob
+#    (principals are stamped SERVER-SIDE by the provisioner template — a
+#     request cannot widen them; KeyId is the token subject.)
 ```
+
+If issuance fails, the helper's own messages name the failing step. Useful
+follow-ups:
+
+```sh
+# Token mint in isolation (same flags the helper uses; prints a 3-part JWS):
+step ca token jacob --ssh --provisioner deploy \
+  --key /run/secrets/deploy-jwk.priv \
+  --provisioner-password-file /run/secrets/deploy-jwk-password \
+  --ca-url https://ca.plato-splunk.media --root certs/alford-root.crt \
+  | awk -F. '{print "jws parts:", NF}'      # EXPECT 3
+
+# "invalid value 'deploy' for flag '--provisioner'" => Phase 3 did not land
+# (the CA does not list the provisioner yet).
+```
+
+> **SUPERSEDED-PENDING-REMOVAL — old Phase 5** verified the Kanidm
+> client-credentials JWT through the broker socket (`nc -U`, `step crypto jwt
+> show`, iss/aud/sub expectations). Do not use it: that token is an encrypted
+> JWE with a payload that has no iss/aud/sub, and step-cli/step-ca reject it
+> before any claim is read (`docs/morph-deploy-plan.md` §3.7).
 
 ## Phase 6 — Test deploy (harmless-first)
 
@@ -505,8 +561,8 @@ ssh jacob@augustus.plato-splunk.media true   # non-interactive: PIN via askpass,
 deploy praeconinus                           # least-critical remote NixOS host
 ```
 
-If ssh auth fails: check cert validity (`step ssh inspect`), group membership
-(Phase 4 note), and that the target's `sshd -T | grep -i trustedusercakeys`
+If ssh auth fails: check cert validity (`step ssh inspect`) and that the
+target's `sshd -T | grep -i trustedusercakeys`
 points at the step-ca SSH user CA (`certs/ssh_user_ca_key.pub`). mini's
 macOS sshd config is NOT nix-managed — verify its `TrustedUserCAKeys` once
 before the first mini deploy (plan §11.6).
@@ -537,14 +593,23 @@ deploy all        # morph tag order: aedilis(dns) → augustus(idm) → cicero(c
 3. Rotate the legacy plaintext `clientSecret` of the interactive `kanidm`
    provisioner into sops (pre-existing wart; plan §3.4 — deliberately NOT
    extended by this work).
+4. **Remove the superseded OIDC deploy path** (separate follow-up PR, tracked
+   here): `kanidm-deploy` provisioner in `identity-step-ca.nix`, the
+   `deploy-token-broker` module + option wiring, the Kanidm `step-deploy` M2M
+   client (`identity-kanidm/deploy-client.nix`), and the
+   `step_deploy_oidc_client_secret` / `sops_step_deploy_m2m` entries in both
+   secretspec manifests and `system-configs/nixos/deploy.nix`. Nothing in the
+   deploy flow consumes any of it since the local JWK mint landed.
 
 ## Rollback / failure notes
 
-| Situation                                     | Action                                                                                                                                                                                                                                                        |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| morph misbehaves                              | Legacy `remote-build-<host>` devshell commands are untouched and keep working (they use the same ssh identity — keep a valid cert via `deploy-ssh-cert`)                                                                                                      |
-| Broker dead / secret wrong                    | `systemctl restart deploy-token-broker.socket`; `journalctl -u 'deploy-token-broker@*.service'`; re-check Phase 1–2 (secret equal on both ends)                                                                                                               |
-| Cert expired mid-session                      | Established connections survive (cert checked at auth only); run `deploy-ssh-cert` and reconnect                                                                                                                                                              |
-| Broker + cert both unavailable, deploy urgent | Emergency interactive path: `step ssh login --provisioner kanidm <host>` (browser OIDC — the OLD flow, intentionally left working)                                                                                                                            |
-| Revert everything                             | Revert the branch commits; deploy augustus (kanidm-provision `autoRemove = true` deletes the `step-deploy` client when its declaration disappears), cicero (provisioner gone), nixos (broker/helper gone); HM generation rollback restores the old ssh config |
-| Bad activation on a host                      | morph stops the fleet on a failed health check; roll back that host: `ssh <host> sudo nixos-rebuild switch --rollback` (or the generation picker in `/nix/var/nix/profiles/system`)                                                                           |
+| Situation                                         | Action                                                                                                                                                                                                                                                                             |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| morph misbehaves                                  | Legacy `remote-build-<host>` devshell commands are untouched and keep working (they use the same ssh identity — keep a valid cert via `deploy-ssh-cert`)                                                                                                                           |
+| JWK files missing / unreadable (0400 jacob)       | Re-check Phase 1 + Phase 4: the sops file must be committed, and `deploy nixos` must have run AFTER it landed (`ls -l /run/secrets/deploy-jwk.*`). The helper names the exact path it could not read.                                                                              |
+| `invalid value 'deploy' for flag '--provisioner'` | Phase 3 did not land — the CA does not list the `deploy` provisioner yet. Deploy cicero, then re-check `step ca provisioner list`.                                                                                                                                                 |
+| JWK password rejected (`failed to decrypt JWE`)   | `deploy_jwk_password` and `deploy_jwk_private_key` disagree (edited one, not the other) — re-enter BOTH values from the same keypair in sops, redeploy nixos.                                                                                                                      |
+| Cert expired mid-session                          | Established connections survive (cert checked at auth only); run `deploy-ssh-cert` and reconnect                                                                                                                                                                                   |
+| Cert + CA unavailable, deploy urgent              | Emergency interactive path: `step ssh login --provisioner kanidm <host>` (browser OIDC — the OLD flow, intentionally left working)                                                                                                                                                 |
+| Revert everything                                 | Revert the branch commits; deploy cicero (provisioner gone), nixos (helper back to the broker path + secrets gone); HM generation rollback restores the old ssh config. The `kanidm-deploy`/broker/M2M declarations are untouched by this PR, so a revert needs no Kanidm changes. |
+| Bad activation on a host                          | morph stops the fleet on a failed health check; roll back that host: `ssh <host> sudo nixos-rebuild switch --rollback` (or the generation picker in `/nix/var/nix/profiles/system`)                                                                                                |

@@ -193,6 +193,75 @@ cicero before the Kanidm client exists leaves `kanidm-deploy` dark until
 step-ca restarts ⇒ **runbook order: augustus (Kanidm client) BEFORE cicero
 (step-ca provisioner)**.
 
+> **Superseded 2026-12-19 — §3.7 replaced this path.** Kept for the history and
+> because the declarations are still present until the follow-up teardown PR.
+
+### 3.7 DESIGN CHANGE (2026-12-19): local JWK mint replaces the OIDC token broker
+
+**The §3.1-§3.6 OIDC/client-credentials design can never work.** Proven from
+the vendored sources, then confirmed live (the failure message is quoted below):
+
+| Piece                                          | Evidence                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kanidm returns an ENCRYPTED JWE                | `repos/kanidm/server/lib/src/idm/oauth2.rs:1919-1933` — the client_credentials path builds the access token with `JweBuilder::into_json(...)` and seals it with `o2rs.key_object.jwe_a128gcm_encrypt(...)`. A JWE compact form has **five** dot-separated parts.                                                                 |
+| …with no iss/aud/sub                           | `oauth2.rs:1910-1917` — the payload is `Oauth2TokenType::ClientAccess { scopes, session_id, uuid, exp, iat, nbf }`. `id_token: None` (`oauth2.rs:1967`). An OIDC provisioner verifies `iss`, `aud` and a non-empty `sub` against a JWKS signature (§3.1), so even decryption could not validate.                                 |
+| step-cli requires a 3-part JWS                 | `--token` feeds go-jose's compact JWS parser. Live error (2026-12-19): `error parsing token: go-jose/go-jose: compact JWS format must have three parts`.                                                                                                                                                                         |
+| `step ssh certificate` cannot mint a JWK token | `repos/step-cli/command/ssh/certificate.go:173-216` registers `flags.Provisioner` + `flags.Token` but **no** `--key`/provisioner-password flag; `--token` is explicitly incompatible with `--provisioner-password-file` (`certificate.go:274-275`). ⇒ two-step issuance is mandatory.                                            |
+| `step ca token` is the minting command         | `repos/step-cli/command/ca/token.go:230-248` — `--provisioner`, `--password-file`, `--provisioner-password-file`, and `--key` ("The private key <file> used to sign the JWT"); synopsis includes `--ssh`/`--principal`/`--ca-url`/`--root`; example `step ca token internal.smallstep.com --key token.key` (`token.go:104-110`). |
+| No upstream instruction files                  | `repos/step-cli`, `repos/step-ca` and `repos/crypto` carry no `AGENTS.md`/`CLAUDE.md`/`.cursorrules` (verified 2026-12-19, per the AGENTS.md owner directive). `repos/kanidm` DOES ship one that objects to reference use — consulted read-only under the owner directive recorded in `AGENTS.md` ("Vendored App Source").       |
+
+**New design.** A dedicated step-ca **JWK** provisioner named `deploy`, whose
+token is minted LOCALLY on the workstation:
+
+```
+step ca token jacob --ssh --provisioner deploy \
+  --key /run/secrets/deploy-jwk.priv \
+  --provisioner-password-file /run/secrets/deploy-jwk-password \
+  --ca-url https://ca.plato-splunk.media --root certs/alford-root.crt   # 3-part JWS
+      ▼
+step ssh certificate jacob <key>.pub --sign --token "$TOKEN" --ca-url … --root …
+      ▼
+writes <key>-cert.pub
+```
+
+Verified locally 2026-12-19 (throwaway keypair, `--offline`): the minted token
+is a **3-part JWS** whose header is `{"alg":"ES256","kid":…,"typ":"JWT"}` and
+whose payload carries `iss`, `aud` (`…/1.0/ssh/sign`), `sub`, `jti`, and
+`step.ssh.{certType,keyID,principals}` — every field the §3.1 validation list
+needs, signed by a key the CA already holds.
+
+**Why a DEDICATED provisioner and not one of the four per-host JWKs**
+(`augustus./cicero./nixos./aedilis.<baseDomain>`): those have **no SSH
+template**, so `JWK.AuthorizeSSHSign` derives the certificate from the
+request/token — `certType` defaults to user, `keyID` to `sub`, and
+`principals` to `[sub]` **then overrides them from the token's `step.ssh`
+claims** (`repos/step-ca/authority/provisioner/jwk.go:246-264`). The CA's ssh
+user policy allows `principal = "*"` (§3.2), so a holder of a host-cert key
+could mint a USER cert for any principal. Server-side principal pinning is the
+entire safety property, and only a provisioner with `options.ssh.templateData`
+provides it — the same template + `templateData` as `kanidm-deploy`, copied
+verbatim.
+
+Residual, accepted and documented in `identity-step-ca.nix`: a JWK private-key
+holder can also request `certType=host` (it rides in the token). That is
+inherent to the JWK type and identical to the four existing host provisioners;
+the ssh **host** policy still constrains names, and the private key's blast
+radius is the owner's 0400 sops file on the workstation — the same access class
+as the per-host provisioner passwords (`step_jwk_provisioner_password`).
+
+**Blast radius (unchanged shape):** possession of `/run/secrets/deploy-jwk.priv`
+
+- password ⇒ SSH user certs as jacob/admin on every CA-trusting host, ≤2h each.
+  The files are owner-only, never leave the workstation, and rotation is a
+  keypair replacement (runbook Phase 1).
+
+**Retirement (separate PR):** the `kanidm-deploy` OIDC provisioner, the
+`deploy-token-broker` module/socket/group, the Kanidm `step-deploy` M2M client
+and the `step_deploy_oidc_client_secret` secret declarations are all inert
+under this design and are marked superseded-pending-removal (runbook
+post-rollout item 4). They are left declared here so this change is
+independently revertible.
+
 ## 4. Non-interactive issuance (step-cli verification)
 
 `repos/step-cli` @ v0.30.2:
@@ -219,19 +288,28 @@ give a **2h default** user-cert duration (same as the interactive provisioner)
 — a stolen cert is useless after 2h, and nothing needs to renew a cert that
 isn't being used. No workstation renewal daemon; no `--daemon` processes.
 
-Issuance flow (helper `deploy-ssh-cert`, installed on the workstation):
+Issuance flow (helper `deploy-ssh-cert`, installed on the workstation) — as of
+the 2026-12-19 design change (§3.7):
 
 ```
 needs-renewal? ──no──▶ done (reuse cert)
       │yes/missing
       ▼
-socat - UNIX-CONNECT:/run/deploy-token-broker/token.sock   # fresh CC token
+step ca token jacob --ssh --provisioner deploy \
+  --key /run/secrets/deploy-jwk.priv \
+  --provisioner-password-file /run/secrets/deploy-jwk-password \
+  --ca-url https://ca.plato-splunk.media --root <certs/alford-root.crt>
       ▼
 step ssh certificate jacob <key>.pub --sign --token "$TOKEN" \
      --ca-url https://ca.plato-splunk.media --root <certs/alford-root.crt>
       ▼
 writes <key>-cert.pub (state path = next to the key file)
 ```
+
+Superseded (kept for reference until the follow-up teardown): the token came
+from `socat - UNIX-CONNECT:/run/deploy-token-broker/token.sock` — a Kanidm
+client-credentials access token, which step-cli/step-ca can never accept
+(§3.7).
 
 ## 5. Token broker (workstation, systemd)
 
@@ -462,22 +540,23 @@ list + `Defaults !env_reset`-style hardening, per-host review).
 
 ## 10. Files delivered (this thread)
 
-| File                                                                                | What                                                                                                                                              |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `deploy/fleet.nix`                                                                  | morph deployment (4 NixOS servers + `nixos` buildOnly entry), `_module.args` flake bridge (§7.2), tag ordering, health checks                     |
-| `scripts/deploy.sh`                                                                 | dispatcher: cert-freshness gate → morph / nixos-rebuild / ssh+darwin-rebuild; `deploy <host>                                                      |
-| `flake.nix`                                                                         | devshell: `morph` package, `deploy` command, `scripts/deploy.sh` in `flake.lintedShellScripts`; legacy `remote-build-*` untouched                 |
-| `nix-config/modules/deploy/deploy-token-broker.nix`                                 | broker socket/service/options + sops wiring hook                                                                                                  |
-| `nix-config/modules/deploy/deploy-ssh-cert.nix`                                     | `deploy-ssh-cert` helper (needs-renewal → broker token → `step ssh certificate`)                                                                  |
-| `nix-config/modules/deploy/shellcheck.nix`                                          | harvests both scripts into the ShellCheck gate                                                                                                    |
-| `nix-config/modules/identity/identity-kanidm/deploy-client.nix`                     | Kanidm M2M oauth2 client `step-deploy` (+ `complete.nix` import)                                                                                  |
-| `nix-config/modules/identity/identity-step-ca/identity-step-ca.nix`                 | NEW `kanidm-deploy` OIDC provisioner (provisioners section only; devices map untouched)                                                           |
-| `nix-config/service-registry.nix`                                                   | `services.step-ca.deployClientId`, `constants.deploy.*`                                                                                           |
-| `nix-config/system-configs/nixos/{deploy.nix,default.nix,secretspec.toml,sops.nix}` | workstation wiring: broker+helper enable, sops declaration (pathExists-gated), secretspec profile/scope                                           |
-| `nix-config/modules/identity/identity-kanidm/secretspec.toml`                       | same secret under the augustus profile                                                                                                            |
-| `nix-config/home-configs/jacob-nixos.nix`                                           | server ssh host entries → nano key + `CertificateFile`; retired yk1/yk3 refs fixed; `step ssh proxycommand` removed (check-host Match block kept) |
-| `docs/deploy-runbook.md`                                                            | ordered live steps + rollback                                                                                                                     |
-| `.opencode/skills/deploying-hosts/SKILL.md` + AGENTS.md                             | owner+Controller-only deploy authorization, checklists                                                                                            |
+| File                                                                                | What                                                                                                                                                              |
+| ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deploy/fleet.nix`                                                                  | morph deployment (4 NixOS servers + `nixos` buildOnly entry), `_module.args` flake bridge (§7.2), tag ordering, health checks                                     |
+| `scripts/deploy.sh`                                                                 | dispatcher: cert-freshness gate → morph / nixos-rebuild / ssh+darwin-rebuild; `deploy <host>                                                                      |
+| `flake.nix`                                                                         | devshell: `morph` package, `deploy` command, `scripts/deploy.sh` in `flake.lintedShellScripts`; legacy `remote-build-*` untouched                                 |
+| `nix-config/modules/deploy/deploy-token-broker.nix`                                 | broker socket/service/options + sops wiring hook                                                                                                                  |
+| `nix-config/modules/deploy/deploy-ssh-cert.nix`                                     | `deploy-ssh-cert` helper (needs-renewal → LOCAL `step ca token` via the `deploy` JWK → `step ssh certificate`; §3.7)                                              |
+| `nix-config/modules/deploy/shellcheck.nix`                                          | harvests both scripts into the ShellCheck gate                                                                                                                    |
+| `nix-config/modules/identity/identity-kanidm/deploy-client.nix`                     | Kanidm M2M oauth2 client `step-deploy` (+ `complete.nix` import)                                                                                                  |
+| `nix-config/modules/identity/identity-step-ca/identity-step-ca.nix`                 | provisioners section: `deploy` JWK provisioner (§3.7, templates/principals pinned server-side) + the superseded `kanidm-deploy` OIDC block; devices map untouched |
+| `nix-config/service-registry.nix`                                                   | `services.step-ca.deployClientId`, `constants.deploy.*` (incl. `jwkProvisioner` / `jwkPrivateKeyPath` / `jwkPasswordPath`)                                        |
+| `nix-config/system-configs/nixos/{deploy.nix,default.nix,secretspec.toml,sops.nix}` | workstation wiring: helper enable + pathExists-gated `deploy_jwk_private_key`/`deploy_jwk_password` (owner jacob 0400); broker superseded-pending-removal         |
+| `nix-config/modules/identity/identity-step-ca/secretspec.toml`                      | provider alias for `deploy-jwk.yaml` (private JWK + password)                                                                                                     |
+| `nix-config/modules/identity/identity-kanidm/secretspec.toml`                       | same secret under the augustus profile                                                                                                                            |
+| `nix-config/home-configs/jacob-nixos.nix`                                           | server ssh host entries → nano key + `CertificateFile`; retired yk1/yk3 refs fixed; `step ssh proxycommand` removed (check-host Match block kept)                 |
+| `docs/deploy-runbook.md`                                                            | ordered live steps + rollback                                                                                                                                     |
+| `.opencode/skills/deploying-hosts/SKILL.md` + AGENTS.md                             | owner+Controller-only deploy authorization, checklists                                                                                                            |
 
 ## 11. Open items / risks
 
