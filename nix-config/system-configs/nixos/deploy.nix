@@ -20,17 +20,36 @@
     let
       sopsFile = ../../modules/identity/identity-kanidm/secrets/step-deploy-m2m.yaml;
       hasSecret = builtins.pathExists sopsFile;
+      runnerTokenFile = ./secrets/github-runner.yaml;
+      hasRunnerToken = builtins.pathExists runnerTokenFile;
     in
     {
-      sops.secrets = lib.optionalAttrs hasSecret {
-        step_deploy_oidc_client_secret = {
-          inherit sopsFile;
-          # Readable ONLY by the broker service user (0400 default) — consumers
-          # talk to the socket and never see the secret.
-          owner = config.services.deploy-token-broker.user;
-          group = config.services.deploy-token-broker.user;
+      sops.secrets =
+        lib.optionalAttrs hasSecret {
+          step_deploy_oidc_client_secret = {
+            inherit sopsFile;
+            # Readable ONLY by the broker service user (0400 default) — consumers
+            # talk to the socket and never see the secret.
+            owner = config.services.deploy-token-broker.user;
+            group = config.services.deploy-token-broker.user;
+          };
+        }
+        // lib.optionalAttrs hasRunnerToken {
+          # GitHub Actions self-hosted-runner PAT (fine-grained, "Self-hosted
+          # runners: Read and write" on rae-hill/homelab) — created by the OWNER
+          # per docs/deploy-runbook.md step C (an agent cannot mint PATs).
+          # pathExists-gated exactly like the M2M secret above: eval stays green
+          # pre-provisioning; the owner only creates the secret file. owner
+          # root + explicit path match the tokenFile consumed by
+          # modules/ai/ai-github-runner, whose unit is ConditionPathExists-
+          # gated so it stays inactive (not crash-looping) until this lands.
+          github_runner_token = {
+            sopsFile = runnerTokenFile;
+            owner = "root";
+            mode = "0400";
+            path = "/run/secrets/github-runner-token";
+          };
         };
-      };
 
       services.deploy-token-broker = {
         enable = true;
