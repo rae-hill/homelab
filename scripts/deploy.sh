@@ -25,7 +25,7 @@ usage: deploy <host|all|list> [extra args -> morph]
 
 hosts:
   aedilis | augustus | cicero | praeconinus   morph (remote NixOS)
-  nixos                                       local nixos-rebuild switch
+  nixos                                       local nixos-rebuild switch --sudo
   mini                                        ssh + sudo darwin-rebuild (on mini)
   all                                         fleet (tag order) + nixos + mini
 
@@ -101,9 +101,31 @@ morph_deploy() { # <on-glob|""> [extra morph args...]
 
 deploy_nixos() {
   echo "deploy: workstation (nixos) — local nixos-rebuild switch" >&2
+  # --sudo IS REQUIRED. nixos-rebuild-ng never auto-escalates: the flag is
+  # documented as "Prefixes activation commands with sudo", and its
+  # process.py:179 only prefixes the LOCAL branch `if sudo:`. Without it the
+  # system-profile write runs unprivileged and dies with
+  #   error: creating symlink "/nix/var/nix/profiles/system-NNN-link.tmp-…"
+  #   -> "/nix/store/…-nixos-system-nixos-…": Permission denied
+  #   Command 'nix-env -p /nix/var/nix/profiles/system --set …' returned
+  #   non-zero exit status 1.
+  # Hit live by the owner 2026-12-20. The legacy remote-build-* apps in
+  # flake.nix have always passed --sudo --ask-sudo-password for exactly this
+  # reason; only this local path was missing it.
+  #
+  # --sudo is also STRICTLY BETTER than the workaround `sudo nixos-rebuild
+  # switch`: with the flag the build runs unprivileged (sandboxed, as the
+  # invoking user) and only activation escalates, whereas wrapping the whole
+  # command builds as root — a nix trusted user, which can bypass the build
+  # sandbox.
+  #
+  # Deliberately NOT --ask-sudo-password: that flag is for REMOTE activation
+  # (it implies --sudo and feeds the password on stdin). Locally sudo prompts
+  # on the TTY, so this path is owner-only by construction — an agent cannot
+  # supply the password, and by policy must not.
   (
     cd "$REPO_ROOT"
-    nixos-rebuild switch --flake ".#nixos"
+    nixos-rebuild switch --flake ".#nixos" --sudo
   )
 }
 
