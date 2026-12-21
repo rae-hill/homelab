@@ -88,6 +88,21 @@
         extraLabels = [ "homelab" ];
         # One job per registration: state wiped between jobs.
         ephemeral = true;
+        # `--replace` (nixpkgs github-runner/options.nix:171, applied at
+        # service.nix:180). WITHOUT it, registering a runner whose name already
+        # exists on GitHub fails configure.sh with
+        #   "A runner exists with the same name nixos-homelab."
+        # and — because the unit is Restart=on-success, so an ExecStartPre
+        # failure is NOT retried — the service then sits in `failed`
+        # indefinitely. Recovery needs an API delete of the stale registration
+        # plus a manual restart. This happened TWICE on 2026-12-20 (runner ids
+        # 25 and 34), both after a workflow run was cancelled: an ephemeral
+        # runner cancelled mid-job can leave its GitHub-side registration behind
+        # while unconfigure.sh has already wiped the local state, so the next
+        # configure hits the name conflict. Registration here is
+        # one-workstation-one-runner, so replacing by name is strictly better
+        # than failing, and it removes a recurring manual-cleanup step.
+        replace = true;
         # Registration credential path (see SOLVENCY).
         tokenFile = tokenFile;
         # Token contents: a fine-grained PAT (`github_pat_…`, read & write on
