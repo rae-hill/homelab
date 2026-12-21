@@ -81,16 +81,37 @@
    identity credential:
    - Issuer: GitHub; Repository: `rae-hill/homelab`; Workflow: `deploy.yml`.
    - **Environment: select `github-actions-deploy` — and select it INSTEAD OF
-     a branch.** The environment form of the OIDC `sub` claim
-     (`repo:rae-hill/homelab:environment:github-actions-deploy`) _replaces_
-     the ref form (`…:ref:refs/heads/main`); GitHub's precedence is
-     environment > pull_request > ref. A credential built for a branch can
-     therefore NEVER match a job that declares an environment, and the failure
-     looks like a tag problem (`400: invalid request` at the token exchange)
-     rather than what it is. This is the live configuration.
+     a branch.** The environment form of the OIDC `sub` claim _replaces_ the
+     ref form; GitHub's precedence is environment > pull_request > ref. A
+     credential built for a branch can therefore NEVER match a job that
+     declares an environment, and the failure looks like a tag problem
+     (`400: invalid request` at the token exchange) rather than what it is.
+     This is the live configuration.
      _Counterfactual:_ only if you deliberately drop `environment:` from the
      job (reverting to repository-level secrets) would you instead set
      Branch: `main` and allow the `workflow_dispatch` ref — never both.
+   - **The Subject string for THIS repo is the IMMUTABLE form**, captured live
+     on 2026-12-20 from the credential's own rejection message:
+
+     `repo:rae-hill@7153123/homelab@1146976419:environment:github-actions-deploy`
+
+     — owner ID `7153123` and repo ID `1146976419` embedded, joined with `@`
+     (which cannot appear in a GitHub user or repo name, so the string cannot be
+     forged by a crafted name). The IDs exist because names are recyclable: a
+     name-only subject would let a different repository that later acquired the
+     same name satisfy the trust policy.
+     **Do NOT derive this from `created_at`.** GitHub applies the immutable
+     format to repos created after 2026-07-15 _and_ to any repo **renamed or
+     transferred** after that date. This repo was created 2026-02-01 and still
+     uses the immutable form, because of a later rename/transfer — a Controller
+     made exactly that bad derivation and wrote the classic form into this
+     runbook, which cost three failed CI runs.
+     **Discovery beats derivation.** A Subject mismatch makes Tailscale answer
+     `403: {"message":"Unauthorized. Visit …/trust-credentials/view/<id> for
+     details"}`, and that credential page quotes what it actually received
+     (`Received "repo:…" from issuer`). Read it there and paste it verbatim
+     rather than computing it. Both IDs are public and cheap to confirm:
+     `gh api repos/rae-hill/homelab --jq '{owner_id: .owner.id, repo_id: .id}'`.
    - **Tags: select `tag:client-deploy`.** This is the step that is easiest to
      miss and hardest to diagnose: the tags passed to `--advertise-tags` MUST
      match the tags selected on the credential, or registration fails with
@@ -215,10 +236,14 @@
    workflow now fails fast with an explicit message instead).
    **Declaring an environment changes the OIDC `sub` claim.** GitHub's
    precedence is environment > pull_request > ref, so the subject becomes
-   `repo:rae-hill/homelab:environment:github-actions-deploy` INSTEAD OF
-   `repo:rae-hill/homelab:ref:refs/heads/main`, and the Tailscale federated
-   identity's Subject must match that form (A.3 — select the environment when
-   creating the credential). The trade: the subject no longer names a branch,
+   `repo:rae-hill@7153123/homelab@1146976419:environment:github-actions-deploy`
+   INSTEAD OF a `…:ref:refs/heads/main` form, and the Tailscale federated
+   identity's Subject must match it **exactly** — including the immutable
+   `owner@id/repo@id` segment. Read that string from the credential's own
+   rejection message rather than deriving it: A.3 explains why (a rename or
+   transfer after 2026-07-15 forces the immutable form regardless of
+   `created_at`), and deriving it wrong cost three failed CI runs.
+   The trade: the subject no longer names a branch,
    so without a compensating control a `workflow_dispatch` from ANY branch
    would present an identical subject and get the same `tag:client-deploy`
    fleet access.
