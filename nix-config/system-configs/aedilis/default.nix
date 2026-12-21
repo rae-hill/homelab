@@ -29,6 +29,7 @@ in
       inputs.sops-nix.nixosModules.sops
 
       nixos.system-base
+      nixos.system-revision
       nixos.system-nix-base
       nixos.system-locale
       nixos.system-boot-base
