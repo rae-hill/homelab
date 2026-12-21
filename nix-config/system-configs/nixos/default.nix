@@ -32,6 +32,7 @@ in
       inputs.quadlet-nix.nixosModules.quadlet
 
       nixos.system-base
+      nixos.system-revision
       nixos.system-boot-systemd
       nixos.system-networking
       nixos.system-security-base

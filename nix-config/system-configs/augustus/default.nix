@@ -32,6 +32,7 @@ in
       { nixpkgs.overlays = [ inputs.nix-minecraft.overlay ]; }
 
       nixos.system-base
+      nixos.system-revision
       nixos.system-nix-base
       nixos.system-locale
       nixos.system-boot-systemd
