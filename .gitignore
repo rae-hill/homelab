@@ -4,6 +4,10 @@ node_modules/
 .DS_Store
 .result
 result
+# `nix build` with more than one derivation — or a second build in the same
+# directory — writes result-2, result-3, … and the bare `result` pattern above
+# does NOT match those, so `git add -A` sweeps the symlink into a commit.
+result-*
 tmp/
 dist/
 build/
