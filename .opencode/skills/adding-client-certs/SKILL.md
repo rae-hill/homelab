@@ -139,8 +139,7 @@ Follow the existing host-JWK pattern (`identity-step-ca.nix:426-488`; `provision
   claims = {
     "defaultTLSCertDuration" = "720h";
     "maxTLSCertDuration" = "720h";
-    # See below — only for hosts that can be powered off past expiry.
-    "allowRenewalAfterExpiry" = true;
+    # Do NOT add allowRenewalAfterExpiry — always false in this repo. See below.
   };
   options.x509 = {
     template = ''<2a JSON>'';
@@ -157,15 +156,33 @@ Follow the existing host-JWK pattern (`identity-step-ca.nix:426-488`; `provision
 (`options.x509.{template,templateFile,templateData}` shape:
 `repos/step-ca/authority/provisioner/options.go:80-87`.)
 
-**`allowRenewalAfterExpiry` — deliberate trade, not a default.** Default `false`
-(`repos/step-ca/authority/config/config.go:33-35`); when false,
+**`allowRenewalAfterExpiry` — ALWAYS `false` in this repo (owner policy 2026-12-22).** Do not set
+it. The default is `false` (`repos/step-ca/authority/config/config.go:33-35`), and when false
 `DefaultAuthorizeRenew` returns **401 for an expired cert**
-(`repos/step-ca/authority/provisioner/controller.go:168-184`; both verified against
-`repos/step-ca` v0.29.0). Set it `true` for a client
-whose host can be off longer than the cert validity (laptop, workstation): otherwise each
-such gap needs a manual re-issue with the provisioner private key. Leave it out for a
-server that is always up — it weakens the expiry guarantee by letting anyone holding a
-_leaked, expired_ cert keep renewing it indefinitely.
+(`repos/step-ca/authority/provisioner/controller.go:168-184`; both verified against `repos/step-ca`
+v0.29.0).
+
+Why it stays off: this stack has **no revocation path**. OCSP is hard to implement and thinly
+supported, and Caddy's `client_auth` block fetches no CRL (`homelab-catalog/lib.nix:62-80`), so
+**expiry is the only kill switch for a leaked client cert**. Enabling renewal-after-expiry removes
+it: anyone holding a leaked _expired_ cert could renew indefinitely and the credential would never
+die. Trading away the last revocation mechanism for renewal convenience is not on the table here.
+
+The mitigation for an expired cert is therefore **per-device**, and choosing one is part of
+designing any new client-cert use:
+
+| Host          | Expiry mitigation                                                                                                                                                                                                                                                                                                                        |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `augustus`    | Not needed — Loki is local, so its collector pushes over loopback with no client cert at all.                                                                                                                                                                                                                                            |
+| `cicero`      | Easy — step-ca runs on cicero itself; ACME renews locally from `security.acme.certs.<domain>.directory`.                                                                                                                                                                                                                                 |
+| `aedilis`     | Already covered — ACME-derived cert (`system-configs/aedilis/technitium.nix:19`).                                                                                                                                                                                                                                                        |
+| `nixos`       | ACME is declined on the workstation (importing it sets `security.acme.acceptTerms`). Use a software key renewed by `step ca renew --daemon` — the same mechanism the YubiKey module runs. The YubiKey-attested cert is **not** usable by Alloy: its key is non-exportable in PIV slot 9a and Alloy's `tls_config` takes file paths only. |
+| `praeconinus` | Awkward — deliberately skipped for now.                                                                                                                                                                                                                                                                                                  |
+
+Prefer an automatic renewal daemon over lengthening validity. A short cert with reliable renewal
+bounds the leak window _and_ avoids the expiry cliff; a long cert only solves the second. Where
+renewal is automatic, trigger it earlier than the default 2/3-of-life window so a host that sleeps
+or travels still renews in time.
 
 ### 2c. Model A: ACME provisioner + serial allowlist
 
@@ -291,22 +308,24 @@ step certificate verify --roots certs/alford-root.crt cert.crt
   ```
   The daemon renews at 2/3 of validity by default and **retries every minute on failure**
   (YubiKey unplugged / NAS down / CA unreachable) without exiting
-  (`repos/step-cli/command/ca/renew.go:549-556`). Renewal of an **expired** cert returns 401
-  unless the provisioner sets `allowRenewalAfterExpiry` (2b) — so a laptop that sat off past
-  expiry needs a manual re-issue otherwise.
+  (`repos/step-cli/command/ca/renew.go:549-556`). Renewal of an **expired** cert returns 401 —
+  `allowRenewalAfterExpiry` is never set in this repo (2b), so a host that stayed off past expiry
+  needs a manual re-issue. That is the intended consequence of expiry being the only revocation
+  path; budget for it rather than weakening the claim.
 - **Model B publish** (`.p12` → NAS): `step certificate p12 bundle.p12 cert.crt key.pem
   --ca <root> --password-file <p12-pw> [--legacy]`, atomic `mv` into
   `/home/jacob/cloud/certs/<use>/`; retry loop for the CIFS automount.
 
 ## Checklist (condensed)
 
-- [ ] Model + use name + owner + durations decided
+- [ ] Model + use name + owner + durations decided, **and the per-device expiry mitigation
+      chosen** (2b table — there is no revocation path, so expiry is the kill switch)
 - [ ] Provisioner UUID + namespace OID generated (**only** if keeping the optional audit
       extension; small integer arc, never a UUID decimal — step 1)
 - [ ] (B) JWK keypair created; pub fields copied into provisioner block
-- [ ] Provisioner hand-coded in `identity/identity-step-ca.nix` with template (optional ext +
-      OU/owner, devices-map variant for serial identities) + claims (incl. the
-      `allowRenewalAfterExpiry` decision)
+- [ ] Provisioner hand-coded in `identity/identity-step-ca/identity-step-ca.nix` with template
+      (optional ext + OU/owner, devices-map variant for serial identities) + claims (**never**
+      `allowRenewalAfterExpiry` — 2b)
 - [ ] (A/serial) serial added to `x509PermittedCommonNames` + `devices` map
 - [ ] sops secrets added + declared on consuming host(s) — issued key is **plaintext** PEM in
       the sops blob, so the envelope is its only at-rest protection
