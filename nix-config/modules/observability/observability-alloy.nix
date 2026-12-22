@@ -6,13 +6,18 @@
 # The journald pipeline itself (source, relabel rules, replay window) lives in
 # observability-alloy-collector.nix; this file only names the destination.
 { config, inputs, ... }:
+let
+  # `constants` is a flake-parts option, so it is read at the outer scope; the
+  # NixOS `config` inside the module below has no constants option.
+  lokiSvc = config.constants.services.loki;
+in
 {
   flake.modules.nixos.alloy = {
     imports = [ inputs.self.modules.nixos.alloy-collector ];
 
     services.alloy-collector = {
       enable = true;
-      pushUrl = "http://127.0.0.1:${toString config.constants.services.loki.port}/loki/api/v1/push";
+      pushUrl = "http://127.0.0.1:${toString lokiSvc.port}/loki/api/v1/push";
       attachFailureNotifs = true;
     };
   };

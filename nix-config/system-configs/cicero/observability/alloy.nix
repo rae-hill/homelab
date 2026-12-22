@@ -1,5 +1,7 @@
 { config, inputs, ... }:
 let
+  # `constants` is a flake-parts option, so it is read at the outer scope; the
+  # NixOS `config` inside the module below has no constants option.
   c = config.constants;
   lokiPush = c.services.loki-push;
   ciceroMetrics = c.services.cicero-metrics;

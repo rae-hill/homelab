@@ -51,7 +51,15 @@
 # from an ACME cert, and it lives inside a module whose option namespace belongs
 # to the DNS service. Folding it in is a separate change with its own blast
 # radius; leaving it costs nothing until someone touches it.
-{ ... }:
+{ config, ... }:
+# `constants` is a flake-parts option (service-registry.nix), so it is read at
+# the OUTER scope, exactly like deploy-ssh-cert.nix:41. Reading config.constants
+# inside the NixOS module below fails with "attribute 'constants' missing" —
+# that `config` is the NixOS one, which has no constants option.
+let
+  c = config.constants;
+  alloySvc = c.services.alloy;
+in
 {
   flake.modules.nixos.alloy-collector =
     {
@@ -60,9 +68,7 @@
       ...
     }:
     let
-      c = config.constants;
       cfg = config.services.alloy-collector;
-      alloySvc = c.services.alloy;
 
       # Alloy HCL is whitespace-insensitive, so the TLS stanza is assembled as
       # its own string rather than fighting the heredoc's indentation.
