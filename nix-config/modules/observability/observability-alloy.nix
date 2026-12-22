@@ -4,19 +4,15 @@
 # systemd-journal group, which is the only privilege a journald reader needs.
 #
 # The journald pipeline itself (source, relabel rules, replay window) lives in
-# alloy-collector-impl.nix; this file only names the destination.
-{ config, ... }:
-let
-  c = config.constants;
-  lokiSvc = c.services.loki;
-in
+# observability-alloy-collector.nix; this file only names the destination.
+{ config, inputs, ... }:
 {
   flake.modules.nixos.alloy = {
-    imports = [ ./alloy-collector-impl.nix ];
+    imports = [ inputs.self.modules.nixos.alloy-collector ];
 
     services.alloy-collector = {
       enable = true;
-      pushUrl = "http://127.0.0.1:${toString lokiSvc.port}/loki/api/v1/push";
+      pushUrl = "http://127.0.0.1:${toString config.constants.services.loki.port}/loki/api/v1/push";
       attachFailureNotifs = true;
     };
   };

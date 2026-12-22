@@ -1,4 +1,4 @@
-{ config, ... }:
+{ config, inputs, ... }:
 let
   c = config.constants;
   lokiPush = c.services.loki-push;
@@ -11,7 +11,7 @@ in
       inherit (config.security.acme.certs."${ciceroMetrics.domain}") directory;
     in
     {
-      imports = [ ../../../modules/observability/alloy-collector-impl.nix ];
+      imports = [ inputs.self.modules.nixos.alloy-collector ];
 
       # cicero ships its journal to augustus' Loki over the mTLS-gated
       # loki-push vhost; the client key is group-readable, hence the static
