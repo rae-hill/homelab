@@ -153,17 +153,6 @@ in
           '';
         };
 
-        attachFailureNotifs = lib.mkOption {
-          type = lib.types.bool;
-          default = false;
-          description = ''
-            Attach `failure-notifs@` to the Alloy unit. Defaults to false
-            because `services.failure-notifs` exists only on hosts that import
-            the homelab-failure-notifs module, and the workstation deliberately
-            does not. Hosts that do import it should opt in: a dead collector
-            means that host goes dark in log terms with nothing saying so.
-          '';
-        };
       };
 
       config = lib.mkIf cfg.enable {
@@ -246,8 +235,6 @@ in
 
         systemd.services.alloy.after = lib.mkIf (cfg.certUnit != null) [ cfg.certUnit ];
         systemd.services.alloy.wants = lib.mkIf (cfg.certUnit != null) [ cfg.certUnit ];
-
-        services.failure-notifs.attachServices = lib.mkIf cfg.attachFailureNotifs [ "alloy" ];
       };
     };
 }

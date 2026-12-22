@@ -18,7 +18,15 @@ in
     services.alloy-collector = {
       enable = true;
       pushUrl = "http://127.0.0.1:${toString lokiSvc.port}/loki/api/v1/push";
-      attachFailureNotifs = true;
     };
+
+    # Deliberately HERE and not in the shared collector: `services.failure-notifs`
+    # only exists on hosts that import homelab-failure-notifs, and NixOS matches
+    # a definition's option PATH against declared options before mkIf discharges
+    # its value — so a shared module that mentions this path at all fails to
+    # evaluate on a host without the notifier, even with the flag false. augustus
+    # has it; a dead collector means this host goes dark in log terms, so it is
+    # worth a page.
+    services.failure-notifs.attachServices = [ "alloy" ];
   };
 }

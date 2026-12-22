@@ -28,7 +28,15 @@ in
         };
         extraGroups = [ "cicero-observability" ];
         certUnit = "acme-${ciceroMetrics.domain}.service";
-        attachFailureNotifs = true;
       };
+
+      # HERE, not in the shared collector: `services.failure-notifs` exists only
+      # on hosts importing homelab-failure-notifs, and NixOS matches a
+      # definition's option PATH against declared options before mkIf
+      # discharges its value — a shared module mentioning this path fails to
+      # evaluate on a host without the notifier, even with the flag false.
+      # cicero's Alloy ships this host's journal to augustus' Loki; if it dies,
+      # cicero goes dark in log terms, so it is worth a page.
+      services.failure-notifs.attachServices = [ "alloy" ];
     };
 }
