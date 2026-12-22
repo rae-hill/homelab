@@ -1,77 +1,32 @@
-{ config, ... }:
+# augustus runs the central observability stack, so its collector pushes to the
+# Loki on the same host. Plaintext loopback is correct here: the traffic never
+# leaves the machine, and the nixpkgs module's DynamicUser already has the
+# systemd-journal group, which is the only privilege a journald reader needs.
+#
+# The journald pipeline itself (source, relabel rules, replay window) lives in
+# observability-alloy-collector.nix; this file only names the destination.
+{ config, inputs, ... }:
 let
-  c = config.constants;
-  svc = c.services.alloy;
-  lokiSvc = c.services.loki;
+  # `constants` is a flake-parts option, so it is read at the outer scope; the
+  # NixOS `config` inside the module below has no constants option.
+  lokiSvc = config.constants.services.loki;
 in
 {
-  flake.modules.nixos.alloy =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
-    {
-      services.alloy = {
-        enable = true;
-        extraFlags = [
-          "--server.http.listen-addr=127.0.0.1:${toString svc.port}"
-          "--disable-reporting"
-        ];
-      };
+  flake.modules.nixos.alloy = {
+    imports = [ inputs.self.modules.nixos.alloy-collector ];
 
-      environment.etc."alloy/config.alloy".text = ''
-        // Discover all systemd journal entries (services + podman containers)
-        loki.source.journal "systemd" {
-          relabel_rules = loki.relabel.journal.rules
-          forward_to    = [loki.write.local.receiver]
-          max_age       = "12h"
-        }
-
-        // Relabel rules to extract useful metadata
-        loki.relabel "journal" {
-          forward_to = []
-
-          rule {
-            source_labels = ["__journal__systemd_unit"]
-            target_label  = "unit"
-          }
-
-          rule {
-            source_labels = ["__journal__hostname"]
-            target_label  = "hostname"
-          }
-
-          rule {
-            source_labels = ["__journal_priority_keyword"]
-            target_label  = "syslevel"
-          }
-
-          rule {
-            source_labels = ["__journal_container_name"]
-            target_label  = "container"
-          }
-
-          rule {
-            source_labels = ["__journal__transport"]
-            target_label  = "transport"
-          }
-        }
-
-        // Push logs to local Loki instance
-        loki.write "local" {
-          endpoint {
-            url = "http://127.0.0.1:${toString lokiSvc.port}/loki/api/v1/push"
-          }
-        }
-      '';
-
-      # Alloy needs access to the systemd journal
-      systemd.services.alloy.serviceConfig = {
-        SupplementaryGroups = [ "systemd-journal" ];
-      };
-
-      services.failure-notifs.attachServices = [ "alloy" ];
+    services.alloy-collector = {
+      enable = true;
+      pushUrl = "http://127.0.0.1:${toString lokiSvc.port}/loki/api/v1/push";
     };
+
+    # Deliberately HERE and not in the shared collector: `services.failure-notifs`
+    # only exists on hosts that import homelab-failure-notifs, and NixOS matches
+    # a definition's option PATH against declared options before mkIf discharges
+    # its value — so a shared module that mentions this path at all fails to
+    # evaluate on a host without the notifier, even with the flag false. augustus
+    # has it; a dead collector means this host goes dark in log terms, so it is
+    # worth a page.
+    services.failure-notifs.attachServices = [ "alloy" ];
+  };
 }
