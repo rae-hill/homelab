@@ -1,13 +1,13 @@
 ---
 name: adding-client-certs
-description: End-to-end workflow for adding a new step-ca client-certificate use — hand-coded JWK/ACME provisioner with UUID extension and serial→user template mapping, sops secrets, issuance, renewal wiring. Covers both the YubiKey-attested model (device-attest-01, key in PIV slot) and the portable per-use model (software key, encrypted bundle publishable to the NAS). Use when adding client certs for mTLS, a new `client-<use>` provisioner, enrolling a YubiKey or Apple device serial identity, or wiring cert renewal/publishing.
+description: End-to-end workflow for adding a new step-ca client-certificate use — hand-coded JWK/ACME provisioner with optional (audit-only) extension and serial→user template mapping, sops secrets, issuance, renewal wiring. Covers both the YubiKey-attested model (device-attest-01, key in PIV slot) and the portable per-use model (software key, plaintext-PEM key inside a sops blob). Use when adding client certs for mTLS, a new `client-<use>` provisioner, enrolling a YubiKey or Apple device serial identity, or wiring cert renewal/publishing.
 ---
 
 # Skill: Adding Client Certs
 
 Companion to `docs/step-client-certs-plan.md` (read its §4 for the authorization model).
 Provisioners in this repo are **always hand-coded** in
-`nix-config/modules/identity/identity-step-ca.nix` — never created dynamically via the step-ca admin
+`nix-config/modules/identity/identity-step-ca/identity-step-ca.nix` — never created dynamically via the step-ca admin
 API. This skill is the checklist that compensates.
 
 Two models:
@@ -16,14 +16,14 @@ Two models:
   `device-attest-01` (`step` attestation format), CN = YubiKey serial. Key never leaves the
   token; only the workstation can use it. Renewal: `step ca renew <crt> 'yubikey:...' --daemon`.
 - **Model B — portable per-use**: software key + dedicated `client-<use>` JWK provisioner.
-  Cert+key encrypted at rest; publishable anywhere (e.g. `.p12` → `/home/jacob/cloud/certs/<use>/`
+  `.p12` bundle encrypted at rest; publishable anywhere (e.g. → `/home/jacob/cloud/certs/<use>/`
   for iOS). Renewal: `step ca renew --daemon --exec <publish>`.
 
-Both models stamp authorization fields **server-side via the provisioner template**: a
-per-provisioner **UUID custom extension** (the authoritative validation field), **OU = owning
-kanidm user**, and `clientAuth`-only EKU. Serial-based identities (YubiKey/Apple) additionally
-pass through a **`devices` serial→user map** in `templateData` that fails closed on unknown
-serials.
+Both models stamp identity fields **server-side via the provisioner template**: an **optional
+custom extension** (audit metadata only — nothing in this repo reads it, and Caddy's
+`client_auth` inspects no extensions), **OU = owning kanidm user**, and `clientAuth`-only EKU.
+Serial-based identities (YubiKey/Apple) additionally pass through a **`devices` serial→user
+map** in `templateData` that fails closed on unknown serials.
 
 > Status note: until the `step-client-cert` NixOS module and `yubikey-client-cert` HM module
 > land (plan §6), issuance/renewal below are manual commands; the provisioner/secret/template
@@ -43,14 +43,21 @@ serials.
 ## Step 1 — Generate identity material (one-time, local)
 
 ```sh
-# Provisioner UUID (the validation-field value):
+# Provisioner UUID (only needed if you keep the audit extension in 2a):
 uuidgen | tr 'A-Z' 'a-z'          # → e.g. 6f9d0e62-4f2b-4a1c-9d3e-8b7c6a5d4e3f
 
-# Namespace OID for the custom extension (once for the whole homelab, lives in constants.nix
-# as ca.clientCertIdOid — skip if already defined):
-#   OID = 2.25.<decimal form of a namespace UUID>   (ISO UUID-derived arc, no PEN needed)
-uuidgen                                        # namespace UUID
-python3 -c "import uuid,sys; print(uuid.UUID(sys.argv[1]).int)" <namespace-uuid>
+# Namespace OID for the optional audit extension (once for the whole homelab, lives in
+# constants.nix as ca.clientCertIdOid — skip if already defined, or skip the extension
+# entirely: nothing reads it yet, see 2a):
+#   OID = 2.25.<SMALL integer>   (ISO UUID-derived arc, no PEN needed)
+# ⚠ Do NOT use a UUID's decimal value. A UUID is 128 bits ⇒ a 38-digit decimal, and the
+# arc parser is `strconv.Atoi` into []int (repos/crypto/x509util/marshal_utils.go:235-251),
+# so the arc overflows int64 (19 digits) and the provisioner fails at ISSUE time with an
+# opaque "… is not an ASN1 object identifier". Go's stdlib OID decoder additionally rejects
+# arcs needing >5 base-128 groups, i.e. ≥2^35 (encoding/asn1/asn1.go:301-310).
+# An 8-digit random arc is safely inside both limits.
+perl -e 'printf "2.25.%d\n", int(rand(90000000)) + 10000000'   # → e.g. 2.25.84710396
+# (python3 is NOT installed on this host; perl is. Verified 2026-12-22 on the workstation.)
 # → ca.clientCertIdOid = "2.25.<that integer>";
 ```
 
@@ -66,6 +73,13 @@ step crypto jwk create client-<use>-pub.json client-<use>-priv.json \
 ## Step 2 — Hand-code the provisioner
 
 ### 2a. Standard x509 template (shared shape)
+
+> **The `extensions` stanza is OPTIONAL AUDIT METADATA — it enforces nothing.** No code in
+> `nix-config/` or `packages/` reads `certIdOid`/`clientCertIdOid`, and Caddy's `client_auth`
+> verifies chain-to-root only (`homelab-catalog/lib.nix:62-80` emits no `leaf`/extension
+> directive). Omitting the stanza entirely is a legitimate (and recommended) choice; keep it
+> only if you want a future machine-matchable field. If you keep it, use a SMALL arc per step
+> 1 — a UUID decimal is rejected at issue time.
 
 > **Template-data gotcha (bit us live 2026-12-09):** provisioner `templateData`
 > is `json.Unmarshal`'d onto the template data map **TOP LEVEL**
@@ -98,8 +112,9 @@ step crypto jwk create client-<use>-pub.json client-<use>-priv.json \
 - `.User` = the provisioner's `templateData` (`repos/crypto/x509util/templates.go:15`;
   `repos/step-ca/authority/provisioners.go:497`).
 - `extensions[].value` is JSON `[]byte` ⇒ **base64 string**
-  (`repos/crypto/x509util/extensions.go:253-290`); Nix can precompute
-  `builtins.base64Encode uuid` into `templateData` instead of sprig `b64enc`.
+  (`repos/crypto/x509util/extensions.go:253-258`); use sprig's `b64enc` (available in the
+  template func map via `sprig.TxtFuncMap()`, `repos/crypto/internal/templates/funcmap.go:46`).
+  Note `builtins.base64Encode` **does not exist** in Nix 2.34.9 — don't try it.
 - For **serial-based identities** (Model A / Apple `eap`), replace the `organizationalUnit`
   line with a fail-closed map lookup:
 
@@ -110,9 +125,10 @@ step crypto jwk create client-<use>-pub.json client-<use>-priv.json \
 (ACME device-attest templates read the CSR via `.Insecure.CR`; keep the existing `eap`
 template's DN-SAN line if editing that provisioner.)
 
-### 2b. Model B: JWK provisioner block in `identity/identity-step-ca.nix`
+### 2b. Model B: JWK provisioner block in `identity/identity-step-ca/identity-step-ca.nix`
 
-Follow the existing host-JWK pattern (`identity/identity-step-ca.nix:169-232`):
+Follow the existing host-JWK pattern (`identity-step-ca.nix:426-488`; `provisioners` list opens
+`:177`, `backdate` at `:491`):
 
 ```nix
 {
@@ -120,10 +136,16 @@ Follow the existing host-JWK pattern (`identity/identity-step-ca.nix:169-232`):
   name = "client-<use>.${c.baseDomain}";
   key = { "use" = "sig"; "kty" = "EC"; "kid" = "<from pub.json>"; "crv" = "P-256"; "alg" = "ES256";
           "x" = "<from pub.json>"; "y" = "<from pub.json>"; };
-  claims = { "defaultTLSCertDuration" = "720h"; "maxTLSCertDuration" = "720h"; };
+  claims = {
+    "defaultTLSCertDuration" = "720h";
+    "maxTLSCertDuration" = "720h";
+    # See below — only for hosts that can be powered off past expiry.
+    "allowRenewalAfterExpiry" = true;
+  };
   options.x509 = {
     template = ''<2a JSON>'';
     templateData = {
+      # uuid / certIdOid only if the 2a extension stanza is kept:
       uuid = "<provisioner uuid>";
       certIdOid = c.ca.clientCertIdOid;
       owner = "<kanidm-user>";
@@ -134,6 +156,16 @@ Follow the existing host-JWK pattern (`identity/identity-step-ca.nix:169-232`):
 
 (`options.x509.{template,templateFile,templateData}` shape:
 `repos/step-ca/authority/provisioner/options.go:80-87`.)
+
+**`allowRenewalAfterExpiry` — deliberate trade, not a default.** Default `false`
+(`repos/step-ca/authority/config/config.go:33-35`); when false,
+`DefaultAuthorizeRenew` returns **401 for an expired cert**
+(`repos/step-ca/authority/provisioner/controller.go:168-184`; both verified against
+`repos/step-ca` v0.29.0). Set it `true` for a client
+whose host can be off longer than the cert validity (laptop, workstation): otherwise each
+such gap needs a manual re-issue with the provisioner private key. Leave it out for a
+server that is always up — it weakens the expiry guarantee by letting anyone holding a
+_leaked, expired_ cert keep renewing it indefinitely.
 
 ### 2c. Model A: ACME provisioner + serial allowlist
 
@@ -147,19 +179,29 @@ Follow the existing host-JWK pattern (`identity/identity-step-ca.nix:169-232`):
 
 ### 2d. OID constant
 
-If not yet present: `ca.clientCertIdOid = "2.25.<namespace-uuid-decimal>";` in the `ca` attrset
-of `nix-config/service-registry.nix`/`constants.nix` (wherever `ca.*` constants live).
+Only if you kept the 2a extension: `ca.clientCertIdOid = "2.25.<small integer>";` in the `ca`
+attrset of `nix-config/service-registry.nix`/`constants.nix` (wherever `ca.*` constants live).
+A UUID-derived decimal does **not** work — see step 1.
 
 ## Step 3 — sops secrets (consuming module's `secrets/<host>.yaml`)
 
-| Secret                   | Contents                                            | Used by                                     |
-| ------------------------ | --------------------------------------------------- | ------------------------------------------- |
-| `client_<use>_jwk`       | provisioner private JWK JSON (from step 1)          | `step ca token --key`                       |
-| `client_<use>_prov_pw`   | provisioner password (decrypts the JWK)             | `step ca token --password-file`             |
-| `client_<use>_key_pw`    | passphrase for the cert's encrypted `key.pem`       | `step ca certificate/renew --password-file` |
-| `client_<use>_p12_pw`    | `.p12` bundle passphrase (typed into iOS on import) | `step certificate p12 --password-file`      |
-| `yk_client_pin` (A)      | PIV PIN                                             | `pin-source=` in yubikey URIs               |
-| `yk_client_mgmt_key` (A) | PIV management key (enrollment only)                | `management-key-source=`                    |
+| Secret                   | Contents                                            | Used by                                |
+| ------------------------ | --------------------------------------------------- | -------------------------------------- |
+| `client_<use>_jwk`       | provisioner private JWK JSON (from step 1)          | `step ca token --key`                  |
+| `client_<use>_prov_pw`   | provisioner password (decrypts the JWK)             | `step ca token --password-file`        |
+| `client_<use>_p12_pw`    | `.p12` bundle passphrase (typed into iOS on import) | `step certificate p12 --password-file` |
+| `yk_client_pin` (A)      | PIV PIN                                             | `pin-source=` in yubikey URIs          |
+| `yk_client_mgmt_key` (A) | PIV management key (enrollment only)                | `management-key-source=`               |
+
+> ⚠ **The issued key is PLAINTEXT PEM (mode 0600), not an encrypted key.** `step ca certificate`
+> passes no password to `pemutil.Serialize` (`repos/step-cli/command/ca/certificate.go:299`), and
+> `pemutil`'s encrypt path only uses explicitly-passed options — it deliberately does not fall back
+> to the global prompter (`repos/crypto/pemutil/pem.go:99-112`). So the sops blob below holds a
+> **bare private key**; its only protection is the sops envelope and the file mode. There is no
+> `key_pw` secret to add — nothing would read it. (Verified against `repos/step-cli` v0.30.2 and
+> `repos/crypto` v0.77.1, the pins in AGENTS.md. Contrast the _provisioner_ JWK, which
+> `step crypto jwk create` does encrypt by default —
+> `repos/step-cli/command/crypto/jwk/create.go:50-52`.)
 
 Declare in the consuming module with a module-local `sopsFile`: service modules keep the
 encrypted value in their own `secrets/` dir
@@ -184,8 +226,8 @@ step ca provisioner list --ca-url https://ca.plato-splunk.media \
 
 **Template sandbox (recommended before touching cicero):** spin a throwaway CA
 (`step ca init` with software keys in a temp STEPPATH), copy the provisioner block into its
-`ca.json`, issue a test cert, and `step certificate inspect` it — confirms the UUID extension
-renders, OU stamps, and unknown serials fail closed.
+`ca.json`, issue a test cert, and `step certificate inspect` it — confirms OU stamps,
+`clientAuth` is the only EKU, unknown serials fail closed, and (only if kept) the extension renders.
 
 ## Step 5 — Issue
 
@@ -198,8 +240,16 @@ tok=$(step ca token "<use>@plato-splunk.media" \
   --password-file <prov-pw-file> \
   --ca-url https://ca.plato-splunk.media --root certs/alford-root.crt)
 step ca certificate "<use>@plato-splunk.media" cert.crt key.pem \
-  --token "$tok" --password-file <key-pw-file>       # key.pem written encrypted
+  --token "$tok"                            # key.pem is PLAINTEXT PEM, mode 0600
 ```
+
+> ⚠ **`--password-file` on `step ca certificate` is NOT a key passphrase.** The command
+> serializes the key with no password at all (`certificate.go:299`); the flag is only consulted
+> when the command must mint its own token, where it decrypts the **provisioner JWK**
+> (`repos/step-cli/utils/cautils/token_generator.go:347-358`). Passing it here buys no key
+> encryption — omit it on the `certificate` call and treat `key.pem` as a plaintext secret
+> (step 3). To encrypt at rest, wrap the PEM in sops or `step certificate p12`. (Verified
+> against `repos/step-cli` v0.30.2; see step 3 for the encryption proof.)
 
 (Token flow mirrors `homelab/homelab-ssh-cert-renewer.nix:55-105`.)
 
@@ -222,7 +272,7 @@ step ca certificate <serial> yk-<serial>.crt \
 
 ```sh
 step certificate inspect cert.crt     # CN, OU=<kanidm user>, EKU=clientAuth, validity
-openssl x509 -in cert.crt -noout -text | grep -A1 '2\.25\.'   # UUID extension present
+openssl x509 -in cert.crt -noout -text | grep -A1 '2\.25\.'   # only if 2a ext kept
 step certificate verify --roots certs/alford-root.crt cert.crt
 ```
 
@@ -232,8 +282,8 @@ step certificate verify --roots certs/alford-root.crt cert.crt
   (Model B) or the `yubikey-client-cert` HM config (Model A) — see plan §2.4/§3.4.
 - **Manual equivalent:**
   ```sh
-  # Model B (+ optional publish hook):
-  step ca renew cert.crt key.pem --password-file <key-pw> --daemon \
+  # Model B (+ optional publish hook): key is plaintext ⇒ no --password-file
+  step ca renew cert.crt key.pem --daemon \
     --exec "<publish.sh>" --ca-url https://ca.plato-splunk.media --root <root>
   # Model A:
   step ca renew yk-<serial>.crt "yubikey:slot-id=9a?serial=<serial>&pin-source=$PIN" \
@@ -241,7 +291,9 @@ step certificate verify --roots certs/alford-root.crt cert.crt
   ```
   The daemon renews at 2/3 of validity by default and **retries every minute on failure**
   (YubiKey unplugged / NAS down / CA unreachable) without exiting
-  (`repos/step-cli/command/ca/renew.go:549-556`).
+  (`repos/step-cli/command/ca/renew.go:549-556`). Renewal of an **expired** cert returns 401
+  unless the provisioner sets `allowRenewalAfterExpiry` (2b) — so a laptop that sat off past
+  expiry needs a manual re-issue otherwise.
 - **Model B publish** (`.p12` → NAS): `step certificate p12 bundle.p12 cert.crt key.pem
   --ca <root> --password-file <p12-pw> [--legacy]`, atomic `mv` into
   `/home/jacob/cloud/certs/<use>/`; retry loop for the CIFS automount.
@@ -249,14 +301,17 @@ step certificate verify --roots certs/alford-root.crt cert.crt
 ## Checklist (condensed)
 
 - [ ] Model + use name + owner + durations decided
-- [ ] Provisioner UUID generated (and namespace OID exists in `constants.nix`)
+- [ ] Provisioner UUID + namespace OID generated (**only** if keeping the optional audit
+      extension; small integer arc, never a UUID decimal — step 1)
 - [ ] (B) JWK keypair created; pub fields copied into provisioner block
-- [ ] Provisioner hand-coded in `identity/identity-step-ca.nix` with template (UUID ext + OU/owner,
-      devices-map variant for serial identities) + claims
+- [ ] Provisioner hand-coded in `identity/identity-step-ca.nix` with template (optional ext +
+      OU/owner, devices-map variant for serial identities) + claims (incl. the
+      `allowRenewalAfterExpiry` decision)
 - [ ] (A/serial) serial added to `x509PermittedCommonNames` + `devices` map
-- [ ] sops secrets added + declared on consuming host(s)
+- [ ] sops secrets added + declared on consuming host(s) — issued key is **plaintext** PEM in
+      the sops blob, so the envelope is its only at-rest protection
 - [ ] `git add` → shellcheck → `nixos-rebuild build .#cicero` → deploy → `step ca provisioner list`
-- [ ] Template sandbox render verified (inspect: UUID ext, OU, clientAuth, fail-closed)
+- [ ] Template sandbox render verified (inspect: OU, clientAuth, fail-closed; ext only if kept)
 - [ ] Cert issued + inspected (Model A: enrollment runbook; Model B: token flow)
 - [ ] Renewal wired (module instance or daemon unit) + publish path tested (B)
 - [ ] iOS import tested if the bundle targets devices (settle `--legacy`)
@@ -265,7 +320,8 @@ step certificate verify --roots certs/alford-root.crt cert.crt
 ## References
 
 - Plan + authorization model: `docs/step-client-certs-plan.md` (§2 Model A, §3 Model B, §4 lockdown)
-- CA config: `nix-config/modules/identity/identity-step-ca.nix` (provisioners `:106-233`, policy `:55-75`)
+- CA config: `nix-config/modules/identity/identity-step-ca/identity-step-ca.nix` (provisioners
+  `:177-489`, policy `:127-176`)
 - Token-flow precedent: `nix-config/modules/homelab/homelab-ssh-cert-renewer.nix:55-105`
 - Source of truth (vendored, pinned to deployed versions): `repos/step-ca/` (v0.29.0),
   `repos/step-cli/` (v0.30.2), `repos/crypto/` (v0.77.1) — prefer these over web docs
