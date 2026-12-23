@@ -177,6 +177,9 @@ let
     # a missing record is NXDOMAIN, not a fallthrough to public DNS. Therefore
     # the entry has to live in this aggregate, not only in the per-host catalog.
     nixos-alloy = mkCatalogDns "nixos-alloy" "nixos-alloy" "nixos";
+    # node_exporter metrics vhost on the workstation (mTLS, :443 on tailscale0).
+    # Reuses the :443 the opencode vhost already opens, so it adds NO port.
+    nixos-metrics = mkCatalogDns "nixos-metrics" "nixos-metrics" "nixos";
     # aedilis services
     dns-admin = mkCatalogDns "dns-admin" "dns-admin" "aedilis";
     dns-metrics = mkCatalogDns "dns-metrics" "dns-metrics" "aedilis";
@@ -502,6 +505,19 @@ in
         domain = mkDomain "nixos-alloy";
         url = mkUrl "nixos-alloy";
         acmePort = 22484;
+      };
+
+      # node_exporter metrics vhost on the workstation, scraped by augustus'
+      # Prometheus. Deliberately :443 (the default listenPort) and a
+      # Caddy-MANAGED server cert: the opencode vhost already opens :443 on
+      # tailscale0 and Caddy already holds an internal-CA managed cert there,
+      # so this entry adds NO port, NO security.acme.certs entry and NO ACME
+      # challenge port. mTLS-gated with the step-ca root, same as
+      # cicero-metrics/dns-metrics.
+      nixos-metrics = {
+        subdomain = "nixos-metrics";
+        domain = mkDomain "nixos-metrics";
+        url = mkUrl "nixos-metrics";
       };
 
       unpoller = {

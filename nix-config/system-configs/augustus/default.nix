@@ -33,6 +33,10 @@ in
 
       nixos.system-base
       nixos.system-revision
+      # Publishes system.configurationRevision as the homelab_configuration_revision_info
+      # gauge (node_exporter textfile collector), so the drift dashboard can see which
+      # commit this host runs. Enabled where the host configures its node_exporter.
+      nixos.configuration-revision-metric
       nixos.system-nix-base
       nixos.system-locale
       nixos.system-boot-systemd

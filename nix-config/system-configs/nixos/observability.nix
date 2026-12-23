@@ -63,6 +63,7 @@ let
   c = config.constants;
   cert = c.services.nixos-alloy;
   lokiPush = c.services.loki-push;
+  metrics = c.services.nixos-metrics;
   # The fqdn is derived once. `security.acme.certs.<domain>.directory` only
   # exists once the acme generator has contributed the cert for this host, so
   # the cert paths and the acme unit name both derive from this string instead
@@ -134,6 +135,33 @@ in
       # one.
       users.groups.nixos-observability = { };
 
+      # node_exporter metrics for the workstation, mTLS-gated on :443 — the port
+      # the opencode vhost already opens on tailscale0 (access.scope.tailnet via
+      # the firewall generator). Shares Caddy's managed server cert, so it needs
+      # no security.acme.certs entry and no ACME challenge port of its own. The
+      # sole consumer is augustus' Prometheus (job "nixos-node"), which is what
+      # makes nixos' configuration-revision gauge scrapeable at all.
+      homelab.catalog.nixos-metrics = {
+        subdomain = metrics.subdomain; # fqdn nixos-metrics.plato-splunk.media
+        host = "nixos";
+
+        backend.reverseProxy.port = 9100; # 127.0.0.1:9100 node_exporter
+
+        tls = {
+          cert.shared = { }; # shares Caddy's managed (internal-CA) cert
+          gate.mtls.trustPoolFile = c.ca.rootCert;
+        };
+
+        access.scope.tailnet = { };
+        dns.tailnet = { };
+
+        managedBy = {
+          caddy = true;
+          firewall = true;
+          dns = true;
+        };
+      };
+
       # Journald → loki-push over mTLS. A non-null `tls` switches Alloy to a
       # static `alloy` user (in the shared module), which is what makes the
       # group-owned key readable at all.
@@ -148,6 +176,26 @@ in
         extraGroups = [ "nixos-observability" ];
         certUnit = "acme-${domain}.service";
       };
+
+      # node_exporter on the workstation. It did NOT run here before this change
+      # (verified live: `systemctl is-active prometheus-node-exporter` = inactive),
+      # so the configuration-revision textfile collector had nothing to attach
+      # to. Loopback-bound, exactly like cicero/aedilis/augustus; the mTLS Caddy
+      # vhost above is the only way in, and `nixos-metrics` opens no NEW port
+      # because it reuses the :443 the opencode vhost already opens on tailscale0.
+      services.prometheus.exporters.node = {
+        enable = true;
+        port = 9100;
+        listenAddress = "127.0.0.1";
+        enabledCollectors = [
+          "systemd"
+          "processes"
+        ];
+      };
+
+      # Publishes `homelab_configuration_revision_info` for this host. Requires
+      # the exporter above (the module asserts it).
+      services.configuration-revision-metric.enable = true;
 
       # No `services.failure-notifs` wiring here on purpose: nixos does not
       # import homelab-failure-notifs (that module's services exist on

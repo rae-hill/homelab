@@ -12,5 +12,9 @@
           "processes"
         ];
       };
+
+      # Publish this host's repo revision as `homelab_configuration_revision_info`
+      # through the exporter's textfile collector (module asserts the exporter).
+      services.configuration-revision-metric.enable = true;
     };
 }
