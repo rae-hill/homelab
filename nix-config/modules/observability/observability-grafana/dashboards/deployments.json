@@ -3,7 +3,10 @@
     "list": [
       {
         "builtIn": 1,
-        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
         "enable": true,
         "hide": true,
         "iconColor": "rgba(0, 211, 255, 1)",
@@ -12,7 +15,7 @@
       }
     ]
   },
-  "description": "When each fleet host last activated, how long activations take, and what the live activation log says. Provisioned from the homelab repo — UI edits are overwritten on deploy.",
+  "description": "When each fleet host last activated, how long activations take, what the live activation log says, and which revision every host is actually running (drift, staleness and uninstrumented hosts handled explicitly). Provisioned from the homelab repo — UI edits are overwritten on deploy.",
   "editable": false,
   "graphTooltip": 1,
   "id": null,
@@ -20,44 +23,89 @@
   "panels": [
     {
       "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
       "id": 100,
       "panels": [],
       "title": "Last activation per host",
       "type": "row"
     },
     {
-      "datasource": { "type": "loki", "uid": "loki" },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "description": "Age of the most recent activation START per host.\n\nUses a FIXED 30-day lookback rather than the dashboard time range on purpose: 'when did this host last activate' is an absolute question, and tying it to a 1-hour dashboard range would make every idle host read 'never', which is misleading. 30d is Loki's actual retention_period, so this is the full history the query can see.\n\nCounts ONE line per activation: the anchored start marker. The obvious substring filter `|= \"switching to system configuration\"` also matches \"FINISHED switching to system configuration …\", so it counts every successful activation twice — verified against a local Loki. The path-anchored regex here matches the start line only, and contains no backslash escapes (a `\\\\S` that survives JSON but not LogQL silently matched zero rows in testing).\n\nHosts that ship journals: augustus, cicero, aedilis, nixos. praeconinus ships nothing, so it never appears — expected, not a fault (see the 'Hosts reporting' stat).",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
-          "custom": { "align": "auto", "cellOptions": { "type": "auto" }, "inspect": false },
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "red", "value": null },
-              { "color": "orange", "value": 86400 },
-              { "color": "green", "value": 604800 }
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 86400
+              },
+              {
+                "color": "green",
+                "value": 604800
+              }
             ]
           },
           "unit": "dateTimeFromNow"
         },
         "overrides": []
       },
-      "gridPos": { "h": 5, "w": 9, "x": 0, "y": 1 },
+      "gridPos": {
+        "h": 5,
+        "w": 9,
+        "x": 0,
+        "y": 1
+      },
       "id": 1,
       "options": {
         "cellHeight": "sm",
-        "footer": { "countRows": false, "fields": "", "reducer": ["sum"], "show": false },
+        "footer": {
+          "countRows": false,
+          "fields": "",
+          "reducer": [
+            "sum"
+          ],
+          "show": false
+        },
         "showHeader": true,
-        "sortBy": [{ "desc": false, "displayName": "host" }]
+        "sortBy": [
+          {
+            "desc": false,
+            "displayName": "host"
+          }
+        ]
       },
       "pluginVersion": "13.0.13",
       "targets": [
         {
-          "datasource": { "type": "loki", "uid": "loki" },
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
           "editorMode": "code",
           "expr": "max by (hostname) (last_over_time({unit=\"nixos-rebuild-switch-to-configuration.service\"} |~ \"^switching to system configuration /nix/store/[^ ]+$\" | label_format ts=`{{ __timestamp__ | unixEpoch }}` | unwrap ts [30d]))",
           "legendFormat": "{{hostname}}",
@@ -70,20 +118,30 @@
         {
           "id": "organize",
           "options": {
-            "excludeByName": { "Time": true },
+            "excludeByName": {
+              "Time": true
+            },
             "indexByName": {},
-            "renameByName": { "Value": "last activation", "hostname": "host" }
+            "renameByName": {
+              "Value": "last activation",
+              "hostname": "host"
+            }
           }
         }
       ],
       "type": "table"
     },
     {
-      "datasource": { "type": "loki", "uid": "loki" },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "description": "Activations over the dashboard time range, counted from the anchored start marker only (one line per activation).\n\n04:00-era activations on the workstation were system.autoUpgrade runs, NOT deploys. That job was removed 2026-12-23, so new noise stops — but OLD data still contains it. This panel deliberately does NOT filter it out: any filter wide enough to hide the 04:00 runs would also hide real deploys.",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "palette-classic" },
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "axisCenteredZero": false,
             "axisColorMode": "text",
@@ -93,33 +151,70 @@
             "drawStyle": "bars",
             "fillOpacity": 60,
             "gradientMode": "none",
-            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
             "lineInterpolation": "linear",
             "lineWidth": 1,
             "pointSize": 5,
-            "scaleDistribution": { "type": "linear" },
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "showPoints": "never",
             "spanNulls": false,
-            "stacking": { "group": "A", "mode": "normal" },
-            "thresholdsStyle": { "mode": "off" }
+            "stacking": {
+              "group": "A",
+              "mode": "normal"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
           },
           "mappings": [],
           "min": 0,
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
           "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": { "h": 5, "w": 9, "x": 9, "y": 1 },
+      "gridPos": {
+        "h": 5,
+        "w": 9,
+        "x": 9,
+        "y": 1
+      },
       "id": 2,
       "options": {
-        "legend": { "calcs": ["sum"], "displayMode": "table", "placement": "right", "showLegend": true },
-        "tooltip": { "mode": "multi", "sort": "desc" }
+        "legend": {
+          "calcs": [
+            "sum"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "pluginVersion": "13.0.13",
       "targets": [
         {
-          "datasource": { "type": "loki", "uid": "loki" },
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
           "editorMode": "code",
           "expr": "sum by (hostname) (count_over_time({unit=\"nixos-rebuild-switch-to-configuration.service\"} |~ \"^switching to system configuration /nix/store/[^ ]+$\" [2h]))",
           "legendFormat": "{{hostname}}",
@@ -131,25 +226,49 @@
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "loki", "uid": "loki" },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "description": "Which hosts actually appear in the log panels, out of the four that ship journals (augustus, cicero, aedilis, nixos).\n\nCounts activations over a FIXED 30-day window (Loki's retention), not the dashboard range, so this stays a stable coverage check no matter how the time picker is set.\n\npraeconinus has no journal collector — the owner deferred it — so it is absent from every log panel BY DESIGN. This stat exists so that absence reads as 'not wired yet' rather than 'the deploy system is broken'.",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "none" },
+          "color": {
+            "mode": "none"
+          },
           "mappings": [],
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "text", "value": null }] },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
           "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 1 },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
       "id": 3,
       "options": {
         "colorMode": "none",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "vertical",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "showPercentChange": false,
         "textMode": "value_and_name",
         "wideLayout": true
@@ -157,7 +276,10 @@
       "pluginVersion": "13.0.13",
       "targets": [
         {
-          "datasource": { "type": "loki", "uid": "loki" },
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
           "editorMode": "code",
           "expr": "sum by (hostname) (count_over_time({unit=\"nixos-rebuild-switch-to-configuration.service\"} |~ \"^switching to system configuration /nix/store/[^ ]+$\" [30d]))",
           "legendFormat": "{{hostname}}",
@@ -170,18 +292,28 @@
     },
     {
       "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 6 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
       "id": 101,
       "panels": [],
       "title": "Activation duration",
       "type": "row"
     },
     {
-      "datasource": { "type": "loki", "uid": "loki" },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "description": "Wall-clock duration of activations, taken from systemd's OWN accounting line:\n\n  nixos-rebuild-switch-to-configuration.service: Consumed 214ms CPU time over 14.298s wall clock time, …\n\nWHY THIS SOURCE. LogQL has no pairwise join, so a true 'finish minus start' delta is not expressible without assuming the lines pair up in order — which a failed or overlapping activation breaks, and a wrong duration is worse than none. systemd emits the duration itself, so no pairing is needed.\n\nThe regexp handles BOTH shapes systemd prints — '14.298s' and '1min 20.988s' — and the template multiplies minutes by 60 before unwrapping. This matters: a naive '([0-9.]+)s' pattern reports 20.988 for a 1min 20.988s activation, and that silent truncation is the exact failure this arithmetic prevents (verified: normalizes to 80.988).\n\nCOVERAGE CAVEAT: systemd emits this line only when it accounts for the unit; on the workstation journal 19 of 30 activations had one. A gap means 'not recorded', not zero.",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "palette-classic" },
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "axisCenteredZero": false,
             "axisColorMode": "text",
@@ -191,38 +323,71 @@
             "drawStyle": "points",
             "fillOpacity": 20,
             "gradientMode": "none",
-            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
             "lineInterpolation": "linear",
             "lineWidth": 1,
             "pointSize": 8,
-            "scaleDistribution": { "type": "linear" },
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "showPoints": "always",
             "spanNulls": false,
-            "stacking": { "group": "A", "mode": "none" },
-            "thresholdsStyle": { "mode": "off" }
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
           },
           "mappings": [],
           "min": 0,
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
           "unit": "s"
         },
         "overrides": []
       },
-      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 7 },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 7
+      },
       "id": 4,
       "options": {
         "legend": {
-          "calcs": ["max", "lastNotNull"],
+          "calcs": [
+            "max",
+            "lastNotNull"
+          ],
           "displayMode": "table",
           "placement": "bottom",
           "showLegend": true
         },
-        "tooltip": { "mode": "multi", "sort": "desc" }
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "pluginVersion": "13.0.13",
       "targets": [
         {
-          "datasource": { "type": "loki", "uid": "loki" },
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
           "editorMode": "code",
           "expr": "max by (hostname) (quantile_over_time(0.95, {unit=\"init.scope\"} |~ \"nixos-rebuild-switch-to-configuration.service: Consumed\" | regexp \"over (?:(?P<min>[0-9]+)min )?(?P<sec>[0-9.]+)s wall clock time\" | label_format d=`{{ if .min }}{{ addf (mulf (float64 .min) 60.0) (float64 .sec) }}{{ else }}{{ .sec }}{{ end }}` | unwrap d [$__interval]))",
           "legendFormat": "{{hostname}}",
@@ -234,32 +399,57 @@
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "loki", "uid": "loki" },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "description": "Most recent recorded activation duration per host, in seconds.\n\nUses a fixed 30-day lookback so a host that has not activated recently still shows its last known duration instead of going blank.\n\nREAD WITH THE COVERAGE CAVEAT from the chart beside it: systemd does not log an accounting line for every activation (19 of 30 on the workstation journal), so this value can be OLDER than the host's last activation. It is 'the last duration we have', never 'the duration of the last activation'. Absent means the host has no recorded duration in retention — not zero.",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "green", "value": null },
-              { "color": "orange", "value": 120 },
-              { "color": "red", "value": 600 }
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 120
+              },
+              {
+                "color": "red",
+                "value": 600
+              }
             ]
           },
           "unit": "s"
         },
         "overrides": []
       },
-      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 7 },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 7
+      },
       "id": 5,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "horizontal",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "showPercentChange": false,
         "textMode": "value_and_name",
         "wideLayout": true
@@ -267,7 +457,10 @@
       "pluginVersion": "13.0.13",
       "targets": [
         {
-          "datasource": { "type": "loki", "uid": "loki" },
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
           "editorMode": "code",
           "expr": "max by (hostname) (last_over_time({unit=\"init.scope\"} |~ \"nixos-rebuild-switch-to-configuration.service: Consumed\" | regexp \"over (?:(?P<min>[0-9]+)min )?(?P<sec>[0-9.]+)s wall clock time\" | label_format d=`{{ if .min }}{{ addf (mulf (float64 .min) 60.0) (float64 .sec) }}{{ else }}{{ .sec }}{{ end }}` | unwrap d [30d]))",
           "legendFormat": "{{hostname}}",
@@ -280,46 +473,98 @@
     },
     {
       "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
       "id": 102,
       "panels": [],
       "title": "Fleet vitals",
       "type": "row"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "description": "Prometheus scrape health per job — the fastest 'is the fleet alive' signal.\n\nDeliberately up{job=~\".+\"} and not up{job=\"node\"}: only augustus, cicero and aedilis run a scraped node_exporter, while the 'tailscale' job scrapes all six hosts and is therefore the only per-host liveness series spanning the whole fleet. Filter on 'tailscale' to answer 'is every host reachable'.",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
-          "custom": { "align": "auto", "cellOptions": { "type": "color-text" }, "inspect": false },
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "color-text"
+            },
+            "inspect": false
+          },
           "links": [],
           "mappings": [
             {
               "options": {
-                "0": { "color": "red", "index": 1, "text": "DOWN" },
-                "1": { "color": "green", "index": 0, "text": "UP" }
+                "0": {
+                  "color": "red",
+                  "index": 1,
+                  "text": "DOWN"
+                },
+                "1": {
+                  "color": "green",
+                  "index": 0,
+                  "text": "UP"
+                }
               },
               "type": "value"
             }
           ],
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "text", "value": null }] },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
           "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 9, "x": 0, "y": 15 },
+      "gridPos": {
+        "h": 8,
+        "w": 9,
+        "x": 0,
+        "y": 15
+      },
       "id": 6,
       "options": {
         "cellHeight": "sm",
-        "footer": { "countRows": false, "fields": "", "reducer": ["sum"], "show": false },
+        "footer": {
+          "countRows": false,
+          "fields": "",
+          "reducer": [
+            "sum"
+          ],
+          "show": false
+        },
         "showHeader": true,
-        "sortBy": [{ "desc": false, "displayName": "job" }]
+        "sortBy": [
+          {
+            "desc": false,
+            "displayName": "job"
+          }
+        ]
       },
       "pluginVersion": "13.0.13",
       "targets": [
         {
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
           "editorMode": "code",
           "expr": "up{job=~\".+\"}",
           "format": "table",
@@ -334,20 +579,32 @@
         {
           "id": "organize",
           "options": {
-            "excludeByName": { "Time": true, "__name__": true },
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            },
             "indexByName": {},
-            "renameByName": { "Value": "up", "instance": "instance", "job": "job" }
+            "renameByName": {
+              "Value": "up",
+              "instance": "instance",
+              "job": "job"
+            }
           }
         }
       ],
       "type": "table"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "description": "Root filesystem usage, per host that exports it.\n\nOnly augustus, cicero and aedilis run a scraped node_exporter; nixos and praeconinus have NO filesystem metrics in Prometheus. A host missing from this gauge is a coverage gap, not a healthy disk.",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "decimals": 1,
           "mappings": [],
           "max": 100,
@@ -355,22 +612,42 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "green", "value": null },
-              { "color": "orange", "value": 80 },
-              { "color": "red", "value": 90 }
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
             ]
           },
           "unit": "percent"
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 8, "x": 9, "y": 15 },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 9,
+        "y": 15
+      },
       "id": 7,
       "options": {
         "minVizHeight": 75,
         "minVizWidth": 75,
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "showThresholdLabels": false,
         "showThresholdMarkers": true,
         "sizing": "auto"
@@ -378,7 +655,10 @@
       "pluginVersion": "13.0.13",
       "targets": [
         {
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
           "editorMode": "code",
           "expr": "(1 - node_filesystem_avail_bytes{mountpoint=\"/\"} / node_filesystem_size_bytes{mountpoint=\"/\"}) * 100",
           "instant": true,
@@ -391,11 +671,16 @@
       "type": "gauge"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "description": "1-minute load average per host that exports it (augustus, cicero, aedilis).\n\nLoad is a coarse 'is it busy' signal. A host absent from this chart has no scraped node_exporter — that is not zero load.",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "palette-classic" },
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "axisCenteredZero": false,
             "axisColorMode": "text",
@@ -405,38 +690,71 @@
             "drawStyle": "line",
             "fillOpacity": 10,
             "gradientMode": "none",
-            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
             "lineInterpolation": "linear",
             "lineWidth": 1,
             "pointSize": 5,
-            "scaleDistribution": { "type": "linear" },
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "showPoints": "never",
             "spanNulls": false,
-            "stacking": { "group": "A", "mode": "none" },
-            "thresholdsStyle": { "mode": "off" }
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
           },
           "mappings": [],
           "min": 0,
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
           "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 7, "x": 17, "y": 15 },
+      "gridPos": {
+        "h": 8,
+        "w": 7,
+        "x": 17,
+        "y": 15
+      },
       "id": 8,
       "options": {
         "legend": {
-          "calcs": ["lastNotNull", "max"],
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
           "displayMode": "table",
           "placement": "bottom",
           "showLegend": true
         },
-        "tooltip": { "mode": "multi", "sort": "desc" }
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "pluginVersion": "13.0.13",
       "targets": [
         {
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
           "editorMode": "code",
           "expr": "node_load1",
           "legendFormat": "{{instance}} {{job}}",
@@ -449,16 +767,29 @@
     },
     {
       "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 23 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 23
+      },
       "id": 103,
       "panels": [],
       "title": "Live activation log",
       "type": "row"
     },
     {
-      "datasource": { "type": "loki", "uid": "loki" },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "description": "Everything the activation unit logged on the selected host, newest first: the start marker, the finish marker, and on failure the 'failed (status N)' line.\n\nThis is the panel to watch while a deploy is in flight — it is filtered only by the unit selector, so partial output shows up as it is written.",
-      "gridPos": { "h": 11, "w": 12, "x": 0, "y": 24 },
+      "gridPos": {
+        "h": 11,
+        "w": 12,
+        "x": 0,
+        "y": 24
+      },
       "id": 9,
       "options": {
         "dedupStrategy": "none",
@@ -473,7 +804,10 @@
       "pluginVersion": "13.0.13",
       "targets": [
         {
-          "datasource": { "type": "loki", "uid": "loki" },
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
           "editorMode": "code",
           "expr": "{unit=\"nixos-rebuild-switch-to-configuration.service\", hostname=\"$host\"}",
           "queryType": "range",
@@ -484,9 +818,17 @@
       "type": "logs"
     },
     {
-      "datasource": { "type": "loki", "uid": "loki" },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "description": "The selected host's whole journal in the dashboard time range, so a failure can be read in context.\n\nNot restricted to one unit on purpose: a failed activation is usually explained by lines from OTHER units (systemd's restart/failure reports, the unit it could not start), and those are exactly the lines a unit-scoped view would hide. Narrow the time range or use Grafana's log search to zoom.",
-      "gridPos": { "h": 11, "w": 12, "x": 12, "y": 24 },
+      "gridPos": {
+        "h": 11,
+        "w": 12,
+        "x": 12,
+        "y": 24
+      },
       "id": 10,
       "options": {
         "dedupStrategy": "none",
@@ -501,7 +843,10 @@
       "pluginVersion": "13.0.13",
       "targets": [
         {
-          "datasource": { "type": "loki", "uid": "loki" },
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
           "editorMode": "code",
           "expr": "{hostname=\"$host\"}",
           "queryType": "range",
@@ -510,6 +855,491 @@
       ],
       "title": "Surrounding system log — $host",
       "type": "logs"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 35
+      },
+      "id": 104,
+      "panels": [],
+      "title": "Revision drift & history",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "ONE ROW PER HOST: short revision, full revision, state, and a verdict. Three traps are encoded here, each of which otherwise produces a WRONG dashboard rather than a broken one.\n\nTRAP 1 — STALENESS GIVES TWO REVISIONS PER HOST. The revision lives in a LABEL, so when a host redeploys the old series stops being emitted but KEEPS ANSWERING for the lookback delta (~5 min). Observed live on 2026-12-23: augustus and cicero each returned BOTH 4fb17989b6 and cb6ac1ef04 simultaneously for ~5 minutes right after the deploy. Mechanism: every branch is built on\n  count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))\ni.e. per host keep ONLY the series with the greatest last-sample timestamp. A lingering stale series carries its OLD timestamp, so it always loses, and the duplicate cannot survive. DURING THAT 5-MINUTE WINDOW this panel shows the NEW revision for that host — a single row, never two contradictory ones. (The history panel below deliberately DOES show both, because that overlap is the rollout.)\n\nTRAP 2 — state GATES THE COMPARISON. A host built from a dirty tree reports '<sha>-dirty', which can never equal a GitHub SHA; state=unknown means the host could not determine its revision at all. NEITHER IS DRIFT — both are 'this value is not comparable' and get their own verdict (codes 10/11) instead of being string-compared. A THIRD distinct state is 'no series' — praeconinus and mini are deliberately uninstrumented (code 50, purple), while an INSTRUMENTED host that stops reporting is a fault (code 51, red). Missing therefore never renders as healthy, and never as drifted.\n\nTRAP 3 — THE WORKSTATION LEGITIMATELY LAGS. augustus, cicero and aedilis are deployed atomically by CI on every merge to main, so disagreement among THEM is real drift (code 20, red). nixos is deployed MANUALLY by the owner and can sit behind between deploys — informational (code 21), never an alarm. A dashboard that cries wolf after every merge until someone hand-deploys the workstation is a dashboard that gets ignored.\n\nHOW 'expected' IS DERIVED (no GitHub datasource is configured — the owner has not minted a PAT yet). The CI targets deploy atomically, so the revision they SHARE is the expected one: count by (revision) over the CLEAN CI targets, kept only when count(...) == 1. WHEN THE CI TARGETS DISAGREE WITH EACH OTHER the vote has >=2 entries, so the count(...) == 1 guard yields an EMPTY vector — no expected value is invented, no majority winner is fabricated, no tie is broken arbitrarily. Every CI target then reads 'CI TARGETS DISAGREE' (red) and the workstation reads 'no expected (CI split)'. Verified live at 2026-12-23T20:58:30Z, when the real fleet split 2-vs-1 mid-rollout.\n\nSWAP POINT FOR A FUTURE GITHUB DATASOURCE: replace the three PromQL fragments CI_VOTE / EXPECTED (and with them IS_SPLIT, NO_REFERENCE) with the SHA of origin/main from a GitHub datasource variable, and point the DRIFT/LAG unless-clauses at it. Everything else — the dedup, the state gating, the absence rows, the verdict vocabulary — stays unchanged, which is why the expected value is factored into those fragments rather than inlined per branch.\n\nRevisions are commit SHAs from system.configurationRevision. A nix store TOPLEVEL is never shown: the fleet's toplevels are named 26.05pre-git while a local eval of the SAME commit yields 26.05.20261204.64ac961, so a toplevel answers 'did this change', never 'which revision is this'.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "color-text"
+            },
+            "inspect": false
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "color": "green",
+                  "index": 0,
+                  "text": "IN STEP"
+                },
+                "10": {
+                  "color": "orange",
+                  "index": 1,
+                  "text": "DIRTY — not comparable"
+                },
+                "11": {
+                  "color": "orange",
+                  "index": 2,
+                  "text": "UNKNOWN — not comparable"
+                },
+                "20": {
+                  "color": "red",
+                  "index": 3,
+                  "text": "DRIFT vs CI targets"
+                },
+                "21": {
+                  "color": "text",
+                  "index": 4,
+                  "text": "lags CI (workstation, ok)"
+                },
+                "30": {
+                  "color": "red",
+                  "index": 5,
+                  "text": "CI TARGETS DISAGREE"
+                },
+                "31": {
+                  "color": "orange",
+                  "index": 6,
+                  "text": "no expected (CI split)"
+                },
+                "40": {
+                  "color": "orange",
+                  "index": 7,
+                  "text": "no CI reference"
+                },
+                "41": {
+                  "color": "orange",
+                  "index": 8,
+                  "text": "no reference"
+                },
+                "50": {
+                  "color": "purple",
+                  "index": 9,
+                  "text": "NOT INSTRUMENTED (by design)"
+                },
+                "51": {
+                  "color": "red",
+                  "index": 10,
+                  "text": "NO SERIES — fault"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "revision"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 330
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      },
+      "id": 11,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "countRows": false,
+          "fields": "",
+          "reducer": [
+            "sum"
+          ],
+          "show": false
+        },
+        "showHeader": true,
+        "sortBy": [
+          {
+            "desc": false,
+            "displayName": "host"
+          }
+        ]
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "label_replace((((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"dirty\"}) * 0 + 10\n  or ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"unknown\"}) * 0 + 11\n  or ((((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) * 0 + 30) and on () (count(count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) >= 2)\n  or ((((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host!~\"augustus|cicero|aedilis\"})) * 0 + 31) and on () (count(count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) >= 2)\n  or (((((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) * 0 + 20) and on () (count(count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) == 1)) unless on (revision) ((count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) and on () (count(count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) == 1))\n  or (((((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host!~\"augustus|cicero|aedilis\"})) * 0 + 21) and on () (count(count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) == 1)) unless on (revision) ((count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) and on () (count(count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) == 1))\n  or ((((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) * 0 + 40) and on () (count(count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) == 0)\n  or ((((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host!~\"augustus|cicero|aedilis\"})) * 0 + 41) and on () (count(count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) == 0)\n  or ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) * 0 + 0) and on (host) homelab_configuration_revision_info{state=\"clean\"} and on (revision) ((count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) and on () (count(count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})) == 1))\n  or absent(homelab_configuration_revision_info{host=\"praeconinus\"}) * 0 + 50\n  or absent(homelab_configuration_revision_info{host=\"mini\"}) * 0 + 50\n  or absent(homelab_configuration_revision_info{host=\"augustus\"}) * 0 + 51\n  or absent(homelab_configuration_revision_info{host=\"cicero\"}) * 0 + 51\n  or absent(homelab_configuration_revision_info{host=\"aedilis\"}) * 0 + 51\n  or absent(homelab_configuration_revision_info{host=\"nixos\"}) * 0 + 51), \"short\", \"$1\", \"revision\", \"^(.{1,12}).*$\")",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Revision drift — verdict per host",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            },
+            "indexByName": {},
+            "renameByName": {
+              "Value": "verdict",
+              "host": "host",
+              "revision": "revision",
+              "short": "short revision",
+              "state": "state"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "The fleet-derived EXPECTED revision, shown as the raw vote it comes from: one row per distinct CLEAN revision among the CI targets (augustus, cicero, aedilis), with how many CI targets run it.\n\nUSUAL CASE: exactly one row, e.g. cb6ac1ef04b6... with 3 votes. That single revision IS the expected one.\n\nSPLIT VOTE (the real alarm): two or more rows, e.g. 2 votes for the old SHA and 1 for the new. The dashboard deliberately does NOT pick a winner — a majority here would just mean 'most CI hosts finished rolling out', which is a transient, not a reference. When this happens the drift panel shows 'CI TARGETS DISAGREE' on the CI hosts and 'no expected (CI split)' on the workstation. Verified live against the real rollout at 2026-12-23T20:58:30Z (2x 4fb17989b6, 1x cb6ac1ef04), and it resolves on its own within about a scrape interval once the last CI target lands.\n\nEMPTY means no CI target currently reports a comparable (state=clean) revision at all — shown as 'No data', which is itself the signal.\n\nOnly state=clean revisions vote. A dirty or unknown host is excluded here on purpose: it is not comparable, so it must not be able to define or split the reference.\n\nSWAP POINT: this panel is the visible form of the fleet-derived expected value. A future GitHub datasource would replace this query (and the CI_VOTE/EXPECTED fragments in the drift panel) with origin/main from GitHub, keeping the drift panel's verdict vocabulary intact.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "revision"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 330
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 10,
+        "x": 0,
+        "y": 46
+      },
+      "id": 12,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "countRows": false,
+          "fields": "",
+          "reducer": [
+            "sum"
+          ],
+          "show": false
+        },
+        "showHeader": true,
+        "sortBy": [
+          {
+            "desc": true,
+            "displayName": "Value"
+          }
+        ]
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "count by (revision) ((count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info))))) and on (host) homelab_configuration_revision_info{state=\"clean\", host=~\"augustus|cicero|aedilis\"})",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "CI target vote — expected revision (split = alarm)",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {},
+            "renameByName": {
+              "Value": "CI targets",
+              "revision": "revision"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "'When did this host last change' — the first time the revision it is running RIGHT NOW was observed in Prometheus, i.e. how long the current revision has been live. Fixed 30-day lookback so an idle host still answers instead of going blank.\n\nmin_over_time over the (host, revision) pair is joined back against the RESOLVED current pair, so only the revision each host is running NOW contributes a row — a host's previous revision does not get a second row.\n\nREAD IT AS 'FIRST OBSERVED', NOT 'LAST CHANGED'. If a host is rolled back to a revision it already ran inside the 30-day window, the value is the OLDER first observation, not the moment of the rollback. The history panel beside it is the one that shows when a change happened even in that case.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "dateTimeFromNow"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "revision"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 330
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 14,
+        "x": 10,
+        "y": 46
+      },
+      "id": 13,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "countRows": false,
+          "fields": "",
+          "reducer": [
+            "sum"
+          ],
+          "show": false
+        },
+        "showHeader": true,
+        "sortBy": [
+          {
+            "desc": false,
+            "displayName": "host"
+          }
+        ]
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "min by (host, revision) (min_over_time(timestamp(homelab_configuration_revision_info)[30d:10m])) and on (host, revision) (count by (host, revision, state) (topk by (host) (1, max by (host, revision, state) (timestamp(homelab_configuration_revision_info)))))",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Current revision first observed",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "state": true
+            },
+            "indexByName": {},
+            "renameByName": {
+              "Value": "current revision since",
+              "host": "host",
+              "revision": "revision"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Revision changes over time: one band per (host, revision), so 'when did this host last change' is answerable by eye and a rollout is visible as a step.\n\nUNLIKE the drift panel this query does NOT deduplicate, and that is deliberate: during the ~5-minute post-deploy staleness window a host briefly renders BOTH the old and the new revision. That overlap IS the rollout in progress — in the drift panel it would be a contradiction, here it is the interesting part of the picture.\n\nSteps, not lines: the value is a constant 1 while a revision is reported, so a host shows a flat band per revision and the step edge is the change. Colour is per series; the legend carries host + short revision.\n\nOnly the four instrumented hosts appear (augustus, cicero, aedilis, nixos). praeconinus and mini have no series by design, so they are absent here — the drift panel is the place that spells that absence out.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "steps",
+            "fillOpacity": 70,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "max": 1.2,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 53
+      },
+      "id": 14,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "sortBy": "Last *",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "label_replace(count by (host, revision) (homelab_configuration_revision_info), \"short\", \"$1\", \"revision\", \"^(.{1,12}).*$\")",
+          "legendFormat": "{{host}} {{short}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Revision history — when each host changed (rollout shows as overlap)",
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",
@@ -538,7 +1368,10 @@
       }
     ]
   },
-  "time": { "from": "now-7d", "to": "now" },
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
   "timepicker": {},
   "timezone": "browser",
   "title": "Fleet Deployments",
