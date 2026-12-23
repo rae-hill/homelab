@@ -1,0 +1,13 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "entryPoints": ["src/index.ts"],
+  "tsconfig": "./tsconfig.src.json",
+  "plugin": ["typedoc-plugin-markdown"],
+  "cleanOutputDir": true,
+  "readme": "none",
+  "excludePrivate": true,
+  "excludeInternal": true,
+  "gitRevision": "main",
+  "disableGit": true,
+  "sourceLinkTemplate": "https://github.com/rae-hill/homelab/blob/{gitRevision}/lib/symbol/src/{path}#L{line}"
+}

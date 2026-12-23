@@ -3518,6 +3518,25 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@rae-hill/symbol@workspace:lib/symbol":
+  version: 0.0.0-use.local
+  resolution: "@rae-hill/symbol@workspace:lib/symbol"
+  dependencies:
+    "@effect/vitest": "npm:^4.1.x"
+    "@rslib/core": "npm:1.0.7"
+    "@rspress/core": "npm:2.1.3"
+    "@types/node": "npm:^24"
+    madge: "npm:^8.0.0"
+    rsbuild-plugin-arethetypeswrong: "npm:0.4.0"
+    rsbuild-plugin-publint: "npm:1.0.0"
+    typedoc: "npm:~0.28.20"
+    typedoc-plugin-markdown: "npm:~4.14.1"
+    typescript: "npm:^5.9.3"
+    vite: "npm:^8.3.5"
+    vitest: "npm:^5.x"
+  languageName: unknown
+  linkType: soft
+
 "@redis/bloom@npm:6.3.1":
   version: 6.3.1
   resolution: "@redis/bloom@npm:6.3.1"

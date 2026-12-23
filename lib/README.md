@@ -9,9 +9,10 @@ independently.
 
 ## Current libraries
 
-| Library   | npm                                                                    | Status                                                                              |
-| --------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `scratch` | [`@rae-hill/scratch`](https://www.npmjs.com/package/@rae-hill/scratch) | `0.1.0` published 2026-11-30 (manual bootstrap); automated CI releases from `0.1.1` |
+| Library   | npm                                                                    | Status                                                                                             |
+| --------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `scratch` | [`@rae-hill/scratch`](https://www.npmjs.com/package/@rae-hill/scratch) | `0.1.0` published 2026-11-30 (manual bootstrap); automated CI releases from `0.1.1`                |
+| `symbol`  | not yet published                                                      | `0.1.0` ready — one frozen `unique symbol` for nominally branding declared classes across packages |
 
 ## How releases work
 
