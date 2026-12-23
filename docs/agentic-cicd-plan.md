@@ -76,6 +76,25 @@
 > Controller-opened PRs; those merges ride `--admin` with the delegated
 > verdict quoted in the merge-commit body (triage item 10).
 
+> **Amendment (2026-12-23, owner-directed — LOCAL rebase as branch-currency is
+> retired).** The merge-method amendment above ruled out GitHub's
+> rebase-and-merge because a rewrite cannot be re-signed. The SAME argument
+> retires the local `git rebase` this plan instructs for keeping branches
+> current ("worktrees rebase onto `origin/main` after `git fetch`", §11.2;
+> the §1 "Git model" row's "rebase + ff-only"; the §7/§12 "rebase+ff+push"
+> descriptions of the supervisor's landing act). A local rebase rewrites every
+> replayed commit and drops its signature unless re-signed, and
+> `required_signatures` rejects exactly those commits; the ruleset never asked
+> for a current base anyway (`strict_required_status_checks_policy: false`,
+> API re-read 2026-12-23). Every remaining "rebase" in this plan is therefore
+> HISTORICAL — the record of what was believed on its dates — not an
+> instruction. Current rule: AGENTS.md → Shared-repo git safety, currency
+> bullet (branch from current `origin/main`; merge `origin/main` into the
+> branch with a signed merge commit if it must absorb work; otherwise accept
+> a stale base once `MERGEABLE` is confirmed). Live incident behind the
+> change: PRs #54–#58 on 2026-12-23 merged with zero rebases, all commits
+> `verified: true`.
+
 ## 1. Current state (what this plan builds on)
 
 | Piece                 | State today                                                                                                                                                                                                                                                                                                                                                                                                                  | Reference                                                                                                                                          |
@@ -848,11 +867,29 @@ machine path so deploys survive 1Password being down.
 >   pushing its branch to origin and opening a PR; the OWNER merges. Local
 >   checkouts track `origin/main` (T3 "Automatically pull" on the primary
 >   checkout; worktrees rebase onto `origin/main` after `git fetch`).
+>   _Superseded 2026-12-23: worktrees do NOT rebase onto `origin/main`. A
+>   rebase rewrites commits and drops their signatures unless re-signed —
+>   incompatible with the `required_signatures` ruleset that landed
+>   2026-12-11 — and `strict_required_status_checks_policy` is `false`, so
+>   GitHub never asks for a current base. Branch from current `origin/main`
+>   at the start; merge `origin/main` into the branch (signed merge commit)
+>   if it must absorb new work; otherwise accept a stale base once
+>   `MERGEABLE` is confirmed. AGENTS.md → Shared-repo git safety, currency
+>   bullet (measured incident: PRs #54–#58, 2026-12-23)._
 > - The supervisor's landing role changes from "rebase + ff-merge into local
 >   main + push" to "ensure each finished worktree branch is pushed, has a
 >   PR, is reviewer-green, and is mergeable; combine or sequence related PRs;
 >   report what awaits the owner's click". The supervisor NEVER pushes `main`
 >   (the ruleset rejects it anyway once the bypass list is empty).
+>   _Corrected 2026-12-23: the parenthetical is not right for the ruleset as it
+>   stands. `protec main` (id 28405778) carries `required_signatures` +
+>   `pull_request` + `required_status_checks` and NO `non_fast_forward` or
+>   `deletion` rule, so a force-push or branch deletion is not
+>   server-rejected — it is blocked only by the `RepositoryRole` bypass
+>   actor and by doctrine (AGENTS.md: never force-push, never move a ref
+>   another worktree has checked out). Doctrine, not the ruleset, is what
+>   protects `main` from history rewrites today; adding the two rules is an
+>   owner decision._
 > - All existing prohibitions stand verbatim (no force-push, no ref moves of
 >   checked-out branches, no rewinding to debug, recovery via reflog).
 >
@@ -1022,6 +1059,13 @@ reliable; archive transition notes.
 7. **Merge method:** rebase (preserves the per-commit `Agent-*` trailers +
    linear history; recommended), squash (one commit per PR — trailers survive
    only if copied into the squash message), or merge commits?
+   _ANSWERED 2026-12-11 and RE-ANSWERED 2026-12-23: merge commits. The
+   recommendation above was wrong for this repo — rebase-and-merge regenerates
+   commits server-side without the committer's key, so it cannot satisfy
+   `required_signatures`, and squash destroys the trailers. See the
+   top-of-doc amendment and `docs/triage/README.md` item 10. The same
+   signature logic is why a LOCAL rebase is not the branch-currency tool
+   either (AGENTS.md → Shared-repo git safety, currency bullet)._
 8. **Reviewer isolation:** separate unix user (option A, recommended) vs same
    user/two MCP entries (option B, MVP-acceptable)? A is meaningfully more
    setup (second HM config, second T3 instance, reviewer-only sops recipient).

@@ -84,4 +84,10 @@ stale `origin/main` (nothing had been pushed, so the remote was ~20 commits behi
 4. If disk == a known-good commit's tree: `git reset --hard <good-commit>` restores full
    history and changes nothing on disk. If commits must be replayed, `git rebase --onto`
    in a scratch worktree keeps the dirty main checkout untouched.
+   **Caveat (2026-12-23):** a replay rewrites commits and therefore drops their
+   signatures unless they are re-signed, which `required_signatures` on `main`
+   rejects. Do not use `rebase` as branch-currency maintenance at all — see
+   AGENTS.md → Shared-repo git safety, currency bullet, for the merge-based
+   alternatives. Reserve `rebase --onto` for unpublished recovery work, and
+   expect to re-sign what it rewrites.
 5. Re-validate after restoring (flake check, host evals, lint/test) — and then PUSH.

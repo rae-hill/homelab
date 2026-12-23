@@ -467,6 +467,17 @@ doctrine (workers still never push; Controllers still gate on reviews).
 agent-git commit -m "feat(x): …" -m "Agent-Model: <provider>/<model>"
 agent-git commit -a --no-edit          # amend-style flows work too
 
+# Merge the current origin/main INTO the branch, SIGNED (the branch-currency
+# verb — never `git rebase`, which rewrites commits and drops their
+# signatures; AGENTS.md → Shared-repo git safety, currency bullet). Step 1
+# stages the merge, step 2 signs it with the bot identity. Verified
+# 2026-12-23: two parents, original commits' SHAs/signatures unchanged, merge
+# commit carries one signature block, `%G?`=U. A plain `git merge` under this
+# repo's config FAILS ("Couldn't sign message: invalid format?") because the
+# nano key is not usable from an agent shell.
+git merge --no-commit --no-ff origin/main
+agent-git commit --no-edit
+
 # Push (ASK-GATED — the owner sees a prompt; that is deliberate):
 agent-git push -u origin feat/my-branch
 
