@@ -172,6 +172,11 @@ let
     # nixos services
     opencode = mkCatalogDns "opencode" "opencode" "nixos";
     t3 = mkCatalogDns "t3" "t3" "nixos";
+    # Alloy client cert (nixos). The CA must resolve this name to validate the
+    # http-01 challenge, and plato-splunk.media is a Primary zone on aedilis —
+    # a missing record is NXDOMAIN, not a fallthrough to public DNS. Therefore
+    # the entry has to live in this aggregate, not only in the per-host catalog.
+    nixos-alloy = mkCatalogDns "nixos-alloy" "nixos-alloy" "nixos";
     # aedilis services
     dns-admin = mkCatalogDns "dns-admin" "dns-admin" "aedilis";
     dns-metrics = mkCatalogDns "dns-metrics" "dns-metrics" "aedilis";
@@ -484,6 +489,19 @@ in
         domain = mkDomain "t3";
         url = mkUrl "t3";
         port = 3773;
+      };
+
+      # Alloy client certificate (nixos workstation) — an ACME cert consumed
+      # OUTBOUND: Alloy presents it to augustus' loki-push. Not a service with a
+      # vhost, so there is no `port`; `acmePort` is the loopback http-01
+      # listener that the generated http://<fqdn> challenge vhost proxies to.
+      # 22484 is the next free slot after prometheus-client (22480) and the
+      # three aedilis certs (22481-22483) in docs/port-assignments.md.
+      nixos-alloy = {
+        subdomain = "nixos-alloy";
+        domain = mkDomain "nixos-alloy";
+        url = mkUrl "nixos-alloy";
+        acmePort = 22484;
       };
 
       unpoller = {
