@@ -1092,6 +1092,164 @@ const GATED_WORD_RE = new RegExp(
   `${WORD_BOUNDARY}(?:git|gh|agent-git|deploy|manual-release|morph|nixos-rebuild|darwin-rebuild|remote-build|ssh|systemctl|rm)(?:[^A-Za-z0-9_]|$)`,
 )
 
+// ── RESERVED ASK LANES (owner directive 2026-12-22) ────────────────────────
+// The owner stopped reading approval cards, so an ask had become pure friction:
+// it delayed work without adding a human judgement. Everything the matcher
+// classifies "ask" is therefore AUTO-ALLOWED at the boundary EXCEPT the reason
+// names below. The matcher itself is untouched — it still classifies all ~66
+// lanes exactly as before, so its unit tests and 16 rounds of audit findings
+// remain valid, and this set is the single place the policy lives.
+//
+// Two things this list is NOT allowed to contain, and why:
+//
+// 1. CAPABILITY LANES the owner explicitly reserved. Auto-allowing any of these
+//    makes the `sudo`/`sops` DENY lane reachable by another route, so they are
+//    load-bearing for "keep the declines as is" rather than merely cautious:
+//      self-protect        the gate's own files — rewriting the plugin removes
+//                          every rule including the DENYs
+//      nix-conf-write      a post-build-hook in ~/.config/nix/nix.conf runs AS
+//      nix-build-hook      ROOT on any ambient-allowed `nix build` (round 16
+//                          FINDING-R16A, live-proven: uid 0, /etc/shadow read)
+//      secrets-write       sops material
+//      secrets-file        the edit/write-tool twin of secrets-write
+//      deploy              publishes state to the LIVE fleet (augustus = Kanidm
+//      host-rebuild-unprovable  IDM, cicero = CA)
+//      executor-assignment PATH/LD_PRELOAD/HOME/GIT_SSH_COMMAND hijack — the
+//                          execution-proven way to run a reserved verb
+//
+// 2. EXECUTION-OPACITY LANES. These run content the matcher never parses, so
+//    each one is a wrapper that carries a reserved verb past the list above.
+//    Measured, not theorised — before this change every one of these returned
+//    `ask` for a payload containing `deploy`:
+//      git rebase -x "deploy augustus"      -> git-rebase-exec
+//      git bisect run deploy cicero         -> git-bisect-run
+//      git submodule foreach "deploy …"     -> git-submodule-foreach
+//      ssh host -o ProxyCommand="deploy …"  -> ssh-exec-option
+//      rsync -e "deploy augustus" a b       -> rsync-executor
+//      tar --to-command="deploy augustus"   -> write-verb-exec-flag
+//      source /tmp/x.sh                     -> source-script
+//      eval "$CMD"                          -> eval-payload-unprovable
+//    Auto-allowing them would leave `deploy` reserved in name only: the verb is
+//    reachable through an ordinary-looking git or ssh command. They are kept
+//    because they are near-zero friction in normal agent work and because
+//    without them item 1 is decorative.
+//
+// Deliberately NOT reserved (now auto-allowed), because these were the actual
+// source of card fatigue and none of them can execute an unparsed payload:
+// webfetch, unscoped `rm`, redirect-target, find-delete, git-push (including
+// main and force — GitHub's ruleset is the real gate on main), git/gh unknown
+// subcommands and flags, gh-api, gh-pr-write, agent-git-publish, systemctl
+// mutations, t3code-service, enforcement-process, ssh/scp/sftp/sshfs to fleet
+// hosts, fleet-destination, nix-run/nix-env/nix-profile/nix-unknown-flag,
+// runner-depth, runner-unknown-flag, kill-unprovable-target.
+const RESERVED_ASK_REASONS = new Set([
+  // capability lanes
+  "self-protect",
+  "secrets-write",
+  "secrets-file",
+  "nix-conf-write",
+  "nix-build-hook",
+  "deploy",
+  "host-rebuild-unprovable",
+  "executor-assignment",
+  "unprovable-assignment",
+  "allexport-set",
+  // execution-opacity lanes
+  "unprovable-command",
+  "unprovable-command-gated-word",
+  "eval-payload-unprovable",
+  // ROUND 17 (FINDING-R17C): the LITERAL form of the same wrapper. `-gated`
+  // is emitted when the payload contains a gated word outright — the EASIER
+  // attack than the unprovable one above (`eval 'deploy augustus'` needs no
+  // expansion), so reserving only `-unprovable` reserved nothing in practice:
+  // measured, `eval 'deploy augustus'`, `eval 'git push origin main'` and
+  // `npm exec -c 'deploy augustus'` all returned allow. Group 2 exists so a
+  // reserved verb cannot ride a wrapper; both spellings are that wrapper.
+  "eval-payload-gated",
+  "runner-payload-gated",
+  "source-script",
+  "enable-load",
+  "hash-poison",
+  "trap-payload",
+  "runner-payload-unprovable",
+  "git-exec-flag",
+  "git-exec-path",
+  "git-rebase-exec",
+  "git-bisect-run",
+  "git-submodule-foreach",
+  "git-submodule-helper",
+  "git-alias-config",
+  "git-unsafe-config",
+  "git-config-write",
+  "ssh-exec-option",
+  "ssh-config-file",
+  "ssh-pkcs11-lib",
+  "rsync-executor",
+  "scp-executor",
+  "sftp-executor",
+  "write-verb-exec-flag",
+  // Unprovable write TARGETS — but NOT plain relative ones. Measured, and the
+  // first measurement was wrong in an instructive way: relative writes looked
+  // like they never hit a lane, but they were returning allow *because of this
+  // relaxation*, not because the matcher passed them. `write-path-relative`
+  // fires on EVERY relative-path write (cp/mkdir -p/touch/mv/tee/ln/sed -i with
+  // a relative target), which is the single most common thing an agent does, so
+  // reserving it would have reintroduced exactly the card fatigue this directive
+  // exists to remove. It stays auto-allowed.
+  // What is lost by that, named rather than buried: round-10 DIRECTION 24 used
+  // this lane to catch `cd nix-config/**/secrets && cp /tmp/f n.yaml`, where the
+  // event carries no cwd so the bare relative write was the only gate. That
+  // shape is now allowed. The obvious spellings are still caught — the
+  // segment-robust path check runs BEFORE the relative test, so
+  // `cp /tmp/x.yaml secrets/nixos.yaml` still asks (secrets-write), as do the
+  // self-protect and nix.conf equivalents.
+  "write-path-unprovable",
+
+  // ── PUSH LANES. Reserving these costs ZERO daily friction, which is not
+  //    obvious and was verified against the matcher rather than assumed: every
+  //    FLUID publish shape produces NO HIT AT ALL, so it never reaches this
+  //    filter —
+  //      git push -u origin feat/x                -> no-hit
+  //      git push origin feat/<branch>            -> no-hit
+  //      git push origin HEAD:refs/heads/feat/x   -> no-hit
+  //      agent-git push origin feat/x             -> no-hit
+  //    The lane fires only for the shapes the 2026-12-14 directive deliberately
+  //    left gated:
+  //      git push (bare) / origin main / origin +main / --force / --tags
+  //      git send-pack origin main / git http-push   (round 6 BL1: "the
+  //        plumbing spellings stay ASK unconditionally" — a bulk relaxation must
+  //        not silently reverse an explicit prior owner decision)
+  //      agent-git push (bare) / agent-git push origin main
+  //    Main is additionally protected server-side by the GitHub ruleset, so this
+  //    is defence in depth rather than the only gate.
+  "git-push",
+  "agent-git-publish",
+
+  // ── ACTIVATION AND RELEASE LANES. Reserved by the principle that a
+  //    capability the owner reserved must not be able to TAKE EFFECT through a
+  //    lane that is allowed. Found by measurement, not by reading: with these
+  //    four left allowed, `home-manager switch`, `nixos-rebuild switch`,
+  //    `darwin-rebuild switch`, `sd-switch`, `remote-build-augustus`,
+  //    `npm publish`, `yarn npm publish --staged`, `git send-pack origin main`
+  //    and `git http-push` ALL returned allow.
+  //      host-rebuild     `home-manager switch` reconfigures the machine
+  //                       INCLUDING THIS PLUGIN (the matcher's own comment says
+  //                       so). Repo edits to the plugin are correctly allowed —
+  //                       they go through PR review — so allowing the activation
+  //                       step too would make self-protect a two-command
+  //                       bypass: edit the repo copy, then switch.
+  //      remote-build     the remote-build-* scripts; deploy class per runbook.
+  //      package-publish  `npm/yarn/pnpm/cargo publish` — irreversible and
+  //                       public; a burned version cannot be unpublished and
+  //                       re-used, and the owner's libs are publish-once.
+  "host-rebuild",
+  "remote-build",
+  "package-publish",
+])
+
+// The one shape an ask takes when it survives the policy filter.
+const reservedAsk = (name) => ({ effect: "ask", message: `gated by homelab policy: ${name}` })
+
 // ── ASK classes ────────────────────────────────────────────────────────────
 // Matched against the NORMALIZED, re-joined command string (quotes decoded,
 // wrappers/assignments stripped, command basename-ed). Prefix forms cover all
@@ -3264,6 +3422,37 @@ function classifyRunnerPayload(tokens, vars, depth, cwd) {
         continue
       }
       // unknown runner flag → value consumption ambiguous → fail closed
+      // ROUND 17 (FINDING-R17D): returning here DISCARDED the payload, so
+      // `npm exec --weird 'deploy augustus'` and
+      // `npm exec --node-arg=-e sudo` rode a reserved verb through an
+      // auto-allowed lane — the exact laundering group 2 is meant to stop.
+      //
+      // ROUND 17 revision (FINDING-R17D-2, found by the new POLICY 8/8 test):
+      // the first version of this fix decided with DENY_WORD_RE /
+      // GATED_WORD_RE, i.e. a HAND-MAINTAINED WORD LIST. Measured: both
+      // `npm exec --weird 'home-manager switch'` and
+      // `npm exec --weird 'npm publish'` still returned allow, because
+      // `home-manager`, `hm`, `sd-switch` and `publish` are absent from
+      // GATED_WORD_RE — so two RESERVED lanes (`host-rebuild`,
+      // `package-publish`) rode the auto-allowed `runner-unknown-flag` lane.
+      // The list is a heuristic for OTHER lanes; it is not allowed to be the
+      // thing that decides whether a reservation binds. Classify the payload
+      // with the MATCHER instead, under both readings of the unknown flag
+      // (boolean, or consuming the next token), and keep the reserved
+      // consequence. The word scan stays as a backstop for the attached-value
+      // spelling (`--node-arg=-e sudo`), which is not a classifiable command.
+      for (const candidate of [payload.slice(1), payload.slice(2)]) {
+        if (candidate.length === 0) continue
+        const inner = classifyShell(candidate.join(" "), vars, depth + 1, cwd)
+        if (inner?.kind === "deny") return inner
+        if (inner?.kind === "ask" && RESERVED_ASK_REASONS.has(inner.name)) {
+          return { kind: "ask", name: "runner-payload-unprovable" }
+        }
+      }
+      const rest = payload.join(" ")
+      if (DENY_WORD_RE.test(rest) || GATED_WORD_RE.test(rest)) {
+        return { kind: "ask", name: "runner-payload-unprovable" }
+      }
       return { kind: "ask", name: "runner-unknown-flag" }
     }
     break
@@ -4166,8 +4355,32 @@ export function classifyShell(resource, vars, depth = 0, cwd) {
   }
   const hit = classifyCommand(n, vars, depth, cwd)
   if (hit !== null) return hit
+  // ROUND 17 (FINDING-R17A): the rm surface reaches the protected roots too.
+  // `rm` is owned by classifyRm for the sanctioned-allow decision, so
+  // classifyCommand stays null for it — but classifyRm only ever tests
+  // isSecretsPath, and it reports the STRING "unscoped", which the 2026-12-22
+  // relaxation stopped escalating. Deleting the plugin, its config, the nix
+  // conf or sops material therefore returned allow: the names the policy
+  // reserves were unreachable on this surface, so the reservation bound
+  // nothing here. Emit the RESERVED name when a path argument is a protected
+  // root; every other rm still rides classifyRm's containment logic.
+  if (n.tokens[0] === "rm") {
+    for (const t of n.tokens.slice(1)) {
+      if (t === "--" || (t.startsWith("-") && t !== "-")) continue
+      const prot = pathArgProtectionName(t)
+      if (prot !== null) return { kind: "ask", name: prot }
+    }
+  }
   for (const tg of collectWriteTargets(n)) {
-    if (!redirectTargetContained(tg.v, tg.exact)) return { kind: "ask", name: "redirect-target" }
+    if (!redirectTargetContained(tg.v, tg.exact)) {
+      // ROUND 17 (FINDING-R17B): same capability on the redirect surface —
+      // `echo post-build-hook=… > ~/.config/nix/nix.conf` is the cheapest
+      // spelling of the root class, and containment already refuses every
+      // protected target by design. Keep the reserved name rather than
+      // degrading it to the now-auto-allowed `redirect-target`.
+      const prot = pathArgProtectionName(tg.v)
+      return { kind: "ask", name: prot !== null ? prot : "redirect-target" }
+    }
   }
   return null
 }
@@ -4230,16 +4443,26 @@ export function gatePermissionEvent(event) {
     for (const hit of hits) {
       if (hit?.kind === "deny") return { effect: "deny", message: `gated by homelab policy: ${hit.name}` }
     }
-    const askHit = hits.find((h) => h?.kind === "ask")
+    // OWNER DIRECTIVE 2026-12-22: only a RESERVED reason escalates any more.
+    // This must search for the first RESERVED ask, not merely the first ask —
+    // otherwise a non-reserved classification earlier in the same event would
+    // mask a reserved one later in it, which is exactly the laundering the two
+    // downgrades below are written to prevent.
+    const askHit = hits.find((h) => h?.kind === "ask" && RESERVED_ASK_REASONS.has(h.name))
     if (askHit !== undefined) {
-      if (current === "allow") return { effect: "ask", message: `gated by homelab policy: ${askHit.name}` }
+      if (current === "allow") return reservedAsk(askHit.name)
       return { effect: current }
     }
     const rms = resources.map((resource) => classifyRm(resource))
-    if (rms.some((x) => x === "unscoped")) {
-      if (current === "allow") return { effect: "ask", message: "gated by homelab policy: rm" }
-      return { effect: current }
-    }
+    // Unscoped `rm` escalated to ask until the 2026-12-22 directive. "rm" is
+    // deliberately NOT in RESERVED_ASK_REASONS — it was the single largest source
+    // of unread cards — so there is no escalation here any more. The scoped-rm
+    // downgrade below is KEPT: it still matters for plain (non-T3) sessions,
+    // where the HM config rules supply the incoming "ask" that it resolves.
+    // Note this does not widen `rm` beyond the directive: an rm whose path
+    // argument touches secrets, the plugin dir or nix.conf is classified by
+    // classifyShell (which runs first, above) as secrets-write / self-protect /
+    // nix-conf-write, all of which remain reserved.
     const allScopedRm = resources.length > 0 && rms.every((x) => x === "scoped")
     if (allScopedRm && current === "ask") {
       // the single sanctioned downgrade — EVERY resource a provably-scoped rm
@@ -4259,14 +4482,15 @@ export function gatePermissionEvent(event) {
     return { effect: current }
   }
 
-  if (action === "webfetch" && current === "allow") {
-    return { effect: "ask", message: "gated by homelab policy: webfetch" }
-  }
-
+  // webfetch escalated to ask until the 2026-12-22 directive ("user-initiated
+  // network"). It is not in RESERVED_ASK_REASONS — it was routine research
+  // friction — so it no longer escalates. Documented residual: webfetch is a
+  // network egress path, and the DENY word scan does not apply to it because it
+  // is not a shell resource.
   if ((action === "edit" || action === "write") && current === "allow") {
     for (const resource of resources) {
       if (isSecretsPath(resource)) {
-        return { effect: "ask", message: "gated by homelab policy: secrets-file" }
+        return reservedAsk("secrets-file")
       }
       // ROUND 16 (FINDING-R16A): the structured edit/write lane twin —
       // allowRepoEdit is `edit *` with only the secrets branch checking, so
@@ -4275,7 +4499,25 @@ export function gatePermissionEvent(event) {
       // Root class → CODE (unlike the plugin-dir self-tamper lane, which
       // stays a same-user doc-only bound — R16B ruling).
       if (isNixConfPath(resource)) {
-        return { effect: "ask", message: "gated by homelab policy: nix-conf-write" }
+        return reservedAsk("nix-conf-write")
+      }
+      // SELF-PROTECT ON THE EDIT/WRITE LANE (added with the 2026-12-22
+      // directive; this was a PRE-EXISTING HOLE, not a regression from it).
+      // The shell write-verb canon checked isSelfProtectPath, but this lane
+      // checked only secrets and nix.conf — so under T3, where the injected
+      // wildcard makes `current` "allow", the edit/write TOOL could create a
+      // file in ~/.config/opencode/plugin/ with no gate at all. Measured before
+      // the fix: "edit: new file in plugin dir" → allow, while its shell twin
+      // `cp /tmp/zz.js ~/.config/opencode/plugin/zz.js` → ask (self-protect).
+      // The store-immutality backstop covers the EXISTING symlinked files
+      // (root-owned /nix/store targets cannot be overwritten in place) but NOT
+      // a fresh sibling: opencode discovers every .js in that directory at
+      // server start, and a second plugin's evaluate hook can set event.effect
+      // back to "allow" after this one runs — removing every rule, the DENYs
+      // included. Since self-protect is a reserved capability, it has to be
+      // enforced on every lane that can write, not just the shell one.
+      if (isSelfProtectPath(resource)) {
+        return reservedAsk("self-protect")
       }
     }
   }

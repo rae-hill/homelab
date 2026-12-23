@@ -2227,6 +2227,11 @@ touches `opencode.db`).
 
 ## 6b. RESERVED-HUMAN list (owner directive 2026-12-14 / 2026-12-14b)
 
+> **⚠ SUPERSEDED by §6c (owner directive 2026-12-22).** Retained as the
+> historical record of the 2026-12-14 state. Most classes in the table below are
+> now AUTO-ALLOWED; the ones that still gate are enumerated in §6c as
+> `RESERVED_ASK_REASONS`. Do not read this table as current policy.
+
 Humans guard the **bypasses and production**. Agents run the double-gated PR
 pipeline. The 2026-12-14 relaxations moved exactly three lanes to fluid —
 non-default-branch pushes, the zero-bypass `gh pr merge --merge`, and
@@ -2247,6 +2252,138 @@ non-default-branch pushes, the zero-bypass `gh pr merge --merge`, and
 | `sudo` / `sops`                                                                                                  | **DENY**, never downgraded                                                                                                                                                                                                                        |
 | `webfetch`                                                                                                       | ask — user-initiated network                                                                                                                                                                                                                      |
 | Any unprovable shape                                                                                             | expansions, globs, post-`--`, unknown flags — fail closed                                                                                                                                                                                         |
+
+## 6c. Ask-lane relaxation (owner directive 2026-12-22) — SUPERSEDES §6b
+
+**§6b above is now historical.** It records the 2026-12-14 state, in which ~75
+matcher classifications escalated to an approval card. This section is the
+current policy.
+
+**Why.** The owner's words: _"I just don't want to approve anymore. I don't even
+end up reading them anyway."_ An unread card is worse than no card — it delays
+work and adds no human judgement, and it trains blind approving. The ask lane
+was therefore narrowed rather than removed: her instruction was to auto-approve
+asks and _"keep the declines as is"_.
+
+**Mechanism.** A single exported constant, `RESERVED_ASK_REASONS`, is now the
+only set of ask classifications that escalates. Everything else the matcher
+produces is auto-allowed at the boundary in `gatePermissionEvent`. The matcher
+itself is **untouched** — it still classifies all ~74 lanes exactly as before, so
+§3 and the 16 review-battery rounds remain valid descriptions of _classification_,
+and the policy lives in one auditable place. The DENY lane (`sudo`, `sudoedit`,
+`sops`, `pkexec`, `doas`) is unchanged, and an incoming `ask` from the HM config
+rules is still preserved — this policy governs what the _plugin_ escalates, not
+what a plain (non-T3) session's config asks.
+
+**Why "keep the declines as is" required more than her six classes.** The DENY
+lane is only five words. Several ask lanes are _more_ powerful than what it
+denies, so auto-approving them would have made the denies decorative rather than
+enforced. Reserved set, in three groups:
+
+1. **Capability lanes she named** — `self-protect`, `secrets-write`,
+   `secrets-file`, `nix-conf-write`, `nix-build-hook`, `deploy`,
+   `host-rebuild-unprovable`, `executor-assignment`, `unprovable-assignment`,
+   `allexport-set`. `nix-conf-write`/`nix-build-hook` are the root class
+   (§3 round 16: a `post-build-hook` in `~/.config/nix/nix.conf` runs as root on
+   any ambient-allowed `nix build`), which supersedes the `sudo` deny outright.
+2. **Execution-opacity lanes** — these run content the matcher never parses, so
+   each is a wrapper that carries a reserved verb past group 1. _Measured_, not
+   theorised: before this change every one of these returned `ask` for a payload
+   containing `deploy` — `git rebase -x`, `git bisect run`,
+   `git submodule foreach`, `ssh -o ProxyCommand=`, `rsync -e`,
+   `tar --to-command=`, `source FILE`, `eval "$CMD"`. Names: `unprovable-command`,
+   `unprovable-command-gated-word`, `eval-payload-unprovable`, `source-script`,
+   `enable-load`, `hash-poison`, `trap-payload`, `runner-payload-unprovable`,
+   `git-exec-flag`, `git-exec-path`, `git-rebase-exec`, `git-bisect-run`,
+   `git-submodule-foreach`, `git-submodule-helper`, `git-alias-config`,
+   `git-unsafe-config`, `git-config-write`, `ssh-exec-option`, `ssh-config-file`,
+   `ssh-pkcs11-lib`, `rsync-executor`, `scp-executor`, `sftp-executor`,
+   `write-verb-exec-flag`, `write-path-unprovable`.
+3. **Activation, release and push lanes** — reserved on the principle that a
+   capability she reserved must not be able to _take effect_ through an allowed
+   lane. Found by measurement: with these left allowed, `home-manager switch`,
+   `nixos-rebuild switch`, `darwin-rebuild switch`, `sd-switch`,
+   `remote-build-augustus`, `npm publish`, `yarn npm publish --staged`,
+   `git send-pack origin main` and `git http-push` **all returned allow**.
+   `host-rebuild` is the critical one — `home-manager switch` reconfigures the
+   machine _including this plugin_, and repo edits to the plugin are correctly
+   allowed (they go through PR review), so allowing activation too would have
+   made `self-protect` a two-command bypass. `git-push`/`agent-git-publish`
+   reservation costs **zero** friction, verified against the matcher: every fluid
+   publish shape produces _no hit at all_ (`git push -u origin feat/x`,
+   `git push origin HEAD:refs/heads/feat/x`, `agent-git push origin feat/x`),
+   while the lane fires only for bare/`main`/`+main`/`--force`/`--tags`/
+   `send-pack`/`http-push`. That also preserves the round-6 BL1 ruling that the
+   plumbing spellings stay ask unconditionally.
+
+**Auto-allowed now** (the actual source of card fatigue): `webfetch`, unscoped
+`rm`, `redirect-target`, `find-delete`, `protected-tree-move`, `git-reset`,
+`git-branch-force`, `git-update-ref`, `git-tag-force-delete`,
+`git-worktree-remove`, all `gh-*` unknown/write lanes, `git-*` unknown
+subcommand/flag lanes, `git-unprovable-remote`, `agent-git-unprovable-subcommand`,
+`systemctl-mutation`, `systemctl-unprovable-unit`, `t3code-service`,
+`enforcement-process`, `kill-unprovable-target`, `ssh-fleet`, `sftp-fleet`,
+`sshfs-fleet`, `fleet-destination`, the `*-unprovable-host` family,
+`nix-run-local-ref`, `nix-run-unprovable-attr`, `nix-env-mutation`,
+`nix-env-unprovable`, `nix-profile-write`, `nix-unknown-flag`, `runner-depth`,
+`runner-unknown-flag`, and `write-path-relative`.
+
+**TRADEOFFS ACCEPTED — read these before assuming the old posture holds.** Each
+was a deliberate choice, not an oversight:
+
+- **`write-path-relative` is auto-allowed, and this is the one that reverses a
+  prior fix.** Round-10 DIRECTION 24 used it to catch
+  `cd nix-config/**/secrets && cp /tmp/f n.yaml`, where the event carries no cwd
+  so the bare relative write was the only gate. **That shape is now allowed.**
+  It had to be: the lane fires on _every_ relative-path write (`cp`, `mkdir -p`,
+  `touch`, `mv`, `tee`, `ln`, `sed -i`), which is the most common thing an agent
+  does, so reserving it would have defeated the directive entirely. The obvious
+  spellings are still caught — the segment-robust path check runs _before_ the
+  relative test, so `cp /tmp/x.yaml secrets/nixos.yaml` still asks
+  (`secrets-write`), as do the `self-protect` and `nix.conf` equivalents.
+  Note the measurement error this nearly caused: relative writes appeared not to
+  hit any lane, but they were returning `allow` _because of the relaxation
+  itself_. Lane frequency must be measured against `classifyShell`, never against
+  the post-policy boundary.
+- **Unattended contexts got materially more powerful.** An escalated ask becomes
+  a deny when nobody can answer it, so workers, delegates and scheduled tasks
+  were previously blocked from every ask lane. They can now do everything in the
+  auto-allowed list — including `systemctl restart kanidm`, `ssh <fleet-host>`,
+  `git reset --hard`, and `rm` outside the sanctioned dirs. The reserved set is
+  what still binds them.
+- **`systemctl-mutation` allowed** means an agent can restart production Kanidm
+  (augustus) or step-ca (cicero) without a card.
+- **`ssh-fleet`/`fleet-destination` allowed** means remote execution on fleet
+  hosts, where _this gate does not run at all_. The DENY word scan still sees
+  `sudo`/`sops` in the command text, but nothing else is mediated remotely.
+- **`enforcement-process`/`t3code-service` allowed** means an agent can kill or
+  restart the T3 server, terminating every live thread including the owner's.
+- **`webfetch` allowed** is a network egress path; the DENY word scan does not
+  apply to it because it is not a shell resource.
+- **History-mutating git verbs allowed** (`git-reset` ANY form,
+  `git-branch-force`, `git-update-ref`, `git-tag-force-delete`,
+  `git-worktree-remove`). AGENTS.md's "rewinding is not debugging" rule and its
+  two recorded history-loss incidents are now advisory rather than enforced;
+  `git reflog` remains the recovery path. `main` itself is still protected
+  server-side by the GitHub ruleset.
+
+**Hole found and closed while making this change (pre-existing, not caused by
+it).** The `edit`/`write` TOOL lane checked `isSecretsPath` and `isNixConfPath`
+but **not** `isSelfProtectPath` — only the shell write-verb canon did. Measured
+before the fix: `edit` of a new file in `~/.config/opencode/plugin/` returned
+`allow`, while its shell twin `cp /tmp/zz.js ~/.config/opencode/plugin/zz.js`
+returned `ask/self-protect`. The store-immutability backstop covers the _existing_
+symlinked files (root-owned `/nix/store` targets cannot be overwritten in place)
+but **not a fresh sibling**: opencode discovers every `.js` in that directory at
+server start, and a second plugin's evaluate hook can set `event.effect` back to
+`allow` after this one runs — removing every rule, the DENYs included. Under T3,
+where the injected wildcard makes the incoming effect `allow`, this was
+reachable. The edit/write lane now checks `isSelfProtectPath` too.
+
+**Deployment.** `home-manager switch` materializes the plugin symlink — and that
+verb is itself `host-rebuild`, i.e. reserved, so activating this change asks.
+That is intended: the change that narrows the ask lane cannot silently activate
+itself. Then `systemctl --user restart t3code` (§7) and the §6 canary suite.
 
 ## 7. Deployment notes (after merge — owner/Controller)
 
