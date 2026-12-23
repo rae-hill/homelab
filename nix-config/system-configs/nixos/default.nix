@@ -13,6 +13,7 @@ in
     ./system.nix
     ./programs.nix
     ./deploy.nix
+    ./observability.nix
   ];
 
   flake.nixosConfigurations.nixos = inputs.nixpkgs.lib.nixosSystem {
@@ -68,6 +69,11 @@ in
       nixos.host-nixos-system
       nixos.host-nixos-programs
       nixos.host-nixos-deploy
+      # Journald → augustus' loki-push over mTLS: catalog entry for the Alloy
+      # client cert (clientCertOnly, ACME http-01 via the Caddy already on this
+      # host), the cert's group, the host-level security.acme defaults, and the
+      # shared alloy-collector wiring.
+      nixos.host-nixos-observability
       ./sops.nix
 
       { networking.hostName = "nixos"; }
