@@ -1,0 +1,548 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "When each fleet host last activated, how long activations take, and what the live activation log says. Provisioned from the homelab repo — UI edits are overwritten on deploy.",
+  "editable": false,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 100,
+      "panels": [],
+      "title": "Last activation per host",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "loki", "uid": "loki" },
+      "description": "Age of the most recent activation START per host.\n\nUses a FIXED 30-day lookback rather than the dashboard time range on purpose: 'when did this host last activate' is an absolute question, and tying it to a 1-hour dashboard range would make every idle host read 'never', which is misleading. 30d is Loki's actual retention_period, so this is the full history the query can see.\n\nCounts ONE line per activation: the anchored start marker. The obvious substring filter `|= \"switching to system configuration\"` also matches \"FINISHED switching to system configuration …\", so it counts every successful activation twice — verified against a local Loki. The path-anchored regex here matches the start line only, and contains no backslash escapes (a `\\\\S` that survives JSON but not LogQL silently matched zero rows in testing).\n\nHosts that ship journals: augustus, cicero, aedilis, nixos. praeconinus ships nothing, so it never appears — expected, not a fault (see the 'Hosts reporting' stat).",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "custom": { "align": "auto", "cellOptions": { "type": "auto" }, "inspect": false },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 86400 },
+              { "color": "green", "value": 604800 }
+            ]
+          },
+          "unit": "dateTimeFromNow"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 9, "x": 0, "y": 1 },
+      "id": 1,
+      "options": {
+        "cellHeight": "sm",
+        "footer": { "countRows": false, "fields": "", "reducer": ["sum"], "show": false },
+        "showHeader": true,
+        "sortBy": [{ "desc": false, "displayName": "host" }]
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki" },
+          "editorMode": "code",
+          "expr": "max by (hostname) (last_over_time({unit=\"nixos-rebuild-switch-to-configuration.service\"} |~ \"^switching to system configuration /nix/store/[^ ]+$\" | label_format ts=`{{ __timestamp__ | unixEpoch }}` | unwrap ts [30d]))",
+          "legendFormat": "{{hostname}}",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Last activation (start marker)",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true },
+            "indexByName": {},
+            "renameByName": { "Value": "last activation", "hostname": "host" }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": { "type": "loki", "uid": "loki" },
+      "description": "Activations over the dashboard time range, counted from the anchored start marker only (one line per activation).\n\n04:00-era activations on the workstation were system.autoUpgrade runs, NOT deploys. That job was removed 2026-12-23, so new noise stops — but OLD data still contains it. This panel deliberately does NOT filter it out: any filter wide enough to hide the 04:00 runs would also hide real deploys.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "activations",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "gradientMode": "none",
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": { "group": "A", "mode": "normal" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 9, "x": 9, "y": 1 },
+      "id": 2,
+      "options": {
+        "legend": { "calcs": ["sum"], "displayMode": "table", "placement": "right", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki" },
+          "editorMode": "code",
+          "expr": "sum by (hostname) (count_over_time({unit=\"nixos-rebuild-switch-to-configuration.service\"} |~ \"^switching to system configuration /nix/store/[^ ]+$\" [2h]))",
+          "legendFormat": "{{hostname}}",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "title": "Activations over time (start marker only, 2h buckets)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "loki", "uid": "loki" },
+      "description": "Which hosts actually appear in the log panels, out of the four that ship journals (augustus, cicero, aedilis, nixos).\n\nCounts activations over a FIXED 30-day window (Loki's retention), not the dashboard range, so this stays a stable coverage check no matter how the time picker is set.\n\npraeconinus has no journal collector — the owner deferred it — so it is absent from every log panel BY DESIGN. This stat exists so that absence reads as 'not wired yet' rather than 'the deploy system is broken'.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "none" },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "text", "value": null }] },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 1 },
+      "id": 3,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "vertical",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "showPercentChange": false,
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki" },
+          "editorMode": "code",
+          "expr": "sum by (hostname) (count_over_time({unit=\"nixos-rebuild-switch-to-configuration.service\"} |~ \"^switching to system configuration /nix/store/[^ ]+$\" [30d]))",
+          "legendFormat": "{{hostname}}",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Hosts reporting (4 expected; praeconinus not wired)",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 6 },
+      "id": 101,
+      "panels": [],
+      "title": "Activation duration",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "loki", "uid": "loki" },
+      "description": "Wall-clock duration of activations, taken from systemd's OWN accounting line:\n\n  nixos-rebuild-switch-to-configuration.service: Consumed 214ms CPU time over 14.298s wall clock time, …\n\nWHY THIS SOURCE. LogQL has no pairwise join, so a true 'finish minus start' delta is not expressible without assuming the lines pair up in order — which a failed or overlapping activation breaks, and a wrong duration is worse than none. systemd emits the duration itself, so no pairing is needed.\n\nThe regexp handles BOTH shapes systemd prints — '14.298s' and '1min 20.988s' — and the template multiplies minutes by 60 before unwrapping. This matters: a naive '([0-9.]+)s' pattern reports 20.988 for a 1min 20.988s activation, and that silent truncation is the exact failure this arithmetic prevents (verified: normalizes to 80.988).\n\nCOVERAGE CAVEAT: systemd emits this line only when it accounts for the unit; on the workstation journal 19 of 30 activations had one. A gap means 'not recorded', not zero.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "seconds",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "points",
+            "fillOpacity": 20,
+            "gradientMode": "none",
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 8,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "always",
+            "spanNulls": false,
+            "stacking": { "group": "A", "mode": "none" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 7 },
+      "id": 4,
+      "options": {
+        "legend": {
+          "calcs": ["max", "lastNotNull"],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki" },
+          "editorMode": "code",
+          "expr": "max by (hostname) (quantile_over_time(0.95, {unit=\"init.scope\"} |~ \"nixos-rebuild-switch-to-configuration.service: Consumed\" | regexp \"over (?:(?P<min>[0-9]+)min )?(?P<sec>[0-9.]+)s wall clock time\" | label_format d=`{{ if .min }}{{ addf (mulf (float64 .min) 60.0) (float64 .sec) }}{{ else }}{{ .sec }}{{ end }}` | unwrap d [$__interval]))",
+          "legendFormat": "{{hostname}}",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "title": "Activation duration (systemd accounting, per host)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "loki", "uid": "loki" },
+      "description": "Most recent recorded activation duration per host, in seconds.\n\nUses a fixed 30-day lookback so a host that has not activated recently still shows its last known duration instead of going blank.\n\nREAD WITH THE COVERAGE CAVEAT from the chart beside it: systemd does not log an accounting line for every activation (19 of 30 on the workstation journal), so this value can be OLDER than the host's last activation. It is 'the last duration we have', never 'the duration of the last activation'. Absent means the host has no recorded duration in retention — not zero.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 120 },
+              { "color": "red", "value": 600 }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 7 },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "showPercentChange": false,
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki" },
+          "editorMode": "code",
+          "expr": "max by (hostname) (last_over_time({unit=\"init.scope\"} |~ \"nixos-rebuild-switch-to-configuration.service: Consumed\" | regexp \"over (?:(?P<min>[0-9]+)min )?(?P<sec>[0-9.]+)s wall clock time\" | label_format d=`{{ if .min }}{{ addf (mulf (float64 .min) 60.0) (float64 .sec) }}{{ else }}{{ .sec }}{{ end }}` | unwrap d [30d]))",
+          "legendFormat": "{{hostname}}",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Latest recorded duration",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 },
+      "id": 102,
+      "panels": [],
+      "title": "Fleet vitals",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Prometheus scrape health per job — the fastest 'is the fleet alive' signal.\n\nDeliberately up{job=~\".+\"} and not up{job=\"node\"}: only augustus, cicero and aedilis run a scraped node_exporter, while the 'tailscale' job scrapes all six hosts and is therefore the only per-host liveness series spanning the whole fleet. Filter on 'tailscale' to answer 'is every host reachable'.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "custom": { "align": "auto", "cellOptions": { "type": "color-text" }, "inspect": false },
+          "links": [],
+          "mappings": [
+            {
+              "options": {
+                "0": { "color": "red", "index": 1, "text": "DOWN" },
+                "1": { "color": "green", "index": 0, "text": "UP" }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "text", "value": null }] },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 9, "x": 0, "y": 15 },
+      "id": 6,
+      "options": {
+        "cellHeight": "sm",
+        "footer": { "countRows": false, "fields": "", "reducer": ["sum"], "show": false },
+        "showHeader": true,
+        "sortBy": [{ "desc": false, "displayName": "job" }]
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "editorMode": "code",
+          "expr": "up{job=~\".+\"}",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "{{job}} {{instance}}",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Prometheus targets (up)",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true, "__name__": true },
+            "indexByName": {},
+            "renameByName": { "Value": "up", "instance": "instance", "job": "job" }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Root filesystem usage, per host that exports it.\n\nOnly augustus, cicero and aedilis run a scraped node_exporter; nixos and praeconinus have NO filesystem metrics in Prometheus. A host missing from this gauge is a coverage gap, not a healthy disk.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "decimals": 1,
+          "mappings": [],
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 80 },
+              { "color": "red", "value": 90 }
+            ]
+          },
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 8, "x": 9, "y": 15 },
+      "id": 7,
+      "options": {
+        "minVizHeight": 75,
+        "minVizWidth": 75,
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "sizing": "auto"
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "editorMode": "code",
+          "expr": "(1 - node_filesystem_avail_bytes{mountpoint=\"/\"} / node_filesystem_size_bytes{mountpoint=\"/\"}) * 100",
+          "instant": true,
+          "legendFormat": "{{instance}} {{job}}",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Root filesystem used (augustus, cicero, aedilis only)",
+      "type": "gauge"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "1-minute load average per host that exports it (augustus, cicero, aedilis).\n\nLoad is a coarse 'is it busy' signal. A host absent from this chart has no scraped node_exporter — that is not zero load.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "load",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": { "group": "A", "mode": "none" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 7, "x": 17, "y": 15 },
+      "id": 8,
+      "options": {
+        "legend": {
+          "calcs": ["lastNotNull", "max"],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "editorMode": "code",
+          "expr": "node_load1",
+          "legendFormat": "{{instance}} {{job}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "1-minute load average",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 23 },
+      "id": 103,
+      "panels": [],
+      "title": "Live activation log",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "loki", "uid": "loki" },
+      "description": "Everything the activation unit logged on the selected host, newest first: the start marker, the finish marker, and on failure the 'failed (status N)' line.\n\nThis is the panel to watch while a deploy is in flight — it is filtered only by the unit selector, so partial output shows up as it is written.",
+      "gridPos": { "h": 11, "w": 12, "x": 0, "y": 24 },
+      "id": 9,
+      "options": {
+        "dedupStrategy": "none",
+        "detailsMode": "inline",
+        "enableLogDetails": true,
+        "showCommonLabels": false,
+        "showLabels": false,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki" },
+          "editorMode": "code",
+          "expr": "{unit=\"nixos-rebuild-switch-to-configuration.service\", hostname=\"$host\"}",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "title": "Activation unit output — $host",
+      "type": "logs"
+    },
+    {
+      "datasource": { "type": "loki", "uid": "loki" },
+      "description": "The selected host's whole journal in the dashboard time range, so a failure can be read in context.\n\nNot restricted to one unit on purpose: a failed activation is usually explained by lines from OTHER units (systemd's restart/failure reports, the unit it could not start), and those are exactly the lines a unit-scoped view would hide. Narrow the time range or use Grafana's log search to zoom.",
+      "gridPos": { "h": 11, "w": 12, "x": 12, "y": 24 },
+      "id": 10,
+      "options": {
+        "dedupStrategy": "none",
+        "detailsMode": "inline",
+        "enableLogDetails": true,
+        "showCommonLabels": false,
+        "showLabels": true,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true
+      },
+      "pluginVersion": "13.0.13",
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki" },
+          "editorMode": "code",
+          "expr": "{hostname=\"$host\"}",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "title": "Surrounding system log — $host",
+      "type": "logs"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": [
+    "homelab",
+    "deployments",
+    "provisioned"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "description": "Fleet host whose activation log is shown in the two log panels. Populated from the hosts that actually ship journals, so praeconinus does not appear (it has no collector yet).",
+        "includeAll": false,
+        "label": "Host",
+        "multi": false,
+        "name": "host",
+        "options": [],
+        "query": "label_values({unit=\"nixos-rebuild-switch-to-configuration.service\"}, hostname)",
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": { "from": "now-7d", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Fleet Deployments",
+  "uid": "homelab-deployments",
+  "version": 1,
+  "weekStart": ""
+}

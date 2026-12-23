@@ -5,6 +5,7 @@
     imports = with inputs.self.modules.nixos; [
       grafana-catalog
       grafana-service
+      grafana-dashboards
     ];
   };
 }
