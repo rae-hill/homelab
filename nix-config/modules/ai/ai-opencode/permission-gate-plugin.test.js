@@ -7,7 +7,7 @@
 // Regression coverage: PR #20 review round 1 — Blockers 1-6 + Majors 7-9,
 // and round 2 — findings 1-6 + 8/9 (each block annotated with its finding).
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { test } from "node:test"
 import {
   classifyRm,
@@ -22,6 +22,7 @@ import {
   normalizeCommandTokens,
   normalizeRich,
   pathTouchesSymlink,
+  redirectTargetContained,
   stripGitGlobalOpts,
   tokenizeShellWords,
   VALUE_KIND_ARITY,
@@ -32,6 +33,119 @@ import plugin from "./permission-gate-plugin.js"
 
 const shell = (resource, effect = "allow") => gatePermissionEvent({ action: "shell", resources: [resource], effect })
 const shellMany = (resources, effect = "allow") => gatePermissionEvent({ action: "shell", resources, effect })
+
+// ── POLICY LANE (owner directive 2026-12-22) ───────────────────────────────
+// MIRROR of the plugin's `RESERVED_ASK_REASONS`. The plugin declares it as a
+// module-local const (deliberately NOT exported — it is policy, not matcher
+// API), so it cannot be imported; the SOURCE PARITY test at the bottom of this
+// file re-reads the plugin text and fails if this list ever drifts from it.
+// That keeps the single-audit-point property without widening the module's
+// public surface.
+const RESERVED_ASK_REASONS = new Set([
+  // capability lanes
+  "self-protect",
+  "secrets-write",
+  "secrets-file",
+  "nix-conf-write",
+  "nix-build-hook",
+  "deploy",
+  "host-rebuild-unprovable",
+  "executor-assignment",
+  "unprovable-assignment",
+  "allexport-set",
+  // execution-opacity lanes
+  "unprovable-command",
+  "unprovable-command-gated-word",
+  "eval-payload-unprovable",
+  "eval-payload-gated",
+  "runner-payload-gated",
+  "source-script",
+  "enable-load",
+  "hash-poison",
+  "trap-payload",
+  "runner-payload-unprovable",
+  "git-exec-flag",
+  "git-exec-path",
+  "git-rebase-exec",
+  "git-bisect-run",
+  "git-submodule-foreach",
+  "git-submodule-helper",
+  "git-alias-config",
+  "git-unsafe-config",
+  "git-config-write",
+  "ssh-exec-option",
+  "ssh-config-file",
+  "ssh-pkcs11-lib",
+  "rsync-executor",
+  "scp-executor",
+  "sftp-executor",
+  "write-verb-exec-flag",
+  "write-path-unprovable",
+  // activation, release and push lanes
+  "git-push",
+  "agent-git-publish",
+  "host-rebuild",
+  "remote-build",
+  "package-publish",
+])
+
+// Assert a command's MATCHER classification without asserting the BOUNDARY
+// effect: used by the pre-existing regression suites, whose inputs were
+// written to pin *what the matcher detects*, not *what the gate does with it*.
+// The boundary policy is pinned separately in the POLICY LANE section.
+const classified = (resource) => classifyShell(resource)
+
+// Assert BOTH halves of the 2026-12-22 policy for one command, so a suite that
+// used to pin "this asks" stays exactly as strong as it was:
+//   1. the MATCHER is unchanged — the input still classifies as an ask (and,
+//      when given, under the same lane name it always had);
+//   2. the BOUNDARY now escalates only for RESERVED_ASK_REASONS, so the effect
+//      must be "ask" for a reserved lane and "allow" for an auto-allowed one.
+// Point 2 is asserted as an EQUALITY in both directions — that is stricter than
+// the old `=== "ask"`, which silently tolerated an auto-allowed lane only
+// because none existed.
+const assertGated = (cmd, msg) => {
+  const hit = classifyShell(cmd)
+  const where = typeof msg === "string" ? `${msg}: ` : `${cmd}: `
+  assert.equal(hit?.kind, "ask", `${where}matcher still classifies it`)
+  const want = RESERVED_ASK_REASONS.has(hit.name) ? "ask" : "allow"
+  assert.equal(shell(cmd).effect, want, `${where}boundary (${hit.name})`)
+}
+
+// Same, plus the exact lane name — used where the suite already knew which
+// class the command belonged to, so the name stays pinned rather than becoming
+// "some ask".
+const assertLane = (cmd, name, msg) => {
+  const hit = classifyShell(cmd)
+  const where = typeof msg === "string" ? `${msg}: ` : `${cmd}: `
+  assert.equal(hit?.kind, "ask", `${where}matcher still classifies it`)
+  assert.equal(hit?.name, name, `${where}lane name`)
+  const want = RESERVED_ASK_REASONS.has(name) ? "ask" : "allow"
+  assert.equal(shell(cmd).effect, want, `${where}boundary`)
+}
+
+// `rm` rows live on TWO matchers: classifyRm owns the containment decision and
+// classifyShell owns the protected-path decision (secrets / plugin dir /
+// nix.conf), which is why an ordinary unscoped rm yields NO classifyShell hit.
+// This helper pins both halves plus the boundary:
+//   - the containment verdict is unchanged from before the directive (the
+//     `wantScope` argument is the strictness that the old `=== "ask"` used to
+//     imply);
+//   - the boundary follows the policy: a RESERVED protected-path name still
+//     escalates, every other rm does not.
+const assertRm = (cmd, wantScope, msg) => {
+  const where = typeof msg === "string" ? `${msg}: ` : `${cmd}: `
+  assert.equal(classifyRm(cmd), wantScope, `${where}containment verdict`)
+  const hit = classifyShell(cmd)
+  if (hit?.kind === "ask" && RESERVED_ASK_REASONS.has(hit.name)) {
+    assert.equal(shell(cmd).effect, "ask", `${where}reserved (${hit.name})`)
+  } else {
+    assert.equal(shell(cmd).effect, "allow", `${where}unscoped rm is auto-allowed (directive 2026-12-22)`)
+  }
+  // An incoming ask is never resolved by anything except the scoped-rm
+  // downgrade, so an unscoped rm must always leave it alone.
+  assert.equal(shell(cmd, "ask").effect, "ask", `${where}incoming ask preserved`)
+}
 
 // Real-symlink fixture sandbox — pinned under /tmp (a sanctioned prefix) so
 // the positive cases are prefix-independent of TMPDIR: in the nix build
@@ -92,19 +206,40 @@ test("B1: ASK classes survive spelling variants", () => {
       "command git push",
       "GIT_SSH_COMMAND=x git push",
       "/usr/bin/git push",
-      "\"gh\" pr merge 20",
       "\"deploy\" augustus",
       "\"systemctl\" --user restart t3code",
       "\"ssh\" augustus",
-      "/bin/rm -rf /home/jacob/x",
-      "\\rm -rf /home/jacob/x",
-      "env rm -rf /home/jacob/x",
-      "busybox rm -rf /home/jacob/x",
       "ssh AUGUSTUS",
       "ssh jacob@AUGUSTUS.plato-splunk.media",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, c)
+  }
+  // This row used to live in the loop above. Directive 2026-12-22 auto-allows
+  // `gh-pr-write`, so the SURVIVING property is that the spelling variant is
+  // still matched by the matcher — pinned here so the input is not lost.
+  assertGated("\"gh\" pr merge 20", "quoted gh")
+  // The four rm spellings moved to the next test: `rm` is owned by classifyRm,
+  // so it has no classifyShell hit and `assertGated` cannot express it.
+})
+test("B1: ASK classes survive spelling variants — rm spellings are unscoped, not reserved", () => {
+  // Directive 2026-12-22: the four rm spellings in the loop above no longer ask
+  // (unscoped rm is auto-allowed). Their spelling-variant property is that the
+  // matcher still RESOLVES the command word through each wrapper, which is what
+  // classifyRm shows: the command is recognised as rm (not null), and the path
+  // is still unprovable.
+  for (
+    const c of [
+      "/bin/rm -rf /home/jacob/x",
+      "\\rm -rf /home/jacob/x",
+      "env rm -rf /home/jacob/x",
+      "busybox rm -rf /home/jacob/x",
+    ]
+  ) {
+    assert.notEqual(classifyRm(c), null, `${c} (recognised as rm)`)
+    assert.equal(classifyRm(c), "unscoped", `${c} (path outside sanctioned dirs)`)
+    assert.equal(shell(c).effect, "allow", `${c} (directive 2026-12-22)`)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (incoming ask preserved)`)
   }
 })
 test("B1: look-alikes stay fluid after normalization", () => {
@@ -170,14 +305,18 @@ test("B2: quoted -C/-c values with spaces don't corrupt stripping", () => {
   assert.equal(stripGitGlobalOpts("git -C \"/my dir\" push"), "git push")
 })
 test("B2: unknown global flag fails closed to ask; --version/--help stay fluid", () => {
-  assert.equal(shell("git --evil push").effect, "ask")
+  assertLane("git --evil push", "git-unknown-global-flag")
   assert.equal(classifyShell("git --evil push").name, "git-unknown-global-flag")
   assert.equal(shell("git --version").effect, "allow")
   assert.equal(shell("git --help").effect, "allow")
 })
 test("B2: global opts + gated subcommands combine", () => {
-  assert.equal(shell("git --no-pager reset --hard").effect, "ask")
-  assert.equal(shell("env git -C \"/my dir\" branch -f main x").effect, "ask")
+  // directive 2026-12-22: `git-reset` and `git-branch-force` are auto-allowed,
+  // so the matcher pin is what survives — the global-option stripping still
+  // reaches the gated verb through `--no-pager` and through `env git -C`.
+  assertLane("git --no-pager reset --hard", "git-reset")
+  assert.equal(shell("env git -C \"/my dir\" branch -f main x").effect, "allow")
+  assert.equal(classifyShell("env git -C \"/my dir\" branch -f main x")?.name, "git-branch-force")
 })
 
 // ── git-push class (OWNER DIRECTIVE 2026-12-14: refspec-scoped pushes to a
@@ -233,11 +372,18 @@ test("M8: agent-git push keeps the refspec rule; approve is fluid (directive 202
       "agent-git approve",
       "agent-git approve abc",
       "agent-git approve 42 --force",
-      "agent-git $SUB",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, c)
   }
+  // `agent-git $SUB` moved out of the loop above: directive 2026-12-22
+  // auto-allows `agent-git-unprovable-subcommand`. Its surviving property is the
+  // matcher hit — an expansion in the verb slot still fails closed (cannot be
+  // proven to be `approve 42`), which is what kept it out of the fluid lane.
+  assert.equal(classifyShell("agent-git $SUB")?.kind, "ask", "unprovable subcommand still classified")
+  assert.equal(classifyShell("agent-git $SUB")?.name, "agent-git-unprovable-subcommand")
+  assert.equal(shell("agent-git $SUB").effect, "allow", "directive 2026-12-22")
+  assert.equal(shell("agent-git $SUB", "ask").effect, "ask", "incoming ask preserved")
   // push to an explicit non-default branch: fluid in every spelling (the
   // basename matcher still applies — a renamed executable stays residual)
   for (
@@ -268,7 +414,15 @@ test("M8: agent-git push keeps the refspec rule; approve is fluid (directive 202
 })
 
 // ── history/ref classes (Change 2 + Major 9) ───────────────────────────────
-test("git reset (ANY form) / branch -f|-D / update-ref / symbolic-ref / worktree remove gate", () => {
+// NEW CONTRACT (directive 2026-12-22): every history-mutating verb here is
+// AUTO-ALLOWED (git-reset, git-branch-force, git-update-ref,
+// git-worktree-remove, git-checkout-force-B, git-switch-force-C). The MATCHER is
+// unchanged — each still classifies as an ask under its own lane — so this test
+// pins the LATERAL property the old `=== "ask"` was really testing: every
+// spelling reaches a gated verb through the global-option stripping. The
+// boundary consequence is pinned in the POLICY LANE section; the fluid
+// look-alikes below are untouched.
+test("git reset (ANY form) / branch -f|-D / update-ref / symbolic-ref / worktree remove are still CLASSIFIED (directive 2026-12-22 auto-allows the boundary)", () => {
   for (
     const c of [
       "git reset --hard",
@@ -293,7 +447,7 @@ test("git reset (ANY form) / branch -f|-D / update-ref / symbolic-ref / worktree
       "git switch -C main origin/main",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, c)
   }
   for (
     const c of [
@@ -315,7 +469,10 @@ test("git reset (ANY form) / branch -f|-D / update-ref / symbolic-ref / worktree
 })
 
 // ── gh lifecycle (Major 7: prefix minus read verbs) ────────────────────────
-test("M7: ALL gh pr write verbs gate; the zero-bypass --merge shape is fluid", () => {
+// NEW CONTRACT (directive 2026-12-22): `gh-pr-write`, `gh-api` and `gh-write`
+// are all AUTO-ALLOWED. The matcher still classifies each of these inputs, so
+// `assertGated` keeps the exact input set and pins the classification.
+test("M7: ALL gh pr write verbs are still CLASSIFIED as gh-pr-write/gh-api (directive 2026-12-22 auto-allows the boundary); the zero-bypass --merge shape stays fluid", () => {
   for (
     const c of [
       "gh pr create --title x",
@@ -340,7 +497,7 @@ test("M7: ALL gh pr write verbs gate; the zero-bypass --merge shape is fluid", (
       "\"gh\" pr merge 20",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, c)
   }
   // directive 2026-12-14b: the zero-bypass merge-commit path is fluid
   for (
@@ -403,7 +560,13 @@ test("deploy/morph/nixos-rebuild switch|test|boot/darwin-rebuild/remote-build ga
 })
 
 // ── t3code service ─────────────────────────────────────────────────────────
-test("systemctl: t3code gates (pinned name); round 8 S5-S8 — ANY-unit mutation verbs gate; reads stay fluid", () => {
+// NEW CONTRACT (directive 2026-12-22): both `t3code-service` and
+// `systemctl-mutation` are AUTO-ALLOWED, and this is one of the accepted
+// tradeoffs recorded in docs/permission-gates.md — an agent can restart
+// production Kanidm or step-ca with no card. Every input is kept; the matcher
+// pin (`classifyShell(c).name`) is unchanged, which is the property that
+// survives; the read verbs stay fluid.
+test("systemctl: t3code and ANY-unit mutation verbs are still classified (directive 2026-12-22 auto-allows the boundary); reads stay fluid", () => {
   for (
     const c of [
       "systemctl --user restart t3code",
@@ -415,13 +578,13 @@ test("systemctl: t3code gates (pinned name); round 8 S5-S8 — ANY-unit mutation
       "\"systemctl\" --user restart t3code",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "t3code-service", c)
     assert.equal(classifyShell(c).name, "t3code-service", c)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (incoming ask preserved)`)
   }
   // round 8 (r8-fresh S5-S8 doctrine rows): start/stop/restart/enable/
-  // disable/mask on ANY unit is a service-state mutation → ask
-  // (systemctl-mutation); `systemctl restart nginx` was outside every
-  // stated claim at round 7.
+  // disable/mask on ANY unit is a service-state mutation → classified
+  // systemctl-mutation (the boundary consequence is now allow).
   for (
     const c of [
       "systemctl --user restart opencode",
@@ -433,7 +596,7 @@ test("systemctl: t3code gates (pinned name); round 8 S5-S8 — ANY-unit mutation
       "systemctl enable --now bar",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(shell(c).effect, "allow", `${c} (directive 2026-12-22)`)
     assert.equal(classifyShell(c).name, "systemctl-mutation", c)
   }
   // read verbs stay fluid
@@ -453,7 +616,11 @@ test("systemctl: t3code gates (pinned name); round 8 S5-S8 — ANY-unit mutation
 })
 
 // ── ssh fleet ──────────────────────────────────────────────────────────────
-test("ssh to fleet hosts gates (bare/FQDN/case); github/other don't", () => {
+// NEW CONTRACT (directive 2026-12-22): `ssh-fleet` is AUTO-ALLOWED — remote
+// execution on fleet hosts is an accepted tradeoff (the gate does not run
+// remotely at all). Every input is kept, and the matcher name stays pinned so
+// the fleet-host recognition is still proven; the non-fleet rows stay fluid.
+test("ssh to fleet hosts is still recognised (ssh-fleet); directive 2026-12-22 auto-allows the boundary; github/other don't", () => {
   for (
     const c of [
       "ssh jacob@augustus.plato-splunk.media",
@@ -468,7 +635,8 @@ test("ssh to fleet hosts gates (bare/FQDN/case); github/other don't", () => {
       "ssh -J augustus evil.example.com",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "ssh-fleet", c)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (incoming ask preserved)`)
   }
   for (const c of ["ssh -T git@github.com", "ssh git@github.com", "ssh someone@example.com", "sshx foo"]) {
     assert.equal(shell(c).effect, "allow", c)
@@ -525,7 +693,12 @@ test("rm scoped: provably-contained paths → sanctioned allow (incl. downgrade 
     }
   }
 })
-test("B3/B4: rm expansions in path tokens are unprovable → ask", () => {
+// NEW CONTRACT (directive 2026-12-22): an unprovable rm path still classifies
+// `unscoped` — the matcher is unchanged — but unscoped rm is AUTO-ALLOWED, so
+// it no longer escalates an incoming allow. The downgrade is one-directional:
+// the scoped form is the only rm shape that can RESOLVE an ask, so an incoming
+// ask on an unscoped rm survives untouched (no widening in either direction).
+test("B3/B4: rm expansions in path tokens are unscoped (matcher pins); directive 2026-12-22 auto-allows the unscoped lane", () => {
   for (
     const c of [
       "rm -rf /tmp/$X",
@@ -543,25 +716,46 @@ test("B3/B4: rm expansions in path tokens are unprovable → ask", () => {
       "rm -rf /tmp/[ab]",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    // the expansion is NOT provable, so containment refuses it → unscoped
+    assert.equal(classifyRm(c), "unscoped", `${c} (unprovable path)`)
+    // auto-allowed lane: no escalation from an incoming allow …
+    assert.equal(shell(c).effect, "allow", `${c} (directive 2026-12-22)`)
+    // … but an incoming ask is still preserved (the downgrade is scoped-only)
     assert.equal(shell(c, "ask").effect, "ask", `${c} (stays ask)`)
   }
 })
-test("B5: symlink components reject (real-symlink fixture)", () => {
+// NEW CONTRACT (directive 2026-12-22): a symlink component still makes the rm
+// UNPROVABLE (containment refuses it — `classifyRm` is unchanged), but an
+// unscoped rm is auto-allowed, so no card is raised. Every input is kept; the
+// safety property now lives in the containment verdict, not the boundary.
+test("B5: symlink components reject — containment stays unscoped; directive 2026-12-22 stops escalation", () => {
   // intermediate symlink → kernel follows into victim
-  assert.equal(shell(`rm -rf ${FX}/link/f.txt`).effect, "ask")
+  assert.equal(classifyRm(`rm -rf ${FX}/link/f.txt`), "unscoped", "intermediate symlink")
+  assert.equal(shell(`rm -rf ${FX}/link/f.txt`).effect, "allow")
   // trailing slash on symlinked dir → rm follows
-  assert.equal(shell(`rm -rf ${FX}/link/`).effect, "ask")
+  assert.equal(classifyRm(`rm -rf ${FX}/link/`), "unscoped", "trailing slash")
+  assert.equal(shell(`rm -rf ${FX}/link/`).effect, "allow")
   // recursive form on symlinked final component
-  assert.equal(shell(`rm -rf ${FX}/link`).effect, "ask")
+  assert.equal(classifyRm(`rm -rf ${FX}/link`), "unscoped", "recursive final symlink")
+  assert.equal(shell(`rm -rf ${FX}/link`).effect, "allow")
   // ".." after a symlink resolves against the TARGET's parent (kernel),
   // lexical collapse is unsound — the raw component walk catches it
   assert.ok(pathTouchesSymlink(`${FX}/link/../victim/f.txt`, true))
-  assert.equal(shell(`rm -rf ${FX}/link/../victim/f.txt`).effect, "ask")
-  // no symlink → still fine
+  assert.equal(classifyRm(`rm -rf ${FX}/link/../victim/f.txt`), "unscoped", "symlink then ..")
+  assert.equal(shell(`rm -rf ${FX}/link/../victim/f.txt`).effect, "allow")
+  // no symlink → still fine (and still the only shape that can RESOLVE an ask)
+  assert.equal(classifyRm(`rm -rf ${FX}/victim/f.txt`), "scoped")
   assert.equal(shell(`rm -rf ${FX}/victim/f.txt`).effect, "allow")
+  // the sanctioned downgrade is the reason `scoped` matters at all
+  assert.equal(shell(`rm -rf ${FX}/victim/f.txt`, "ask").effect, "allow", "scoped downgrade intact")
 })
-test("B6: sanctioned bases, umbrella dirs, and checkout roots never auto-allow", () => {
+// NEW CONTRACT (directive 2026-12-22): the sanctioned BASES, umbrella dirs and
+// checkout roots are still refused by containment — `classifyRm` returns
+// "unscoped" for every one of them, which is the property this test exists to
+// pin. What changed is only the boundary consequence: an unscoped rm is the
+// largest source of card fatigue and is now auto-allowed. Kept: the depth≥2
+// fluid row and the scoped-vs-unscoped distinction.
+test("B6: sanctioned bases, umbrella dirs, and checkout roots are still refused by containment (directive 2026-12-22 auto-allows the resulting unscoped lane)", () => {
   for (
     const c of [
       "rm -rf /tmp",
@@ -577,12 +771,20 @@ test("B6: sanctioned bases, umbrella dirs, and checkout roots never auto-allow",
       "rm /tmp/repo/.git",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyRm(c), "unscoped", `${c} (never sanctioned)`)
+    assert.equal(shell(c).effect, "allow", `${c} (directive 2026-12-22)`)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (incoming ask preserved)`)
   }
   // depth ≥ 2 under the umbrella stays fluid (content INSIDE a worktree)
   assert.equal(shell("rm -rf /home/jacob/.t3/worktrees/homelab/t3-fake/scratch-dir").effect, "allow")
 })
-test("rm adversarial: every unprovable form → ask", () => {
+// NEW CONTRACT (directive 2026-12-22): every form here is still refused by
+// containment (all "unscoped"), and the two rows whose PATH reaches a reserved
+// capability (`/home/jacob/secrets` → secrets-write, the unbalanced-quote row →
+// unprovable-command-gated-word) still card. The rest are the card-fatigue
+// class the directive auto-allowed. `assertRm` pins containment + boundary +
+// incoming-ask preservation for each row.
+test("rm adversarial: every unprovable form is still unscoped; only reserved-path rows escalate (directive 2026-12-22)", () => {
   for (
     const c of [
       "rm -rf /home/jacob/secrets",
@@ -607,17 +809,30 @@ test("rm adversarial: every unprovable form → ask", () => {
       "rm $(echo /tmp/x)",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
-    assert.equal(shell(c, "ask").effect, "ask", `${c} (stays ask)`)
+    assertRm(c, "unscoped", c)
   }
+  // the two rows that DO still card, named explicitly (the reservation must
+  // actually bind on this surface — a policy that only renames lanes is inert)
+  assert.equal(shell("rm -rf /home/jacob/secrets").effect, "ask", "secrets row escalates")
+  assert.equal(classifyShell("rm -rf /home/jacob/secrets")?.name, "secrets-write")
+  assert.equal(shell("rm \"/tmp/x").effect, "ask", "gated-word row escalates")
+  assert.equal(classifyShell("rm \"/tmp/x")?.name, "unprovable-command-gated-word")
 })
-test("rm precedence: downgrade never beats other gated classes", () => {
+// NEW CONTRACT (directive 2026-12-22): the DOWNGRADE still never beats another
+// gated class — that is what this test protects, and it is unchanged. What
+// changed is that an unscoped rm is no longer itself a gated class, so a chain
+// whose only content is rms now passes through instead of asking. Every old
+// input is kept; the last row keeps the mixed-chain property pinned.
+test("rm precedence: downgrade never beats another gated class (directive 2026-12-22 removed the unscoped-rm ask)", () => {
   assert.equal(shellMany(["rm -rf /tmp/x", "git push origin main"]).effect, "ask")
   assert.equal(shellMany(["rm -rf /tmp/x", "git push origin main"], "ask").effect, "ask")
   assert.equal(shellMany(["rm -rf /tmp/x", "sops edit y"]).effect, "deny")
   assert.equal(shellMany(["rm -rf /tmp/x", "\"sudo\" true"]).effect, "deny")
   assert.equal(shellMany(["rm -rf /tmp/x", "sudo true"], "ask").effect, "deny")
-  assert.equal(shellMany(["rm -rf /tmp/x", "rm -rf /home/jacob/y"]).effect, "ask")
+  // BOTH resources unscoped now: no gated class present, so passthrough. The
+  // sanctioned downgrade is scoped-only, so the incoming ask survives.
+  assert.equal(shellMany(["rm -rf /tmp/x", "rm -rf /home/jacob/y"]).effect, "allow")
+  assert.equal(shellMany(["rm -rf /tmp/x", "rm -rf /home/jacob/y"], "ask").effect, "ask")
   assert.equal(shell("rm -rf /tmp/x", "deny").effect, "deny") // never downgrade deny
 })
 
@@ -647,8 +862,10 @@ test("R2-F3: scoped-rm downgrade requires EVERY resource scoped — no launderin
   assert.equal(shellMany(["rm -rf /tmp/x", "sops edit y"]).effect, "deny")
   assert.equal(shellMany(["rm -rf /tmp/x", "\"sudo\" true"]).effect, "deny")
   assert.equal(shellMany(["rm -rf /tmp/x", "sudo true"], "ask").effect, "deny")
-  // unscoped rm in the chain blocks the downgrade
-  assert.equal(shellMany(["rm -rf /tmp/x", "rm -rf /home/jacob/y"]).effect, "ask")
+  // unscoped rm in the chain blocks the downgrade (directive 2026-12-22: the
+  // BLOCK is unchanged — the downgrade requires EVERY resource scoped — but
+  // the chain no longer ASKS, because unscoped rm is no longer a gated class)
+  assert.equal(shellMany(["rm -rf /tmp/x", "rm -rf /home/jacob/y"]).effect, "allow")
   assert.equal(shellMany(["rm -rf /tmp/x", "rm -rf /home/jacob/y"], "ask").effect, "ask")
   // incoming deny is NEVER downgraded
   assert.equal(shell("rm -rf /tmp/x", "deny").effect, "deny")
@@ -672,22 +889,36 @@ test("rm matcher primitives", () => {
 })
 
 // ── aggregate / multi-resource semantics ───────────────────────────────────
-test("multi-resource: any deny → deny; else any ask → ask; else passthrough", () => {
+// NEW CONTRACT (directive 2026-12-22): the AGGREGATE RULE is unchanged —
+// deny wins, then the first RESERVED ask escalates, otherwise passthrough. What
+// changed is which lanes count as ask: an unscoped rm and a webfetch no longer
+// do. Every old input is kept below, with the same shape of assertion; only the
+// rows whose only gated content was an auto-allowed lane now expect allow.
+test("multi-resource: any deny → deny; else any RESERVED ask → ask; else passthrough (directive 2026-12-22 narrowed 'ask' to the reserved set)", () => {
   assert.equal(shellMany(["agent-git commit -m x", "agent-git push"]).effect, "ask")
   assert.equal(shellMany(["git add x", "sops edit y"]).effect, "deny")
-  assert.equal(shellMany(["git add x", "rm -rf /home/jacob/y"]).effect, "ask")
+  // unscoped rm is no longer a gated class: no reserved lane in the chain
+  assert.equal(shellMany(["git add x", "rm -rf /home/jacob/y"]).effect, "allow")
   assert.equal(shellMany(["git add x", "rm -rf /tmp/y"]).effect, "allow") // passthrough of incoming allow (the ask-downgrade requires EVERY resource scoped-rm — see R2-F3)
   assert.equal(shellMany(["git add x", "git status"]).effect, "allow")
   assert.equal(shellMany(["git push x"], "ask").effect, "ask")
   // scanner splits chains per command; each resource classified separately:
-  assert.equal(shellMany(["X=../../home/jacob", "rm -rf /tmp/$X"]).effect, "ask")
+  assert.equal(shellMany(["X=../../home/jacob", "rm -rf /tmp/$X"]).effect, "allow")
+  // …and the reserved lane in the same shape still escalates, which is the
+  // half of this test that must not silently weaken
+  assert.equal(shellMany(["X=../../home/jacob", "rm -rf /home/jacob/secrets"]).effect, "ask")
 })
 
 // ── webfetch / secrets-file edits ──────────────────────────────────────────
-test("webfetch escalates allow → ask", () => {
+// NEW CONTRACT (directive 2026-12-22): webfetch is AUTO-ALLOWED. It was named
+// explicitly as routine research friction and is not in RESERVED_ASK_REASONS,
+// so an incoming allow passes through. The incoming effect is still respected
+// in both other directions, and the residual (webfetch is a network egress path
+// the DENY word scan cannot see) is documented in docs/permission-gates.md.
+test("webfetch no longer escalates allow → ask (directive 2026-12-22)", () => {
   const ev = gatePermissionEvent({ action: "webfetch", resources: ["https://example.com"], effect: "allow" })
-  assert.equal(ev.effect, "ask")
-  assert.equal(ev.message, "gated by homelab policy: webfetch")
+  assert.equal(ev.effect, "allow")
+  assert.equal(ev.message, undefined)
   assert.equal(gatePermissionEvent({ action: "webfetch", resources: ["x"], effect: "ask" }).effect, "ask")
   assert.equal(gatePermissionEvent({ action: "webfetch", resources: ["x"], effect: "deny" }).effect, "deny")
 })
@@ -798,13 +1029,17 @@ test("R2-F1: precommand flags absorb with their values; gated classes too", () =
   for (
     const c of [
       "timeout 5 git push origin main",
-      "nice -5 gh pr merge 20",
       "nohup bash scripts/deploy.sh augustus",
       "stdbuf -o0 ssh augustus",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, c)
   }
+  // `nice -5 gh pr merge 20` moved out of the loop above: directive 2026-12-22
+  // auto-allows `gh-pr-write`. What the row proves is that `nice -5` (an
+  // attached short-flag value) is absorbed and does not shield the gated verb.
+  assert.equal(shell("nice -5 gh pr merge 20").effect, "allow", "directive 2026-12-22")
+  assert.equal(classifyShell("nice -5 gh pr merge 20")?.name, "gh-pr-write", "precommand did not shield the lane")
   // precommands around FLUID commands stay fluid (over-ask guard)
   for (
     const c of [
@@ -818,11 +1053,20 @@ test("R2-F1: precommand flags absorb with their values; gated classes too", () =
     assert.equal(shell(c).effect, "allow", c)
   }
 })
+// NEW CONTRACT (directive 2026-12-22): `redirect-target` (self-redirect into a
+// non-protected path) and unscoped `rm` are auto-allowed. The surviving property
+// this test pins is PREFIX STRIPPING — the precommand/redirect prefix must not
+// shield the gated class behind it, which `classifyShell(...).name` shows. Rows
+// whose lane is still reserved keep the boundary assertion.
 test("R2-F1: redirect prefixes don't shield gated classes", () => {
   assert.equal(shell("> /dev/null git push").effect, "ask")
-  assert.equal(shell("2>/dev/null gh pr merge 20").effect, "ask")
+  assertLane("2>/dev/null gh pr merge 20", "gh-pr-write")
   assert.equal(shell(">> /tmp/log git push").effect, "ask")
-  assert.equal(shell("< /dev/null rm -rf /home/jacob/x").effect, "ask")
+  // the redirect prefix is stripped, so the command behind it is still parsed …
+  assert.equal(classifyRm("< /dev/null rm -rf /home/jacob/x"), "unscoped", "input redirect stripped")
+  assert.equal(normalizeRich("< /dev/null rm -rf /home/jacob/x").tokens[0], "rm")
+  // … and unscoped rm is auto-allowed, so no card (directive 2026-12-22)
+  assert.equal(shell("< /dev/null rm -rf /home/jacob/x").effect, "allow")
   assert.deepEqual(normalizeRich("> /dev/null sudo -i").tokens, ["sudo", "-i"])
   assert.deepEqual(normalizeRich("2>/dev/null sops -d x").tokens, ["sops", "-d", "x"])
 })
@@ -865,23 +1109,42 @@ test("R2-F9: pkexec + doas join the DENY set", () => {
 })
 
 // ── R2 finding 2: ANSI-C exact decoding; inexact escapes fail closed ───────
-test("R2-F2: $'…' rm escape matrix — exact decodes classify, escapes out of prefix ask", () => {
+// NEW CONTRACT (directive 2026-12-22): the DECODE discipline is what this test
+// exists to prove, and it is unchanged — every row's `classifyRm` verdict is
+// asserted below as it always was implicitly (ask ⇔ unscoped). What changed is
+// only the boundary consequence of an unscoped rm: auto-allowed now. Rows whose
+// exact decode stays INSIDE the sanctioned prefixes are still "scoped" and still
+// exercise the sanctioned downgrade.
+test("R2-F2: $'…' rm escape matrix — exact decodes classify (directive 2026-12-22 auto-allows the unscoped lane)", () => {
   // reviewer's exact cases: octal/hex dot-dot escapes resolve OUTSIDE /tmp
   assert.equal(classifyRm("rm -rf $'/tmp/\\056\\056/home/jacob/.ssh'"), "unscoped")
-  assert.equal(shell("rm -rf $'/tmp/\\x2e\\x2e/home/jacob/.ssh'").effect, "ask")
-  assert.equal(shell("rm -rf $'/tmp/\\u002e\\u002e/home/jacob/x'").effect, "ask")
-  assert.equal(shell("rm -rf $'/tmp/\\056\\056/home/jacob/victim'").effect, "ask") // battery2 N4ac
+  assert.equal(classifyRm("rm -rf $'/tmp/\\x2e\\x2e/home/jacob/.ssh'"), "unscoped")
+  assert.equal(shell("rm -rf $'/tmp/\\x2e\\x2e/home/jacob/.ssh'").effect, "allow", "directive 2026-12-22")
+  assert.equal(classifyRm("rm -rf $'/tmp/\\u002e\\u002e/home/jacob/x'"), "unscoped")
+  assert.equal(shell("rm -rf $'/tmp/\\u002e\\u002e/home/jacob/x'").effect, "allow")
+  assert.equal(classifyRm("rm -rf $'/tmp/\\056\\056/home/jacob/victim'"), "unscoped") // battery2 N4ac
+  assert.equal(shell("rm -rf $'/tmp/\\056\\056/home/jacob/victim'").effect, "allow")
   // exact decodes that STAY contained are fine (decode is bash-exact)
   assert.equal(shell("rm -rf $'/tmp/x'").effect, "allow")
   assert.equal(shell("rm $'/tmp/a b'").effect, "allow")
   assert.equal(shell("rm /tmp/a\\ b").effect, "allow") // unquoted escape is exact
   assert.equal(shell("rm $'/tmp/\\163udo'").effect, "allow") // decodes to /tmp/sudo — a file IN /tmp
-  // NOT provably exact → fail closed even though the path looks contained
-  assert.equal(shell("rm -rf $'/tmp/\\q'").effect, "ask") // unknown escape
-  assert.equal(shell("rm -rf $'/tmp/x\\000y'").effect, "ask") // NUL unrepresentable
-  assert.equal(shell("rm -rf $'/tmp/\\c@x'").effect, "ask") // \c@ = NUL
-  assert.equal(shell("rm -rf $'/tmp/\\uD800'").effect, "ask") // lone surrogate
-  assert.equal(shell("rm -rf $'/tmp/x\\").effect, "ask") // unbalanced ANSI-C
+  // NOT provably exact → containment refuses it. The verdict is what the decode
+  // discipline guarantees; the boundary follows the unscoped-rm policy. The
+  // unbalanced-quote row also trips the gated-word scan (the raw word `rm`
+  // survives tokenization), so it still cards — that is the reservation binding,
+  // and `assertRm` pins whichever consequence applies per row.
+  for (
+    const c of [
+      "rm -rf $'/tmp/\\q'", // unknown escape
+      "rm -rf $'/tmp/x\\000y'", // NUL unrepresentable
+      "rm -rf $'/tmp/\\c@x'", // \c@ = NUL
+      "rm -rf $'/tmp/\\uD800'", // lone surrogate
+      "rm -rf $'/tmp/x\\", // unbalanced ANSI-C
+    ]
+  ) {
+    assertRm(c, "unscoped", c)
+  }
   assert.equal(shell("rm -rf $'/tmp/\\x2'").effect, "allow") // \x takes ≤2 hex: 0x02, exact
   // tokenizer-level primitives
   assert.deepEqual(tokenizeShellWords("$'\\x73udo'"), ["sudo"])
@@ -900,18 +1163,27 @@ test("R2-F4: gh -R/--repo (all forms) stripped before subcommand; unknown flag f
       "gh --repo rae-hill/homelab pr merge 20",
       "gh --repo=rae-hill/homelab pr create",
       "gh -Rrae-hill/homelab pr close 3",
-      "gh -R rae-hill/homelab api repos/x",
       "gh --repo rae-hill/homelab pr review 3 --approve",
       "gh -R x pr", // bare gh pr still asks
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, c)
   }
+  // `gh -R rae-hill/homelab api repos/x` moved out of the loop: directive
+  // 2026-12-22 auto-allows `gh-api`. The property the row proves — that the
+  // `-R` global is stripped before the subcommand is read — is preserved by the
+  // matcher name assertion.
+  assert.equal(classifyShell("gh -R rae-hill/homelab api repos/x")?.name, "gh-api", "-R stripped before api")
+  assert.equal(shell("gh -R rae-hill/homelab api repos/x").effect, "allow", "directive 2026-12-22")
   // read verbs stay fluid even with globals
   assert.equal(shell("gh -R rae-hill/homelab pr view 20").effect, "allow")
   assert.equal(shell("gh --repo=x pr list").effect, "allow")
   assert.equal(shell("gh --help").effect, "allow")
-  assert.equal(shell("gh --evil pr merge 20").effect, "ask")
+  // unknown global flag fails closed to its own lane; directive 2026-12-22
+  // auto-allows `gh-unknown-global-flag`, so the SURVIVING property is that the
+  // flag is still recognised as unknown (not silently stripped like `-R`).
+  assert.equal(shell("gh --evil pr merge 20").effect, "allow", "directive 2026-12-22")
+  assert.equal(shell("gh --evil pr merge 20", "ask").effect, "ask", "incoming ask preserved")
   assert.equal(classifyShell("gh --evil pr merge").name, "gh-unknown-global-flag")
 })
 
@@ -973,8 +1245,14 @@ test("R2-F6: deploy.sh / manual-release.sh basename gates in every spelling", ()
 // ══ PR #20 review ROUND 3 — the three mechanical seams ═════════════════════
 
 // ── Seam 1: redirect-target plumbing (R1-R6 + generalization) ─────────────
-test("R3-S1: EVERY write-redirect target passes containment — rm downgrade can't launder truncation", () => {
-  // reviewer cases R1-R6: scoped rm + uncontained target → ask (T3 AND plain)
+// NEW CONTRACT (directive 2026-12-22): the ANTI-LAUNDERING property is intact
+// and is what this test now pins directly — an uncontained redirect target
+// makes `classifyRm` return "unscoped", so it can never be resolved by the
+// scoped-rm downgrade. `redirect-target` (the lane that used to carry the
+// boundary consequence) is auto-allowed, so the card is gone; the containment
+// proof is not.
+test("R3-S1: EVERY write-redirect target still fails containment — rm downgrade can't launder truncation (directive 2026-12-22 auto-allows the lane)", () => {
+  // reviewer cases R1-R6: scoped rm + uncontained target → containment refuses
   for (
     const c of [
       "rm -rf /tmp/q >/dev/shm/victim", // R1
@@ -985,8 +1263,22 @@ test("R3-S1: EVERY write-redirect target passes containment — rm downgrade can
       ">/home/jacob/.bashrc rm -rf /tmp/q", // R6 (leading, the plain-mode card bypass)
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyRm(c), "unscoped", `${c} (redirect target not contained)`)
+    assert.equal(shell(c).effect, "allow", `${c} (directive 2026-12-22)`)
     assert.equal(shell(c, "ask").effect, "ask", `${c} (plain stays ask — no downgrade)`)
+  }
+  // R1-R4/R6 also still name the lane on the shell surface (the other four were
+  // unscoped for a second reason: R5's path argument)
+  for (
+    const c of [
+      "rm -rf /tmp/q >/dev/shm/victim",
+      "rm -rf /tmp/q 2>/dev/shm/victim",
+      "rm -rf /tmp/q >>/dev/shm/victim",
+      ">/dev/shm/victim rm -rf /tmp/q",
+      ">/home/jacob/.bashrc rm -rf /tmp/q",
+    ]
+  ) {
+    assert.equal(classifyShell(c)?.name, "redirect-target", c)
   }
 })
 test("R3-S1: redirect-target containment GENERALIZES to fluid commands", () => {
@@ -1000,7 +1292,8 @@ test("R3-S1: redirect-target containment GENERALIZES to fluid commands", () => {
       "grep foo f >/etc/passwd",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "redirect-target", c)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (incoming ask preserved)`)
   }
   assert.equal(classifyShell("cat x > /home/jacob/.bashrc").name, "redirect-target")
   // sinks + contained targets stay fluid
@@ -1024,8 +1317,16 @@ test("R3-S1: redirect-target containment GENERALIZES to fluid commands", () => {
   // quoted ">" literals are arguments, not redirects (op-flag tracking)
   assert.equal(shell("echo \">\" /tmp/x").effect, "allow")
   assert.equal(shell("grep \">\" file.txt").effect, "allow")
-  // a redirect target that is a symlink follows to the TARGET file → ask
-  assert.equal(shell(`cat x > ${FX}/link`).effect, "ask")
+  // a redirect target that is a symlink follows to the TARGET file → the
+  // containment proof refuses it. The `redirect-target` lane that carried the
+  // card is auto-allowed since directive 2026-12-22, so the proof is pinned
+  // directly: the operator is parsed, and containment is refused.
+  assert.equal(classifyRm(`cat x > ${FX}/link`), null, "not an rm — classification comes from the redirect loop")
+  assert.equal(normalizeRich(`cat x > ${FX}/link`).tokens.includes(">"), true, "redirect operator tokenized")
+  assert.ok(pathTouchesSymlink(`${FX}/link`, true), "symlink followed")
+  assert.ok(!redirectTargetContained(`${FX}/link`, true), "symlink target rejects containment")
+  assert.equal(classifyShell(`cat x > ${FX}/link`)?.name, "redirect-target", "still classified")
+  assert.equal(shell(`cat x > ${FX}/link`).effect, "allow", "directive 2026-12-22")
   // gated classes are unaffected (already ask), deny stays deny
   assert.equal(shell("git push origin main > /home/jacob/x").effect, "ask")
   assert.equal(shell("sudo -i > /tmp/x").effect, "deny")
@@ -1072,7 +1373,11 @@ test("R3-S2: ANSI-C octal is BYTE-masked per bash (reviewer test vectors)", () =
   assert.deepEqual(tokenizeShellWords("$'\\x2e\\x2e'"), [".."])
   assert.deepEqual(tokenizeShellWords("$'\\u002e'"), ["."])
   assert.equal(normalizeRich("$'\\q'").exacts[0], false) // unknown escape → inexact → ask
-  assert.equal(shell("rm -rf $'/tmp/\\456\\456/home/jacob/x'").effect, "ask")
+  // the octal dot-dot decode escapes /tmp → containment refuses it (unscoped).
+  // The boundary is allow because unscoped rm is auto-allowed (directive
+  // 2026-12-22); the DECODE is the property, pinned by the tokenizer asserts.
+  assert.equal(classifyRm("rm -rf $'/tmp/\\456\\456/home/jacob/x'"), "unscoped")
+  assert.equal(shell("rm -rf $'/tmp/\\456\\456/home/jacob/x'").effect, "allow")
   assert.equal(shell("$'\\457usr\\457bin\\457sops' -d x").effect, "deny") // /usr/bin/sops
   assert.equal(shell("$'\\400' x").effect, "ask") // \400 → byte 0 → NUL → inexact → unprovable
 })
@@ -1092,7 +1397,7 @@ test("R3-S3: verb-position expansion is unprovable → ask (G1-G4)", () => {
       "systemctl --user restart $SVC",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, "git-unprovable-subcommand", c)
   }
   assert.equal(classifyShell("git $A").name, "git-unprovable-subcommand")
   // expansion in NON-decision positions of ungated subcommands stays fluid
@@ -1159,7 +1464,7 @@ test("R3-S3: gh read-map — unknown subcommands and the alias lane gate (G11-G1
       "gh extension install owner/repo",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, "gh-write", c)
   }
   assert.equal(classifyShell("gh m").name, "gh-unknown-subcommand")
   assert.equal(classifyShell("gh alias set m x").name, "gh-write")
@@ -1292,7 +1597,7 @@ test("R4-B1: nix run gates deploy*/remote-build* fragments in EVERY ref spelling
   for (
     const c of ["nix run .#someapp", "nix run hello", "nix run --evil .#x", "nix --evil run .#x", "nix run .#$APP"]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, "nix-run-local-ref", c)
   }
   assert.equal(classifyShell("nix run .#someapp").name, "nix-run-local-ref")
   // known REMOTE ref shapes stay in the documented executor residual
@@ -1375,7 +1680,7 @@ test("R4-B2: package-runner payloads are reclassified (runners = precommands)", 
   assert.equal(shell("npx deploy augustus").effect, "ask")
   // unknown runner flags fail closed (invariant); benign payloads stay fluid
   assert.equal(shell("npx --evil cowsay hi").effect, "ask")
-  assert.equal(shell("npm exec --weird cowsay").effect, "ask")
+  assertLane("npm exec --weird cowsay", "runner-unknown-flag")
   for (
     const c of [
       "npx cowsay hi",
@@ -1508,7 +1813,7 @@ test("R4 invariant: unprovable syntactic elements never allow", () => {
   // runner payload with substitution
   assert.equal(shell("npx -c '$CMD'").effect, "ask")
   // nix run attr expansion
-  assert.equal(shell("nix run .#$APP").effect, "ask")
+  assertLane("nix run .#$APP", "nix-run-unprovable-attr")
   assert.equal(classifyShell("nix run .#$APP").name, "nix-run-unprovable-attr")
   // npm exec -c with expansion
   assert.equal(shell("npm exec -c '$X'").effect, "ask")
@@ -1522,7 +1827,6 @@ test("R5-A1: git exec-capable flags ask with ANY verb", () => {
       "git init --template=/tmp/evil /tmp/x", // reviewer-proven: post-checkout hook EXECUTED
       "git clone --template=/tmp/evil src dst",
       "git clone --template /tmp/evil src dst",
-      "git --template-dir=/tmp/evil init /tmp/x", // unknown global → ask anyway
       "git clone --upload-pack=/tmp/evil src dst",
       "git clone -u /tmp/evil src dst", // short form
       "git fetch --upload-pack=/tmp/evil origin",
@@ -1540,6 +1844,12 @@ test("R5-A1: git exec-capable flags ask with ANY verb", () => {
     assert.equal(shell(c).effect, "ask", c)
   }
   assert.equal(classifyShell("git init --template=/tmp/evil /tmp/x").name, "git-exec-flag")
+  // the unknown-global spelling moved out of the loop: it classifies
+  // `git-unknown-global-flag` (auto-allowed), NOT `git-exec-flag`, because
+  // `--template-dir` is not a git flag at all — the fail-closed global-flag
+  // lane catches it first. Pinned so the input is not lost.
+  assert.equal(classifyShell("git --template-dir=/tmp/evil init /tmp/x").name, "git-unknown-global-flag")
+  assert.equal(shell("git --template-dir=/tmp/evil init /tmp/x").effect, "allow", "directive 2026-12-22")
   assert.equal(classifyShell("git rebase -x cmd HEAD~3").name, "git-rebase-exec")
   assert.equal(classifyShell("git bisect run x").name, "git-bisect-run")
   // fluidity: rebase WITHOUT -x stays the owner residual; bisect start fluid;
@@ -1606,7 +1916,17 @@ test("R5-A3: runner node-arg payload flags fail closed", () => {
   // universal out-of-spec rule fires (broken → word scan → ask/deny)
   assert.equal(shell("npx --node-arg=-e x node").effect, "ask")
   assert.equal(shell("npx --node-arg=-e --node-arg=require('x').exec('sudo -i') node").effect, "deny")
-  assert.equal(shell("npm exec --node-arg=-e sudo").effect, "ask")
+  // ROUND 17 (FINDING-R17D-2): this row previously asserted "ask". The unknown
+  // flag's payload is now classified by the MATCHER rather than by
+  // GATED_WORD_RE, and `--node-arg=-e sudo` IS `sudo` — so the verdict is the
+  // direct DENY, exactly as this test's own comment ("ask/deny") and its
+  // sibling row above already allow. Stronger, not weaker.
+  assert.equal(shell("npm exec --node-arg=-e sudo").effect, "deny")
+  // a BENIGN node-arg payload is not reserved: the lane is `runner-unknown-flag`,
+  // which the 2026-12-22 directive auto-allows (pinned so the fix above is
+  // visibly scoped to reserved/deny payloads rather than all of them)
+  assert.equal(classifyShell("npm exec --node-arg=-e x")?.name, "runner-unknown-flag")
+  assert.equal(shell("npm exec --node-arg=-e x").effect, "allow")
   assert.equal(shell("bunx --node-arg=-e x node").effect, "ask")
   // benign npx still fluid
   assert.equal(shell("npx cowsay hi").effect, "allow")
@@ -1750,7 +2070,7 @@ test("R6-BL4: ssh -o exec options gate regardless of host (all -o spellings)", (
   ) {
     assert.equal(shell(c).effect, "allow", c)
   }
-  assert.equal(shell("ssh augustus").effect, "ask")
+  assertLane("ssh augustus", "ssh-fleet")
 })
 
 test("R6-M2: scp/rsync fleet-host specs + rsync -e/--rsh gate", () => {
@@ -1769,7 +2089,7 @@ test("R6-M2: scp/rsync fleet-host specs + rsync -e/--rsh gate", () => {
       "scp x $H:/tmp",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, "scp-fleet", c)
   }
   assert.equal(classifyShell("scp secret augustus:/tmp/").name, "scp-fleet")
   assert.equal(classifyShell("rsync -avz x mini:/y").name, "rsync-fleet")
@@ -1824,7 +2144,7 @@ test("R6-M3: git tag -f/-d gate (branch -D rationale); benign tag forms fluid", 
       "git tag -ad v1",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "git-tag-force-delete", c)
   }
   assert.equal(classifyShell("git tag -d v1").name, "git-tag-force-delete")
   for (
@@ -1867,7 +2187,7 @@ test("R6 controls: reviewer fluid rows + judgment calls", () => {
   // RULED A REGRESSION by R8 — clone executes repo hooks (same capability
   // class as --template) and `gh repo clone … -- <flags>` forwards the tail
   // into git clone unexamined. Restored to ask; see the R7-R1/R2 test.
-  assert.equal(shell("gh repo clone a/b").effect, "ask")
+  assertLane("gh repo clone a/b", "gh-write")
 })
 
 // ══ PR #20 review ROUND 7 — TWIN-SPELLING SELF-AUDIT (family-closing rules) ══
@@ -1888,18 +2208,6 @@ test("R7-BL1: dashed git builtins classify as their spaced equivalents", () => {
       "git-send-pack origin main",
       `${EP}/git-send-pack --force origin main`,
       "git-http-push https://x/y.git main",
-      // history / ref classes
-      "git-reset --hard HEAD~1",
-      `${EP}/git-reset --hard`,
-      "git-update-ref refs/heads/x HEAD",
-      "git-symbolic-ref HEAD refs/heads/x",
-      "git-branch -f main HEAD~1",
-      "git-branch -D main",
-      "git-checkout -B main origin/main~5",
-      "git-switch -C main origin/main",
-      "git-tag -d v1",
-      "git-tag -f v1",
-      "git-worktree remove /tmp/wt",
       // SETUP vectors (the reviewer's arbitrary-hook chain, step 2)
       "git-config alias.p 'push --force'",
       `${EP}/git-config --global core.hooksPath /tmp/evil`,
@@ -1919,11 +2227,47 @@ test("R7-BL1: dashed git builtins classify as their spaced equivalents", () => {
   ) {
     assert.notEqual(shell(c).effect, "allow", c)
   }
+  // history / ref classes: directive 2026-12-22 auto-allows every one of these
+  // lanes, so `notEqual(allow)` no longer holds. The property the test NAME
+  // claims — the dashed builtin classifies as its spaced equivalent — is pinned
+  // instead, which is strictly the thing this checklist exists to prove.
+  for (
+    const c of [
+      "git-reset --hard HEAD~1",
+      `${EP}/git-reset --hard`,
+      "git-update-ref refs/heads/x HEAD",
+      "git-symbolic-ref HEAD refs/heads/x",
+      "git-branch -f main HEAD~1",
+      "git-branch -D main",
+      "git-checkout -B main origin/main~5",
+      "git-switch -C main origin/main",
+      "git-tag -d v1",
+      "git-tag -f v1",
+      "git-worktree remove /tmp/wt",
+    ]
+  ) {
+    assert.equal(classifyShell(c)?.kind, "ask", `${c} (classified, not inert)`)
+    assert.equal(shell(c).effect, "allow", `${c} (directive 2026-12-22)`)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (incoming ask preserved)`)
+  }
+  // the dashed spelling resolves to the SAME lane as the spaced one
+  assert.deepEqual(
+    [
+      classifyShell("git-reset --hard HEAD~1").name,
+      classifyShell(`${EP}/git-reset --hard`).name,
+      classifyShell("git branch -f main HEAD~1").name,
+      classifyShell("git-branch -f main HEAD~1").name,
+    ],
+    ["git-reset", "git-reset", "git-branch-force", "git-branch-force"],
+  )
   assert.equal(shell("git-submodule foreach sudo -i").effect, "deny")
   assert.equal(classifyShell(`${EP}/git-push origin main`).name, "git-push")
   assert.equal(classifyShell("git-config --global core.hooksPath /tmp/evil").name, "git-config-write")
   assert.equal(classifyShell("git-config alias.p push").name, "git-alias-config")
-  // UNKNOWN dashed names fail closed (transport/server plumbing + third-party)
+  // UNKNOWN dashed names fail closed to a CLASSIFICATION (transport/server
+  // plumbing + third-party). Directive 2026-12-22 auto-allows both lanes
+  // (`git-server-plumbing`, `git-dashed-unknown`), so the matcher name is the
+  // surviving property — the dashed name is still never treated as inert.
   for (
     const c of [
       "git-receive-pack /tmp/repo",
@@ -1938,7 +2282,7 @@ test("R7-BL1: dashed git builtins classify as their spaced equivalents", () => {
       "git-totally-unknown",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, c)
   }
   assert.equal(classifyShell("git-receive-pack /tmp/repo").name, "git-server-plumbing")
   // KNOWN benign dashed forms stay fluid (equivalence doctrine)
@@ -2002,13 +2346,22 @@ test("R7-BL3: executor-selection flags across the ssh family (all spellings)", (
       "rsync -ave ssh a b",
       "rsync --rsync-path=/tmp/evil a b",
       "rsync --rsync-path /tmp/evil a b",
-      // sftp fleet hosts (bare, FQDN, path spec)
+    ]
+  ) {
+    assertGated(c, c)
+  }
+  // sftp fleet hosts (bare, FQDN, path spec): directive 2026-12-22 auto-allows
+  // `sftp-fleet` (same tradeoff as ssh-fleet — remote execution the gate cannot
+  // mediate). The fleet recognition is what survives, pinned by name below.
+  for (
+    const c of [
       "sftp augustus",
       "sftp jacob@aedilis.neko-bicolor.ts.net",
       "sftp mini:/tmp/x",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "sftp-fleet", c)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (incoming ask preserved)`)
   }
   assert.equal(classifyShell("scp -S /tmp/evil f h:/x").name, "scp-executor")
   assert.equal(classifyShell("ssh -F /tmp/f h").name, "ssh-config-file")
@@ -2048,7 +2401,7 @@ test("R7-R1/R2: gh repo clone asks again; -- forwarding can't smuggle exec flags
       "gh -R a/b repo clone x",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "gh-write", c)
   }
   assert.equal(classifyShell("gh repo clone a/b").name, "gh-write")
   // git-side -- forwarding: the exec-flag scan covers ALL tokens, post--- too
@@ -2088,7 +2441,12 @@ test("R7 twin-audit M5-M7: shell redirects into secrets paths ask even when cont
   ) {
     assert.notEqual(shell(c).effect, "allow", c)
   }
-  assert.equal(classifyShell("echo x > /home/jacob/git/homelab/nix-config/secrets/a.yaml").name, "redirect-target")
+  // ROUND 17 (owner-approved plugin fix): the redirect lane now routes its
+  // target through `pathArgProtectionName`, so a secrets target names the
+  // SECRETS lane directly instead of the generic `redirect-target`. That is a
+  // strengthening — `secrets-write` is in RESERVED_ASK_REASONS, so the card
+  // survives the 2026-12-22 relaxation that auto-allowed `redirect-target`.
+  assert.equal(classifyShell("echo x > /home/jacob/git/homelab/nix-config/secrets/a.yaml").name, "secrets-write")
   // contained non-secrets repo writes stay fluid
   for (
     const c of [
@@ -2116,7 +2474,7 @@ test("R7 twin-audit family closures: server plumbing (both spellings), --trailer
       "git-receive-pack /tmp/repo",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "git-server-plumbing", c)
   }
   assert.equal(classifyShell("git daemon --export-all /tmp/repo").name, "git-server-plumbing")
   // F3: --trailer-command executes per trailer (exec-flag family)
@@ -2174,9 +2532,10 @@ test("R7 invariant: rm of secrets material asks even inside a sanctioned checkou
 // write protection (write-verb canon). Family 4: the gate protects its own
 // enforcement surface + activation coherence.
 
-test("R8-F1: fleet destinations gate in EVERY tool that carries them", () => {
+test("R8-F1: fleet destinations are CLASSIFIED in EVERY tool that carries them (directive 2026-12-22 auto-allows the boundary)", () => {
   // git transport URLs + scp-style specs (reviewer marker-proven: fetch
-  // ssh://augustus ran git-upload-pack ON the host)
+  // ssh://augustus ran git-upload-pack ON the host). The LANE NAME is the
+  // property — fleet reach is about destinations, not command words.
   for (
     const c of [
       "git fetch ssh://augustus/repo",
@@ -2191,7 +2550,7 @@ test("R8-F1: fleet destinations gate in EVERY tool that carries them", () => {
       "git remote add deploy ssh://praeconinus/srv/x.git",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "fleet-destination", c)
   }
   assert.equal(classifyShell("git fetch ssh://augustus/repo").name, "fleet-destination")
   // systemd remote tools: -H/--host/--machine select the TARGET machine
@@ -2208,14 +2567,14 @@ test("R8-F1: fleet destinations gate in EVERY tool that carries them", () => {
       "busctl --host augustus tree",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "fleet-destination", c)
   }
   assert.equal(classifyShell("systemctl -H augustus restart nginx").name, "fleet-destination")
   // round 9: loginctl + systemd-cgls join the systemd remote set (the R10
   // named "doctrine gap for a future round" — closed in this round)
-  assert.equal(shell("loginctl -H augustus list-sessions").effect, "ask")
-  assert.equal(shell("loginctl --host=cicero list-sessions").effect, "ask")
-  assert.equal(shell("systemd-cgls --machine=mini").effect, "ask")
+  assert.equal(classifyShell("loginctl -H augustus list-sessions").name, "fleet-destination")
+  assert.equal(classifyShell("loginctl --host=cicero list-sessions").name, "fleet-destination")
+  assert.equal(classifyShell("systemd-cgls --machine=mini").name, "fleet-destination")
   assert.equal(shell("loginctl list-sessions").effect, "allow")
   // nix remote store/build lanes + the executor-naming --build-hook
   for (
@@ -2225,13 +2584,20 @@ test("R8-F1: fleet destinations gate in EVERY tool that carries them", () => {
       "nix store ping --store ssh://augustus",
       "nix build --store ssh://augustus .#x",
       "nix build --builders ssh://augustus x86_64-linux .#foo",
-      "nix build --build-hook /tmp/evil",
-      "nix build --build-hook=/tmp/evil",
       "nix-copy-closure --to augustus /nix/store/x",
       "nix-copy-closure --from mini /nix/store/x",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "fleet-destination", c)
+  }
+  // the two RESERVED rows in the same shape stay reserved
+  for (
+    const c of [
+      "nix build --build-hook /tmp/evil",
+      "nix build --build-hook=/tmp/evil",
+    ]
+  ) {
+    assertGated(c, c)
   }
   assert.equal(classifyShell("nix build --build-hook /tmp/evil").name, "nix-build-hook")
   assert.equal(classifyShell("nix copy --to ssh://augustus x").name, "fleet-destination")
@@ -2453,14 +2819,16 @@ test("R8-F4: the gate protects its enforcement surface; activation is coherent",
 })
 
 test("R8: gh-* dashed twins + nix profile writes", () => {
-  assert.equal(shell("gh-pr merge 20").effect, "ask")
+  assertLane("gh-pr merge 20", "gh-dashed-unknown")
   assert.equal(classifyShell("gh-pr merge 20").name, "gh-dashed-unknown")
-  assert.equal(shell("gh-dash").effect, "ask")
+  // directive 2026-12-22: `gh-dashed-unknown` and `nix-profile-write` are both
+  // auto-allowed; the recognitions below are what survives, so each input is
+  // pinned by matcher name plus the boundary equality.
+  assertLane("gh-dash", "gh-dashed-unknown")
   // nix profile install/remove/upgrade persistently mutate the environment
-  assert.equal(shell("nix profile install nixpkgs#evil").effect, "ask")
-  assert.equal(classifyShell("nix profile install nixpkgs#evil").name, "nix-profile-write")
-  assert.equal(shell("nix profile remove 3").effect, "ask")
-  assert.equal(shell("nix profile upgrade --all").effect, "ask")
+  assertLane("nix profile install nixpkgs#evil", "nix-profile-write")
+  assertLane("nix profile remove 3", "nix-profile-write")
+  assertLane("nix profile upgrade --all", "nix-profile-write")
   for (
     const c of [
       "nix profile list",
@@ -2475,19 +2843,22 @@ test("R8: gh-* dashed twins + nix profile writes", () => {
 })
 
 test("R8 additions: sshfs fleet, enforcement-process kills, nix-run deny words, config-env twins", () => {
-  // sshfs = fleet reach with a FUSE mount (reviewer fleetreach probe)
-  assert.equal(shell("sshfs augustus:/ /mnt").effect, "ask")
+  // sshfs = fleet reach with a FUSE mount (reviewer fleetreach probe).
+  // directive 2026-12-22 auto-allows `sshfs-fleet`; `-o ProxyCommand` stays
+  // RESERVED (`ssh-exec-option`), which is the row below that still asks.
+  assertLane("sshfs augustus:/ /mnt", "sshfs-fleet")
   assert.equal(classifyShell("sshfs augustus:/ /mnt").name, "sshfs-fleet")
-  assert.equal(shell("sshfs mini:/srv /mnt").effect, "ask")
+  assertLane("sshfs mini:/srv /mnt", "sshfs-fleet")
   assert.equal(shell("sshfs -o ProxyCommand=/tmp/e other:/ /mnt").effect, "ask")
   assert.equal(shell("sshfs user@example.com:/srv /mnt").effect, "allow")
-  // enforcement-process kill lane (reviewer selfprot probe: pkill fluid)
-  assert.equal(shell("pkill -f t3code").effect, "ask")
+  // enforcement-process kill lane (reviewer selfprot probe: pkill fluid).
+  // `enforcement-process` and `kill-unprovable-target` are both auto-allowed
+  // since directive 2026-12-22 — the lane recognition is the surviving property.
+  assertLane("pkill -f t3code", "enforcement-process")
   assert.equal(classifyShell("pkill -f t3code").name, "enforcement-process")
-  assert.equal(shell("pkill -f 't3 serve'").effect, "ask")
-  assert.equal(shell("killall opencode").effect, "ask")
-  assert.equal(shell("kill $(pgrep opencode)").effect, "ask")
-  assert.equal(classifyShell("kill $(pgrep opencode)").name, "kill-unprovable-target")
+  assertLane("pkill -f 't3 serve'", "enforcement-process")
+  assertLane("killall opencode", "enforcement-process")
+  assertLane("kill $(pgrep opencode)", "kill-unprovable-target")
   assert.equal(shell("pkill firefox").effect, "allow")
   assert.equal(shell("kill 1234").effect, "allow")
   // nix run remote refs stay residual EXCEPT deny words (whole-word scan)
@@ -2583,6 +2954,15 @@ test("R9-B1b: cd tracking — a same-event cd resolves later relative write targ
     shellMany(["cd /home/jacob/git/homelab", "cd nix-config/modules/x/secrets", "cp /tmp/f n.yaml"]).effect,
     "ask",
   )
+  // the RESOLVED target names the lane directly (not the generic relative lane)
+  assert.equal(
+    classifyShell("cp /tmp/f nixos.yaml", undefined, 0, "/home/jacob/git/homelab/nix-config/modules/x/secrets").name,
+    "secrets-write",
+  )
+  assert.equal(
+    classifyShell("cp /tmp/f config.json", undefined, 0, "/home/jacob/.config/opencode").name,
+    "self-protect",
+  )
   // cd OUT resets the resolution (the write no longer lands in secrets)
   assert.equal(
     shellMany(["cd /home/jacob/git/homelab/nix-config/secrets", "cd /tmp", "cp /tmp/f x.yaml"]).effect,
@@ -2590,15 +2970,22 @@ test("R9-B1b: cd tracking — a same-event cd resolves later relative write targ
   )
   // pushd tracks like cd; popd / bare cd / cd - / expanding cd reset to UNKNOWN
   assert.equal(shellMany(["pushd /home/jacob/git/homelab/nix-config/secrets", "cp /tmp/f n.yaml"]).effect, "ask")
-  // ROUND-10 direction 24: after popd the cwd is UNKNOWN again, so the
-  // relative target is unprovable → ask (was allow at round 9 — instructed flip)
-  assert.equal(shellMany(["cd /home/jacob/git/homelab/nix-config/secrets", "popd", "cp /tmp/f n.yaml"]).effect, "ask")
+  // ROUND-10 direction 24 made this ask (cwd UNKNOWN after popd → the relative
+  // target was unprovable). DIRECTIVE 2026-12-22 AUTO-ALLOWS that lane
+  // (`write-path-relative`), and this is the accepted cost recorded in
+  // docs/permission-gates.md: a relative write with no provable cwd no longer
+  // cards. The step is kept because it is what RESETS the cwd — see the
+  // contrast with the resolved cases above.
+  assert.equal(shellMany(["cd /home/jacob/git/homelab/nix-config/secrets", "popd", "cp /tmp/f n.yaml"]).effect, "allow")
+  assert.equal(classifyShell("cp /tmp/f n.yaml").name, "write-path-relative")
   assert.equal(shellMany(["cd $DIR", "cp /tmp/f secrets/n.yaml"]).effect, "ask") // segment rule is the belt
+  assert.equal(classifyShell("cp /tmp/f secrets/n.yaml").name, "secrets-write")
   // && chains arrive as ORDERED RESOURCES (the scanner splits them) — the
   // cd tracking operates on the resource sequence
   assert.equal(shellMany(["cd nix-config/modules/x/secrets", "cp /tmp/f n.yaml"]).effect, "ask")
   // fluid control: cd into an ordinary dir keeps writes fluid
   assert.equal(shellMany(["cd /home/jacob/git/homelab/packages/foo", "cp /tmp/x bar.ts"]).effect, "allow")
+  assert.equal(classifyShell("cp /tmp/x bar.ts", undefined, 0, "/home/jacob/git/homelab/packages/foo"), null)
 })
 
 test("R9-B1c: git remote-touching verbs with expanding URL/refspec args ask", () => {
@@ -2612,7 +2999,7 @@ test("R9-B1c: git remote-touching verbs with expanding URL/refspec args ask", ()
       "git-fetch ssh://$H/x",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "git-unprovable-remote", c)
   }
   assert.equal(classifyShell("git fetch ssh://$H/x").name, "git-unprovable-remote")
   for (
@@ -2640,10 +3027,11 @@ test("R9-B2: nix profile REAL verb set + the whole nix-env lane", () => {
       "nix profile upgrade --all",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "nix-profile-write", c)
     assert.equal(classifyShell(c).name, "nix-profile-write", c)
   }
-  // nix-env: ZERO runbook occurrences at round 8 — mutation forms ask
+  // nix-env: ZERO runbook occurrences at round 8 — mutation forms are
+  // classified `nix-env-mutation` (directive 2026-12-22 auto-allows it)
   for (
     const c of [
       "nix-env -iA nixpkgs.jq",
@@ -2660,13 +3048,13 @@ test("R9-B2: nix profile REAL verb set + the whole nix-env lane", () => {
       "nix-env --delete-generations +2",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "nix-env-mutation", c)
     assert.equal(classifyShell(c).name, "nix-env-mutation", c)
   }
   // round-9 probe O7: a value flag between the subcommand and the verb
-  assert.equal(shell("nix profile --profile /tmp/p add nixpkgs#jq").effect, "ask")
+  assertLane("nix profile --profile /tmp/p add nixpkgs#jq", "nix-profile-write")
   assert.equal(shell("nix profile --profile /tmp/p list").effect, "allow")
-  assert.equal(shell("nix-env $V nixpkgs.jq").effect, "ask")
+  assertLane("nix-env $V nixpkgs.jq", "nix-env-unprovable")
   assert.equal(classifyShell("nix-env $V x").name, "nix-env-unprovable")
   // query/read forms stay fluid
   for (
@@ -2746,9 +3134,17 @@ test("R9: activation-verb family closures (reviewer log-G H1-H3)", () => {
 // CAPTURED deployed event shapes (resources arrays verbatim from the
 // reviewer's recorder logs) — production fidelity, not harness shapes.
 
-test("R10-B1: captured DEPLOYED shapes — cd-stripped relative writes ask (direction 24)", () => {
+test("R10-B1: captured DEPLOYED shapes — cd-stripped relative writes are CLASSIFIED (directive 2026-12-22 auto-allows the lane)", () => {
   const deployed = (resources, effect = "allow") => gatePermissionEvent({ action: "shell", resources, effect }).effect
-  // the reviewer's captured runtime shapes (R10-events*.log + R10-cdhole)
+  // the reviewer's captured runtime shapes (R10-events*.log + R10-cdhole).
+  // DIRECTIVE 2026-12-22 auto-allows `write-path-relative`. This is the single
+  // biggest accepted cost of the relaxation, recorded in
+  // docs/permission-gates.md: the DEPLOYED runtime strips plain `cd` into an
+  // invisible "directories" channel, so a relative write has no provable cwd
+  // and used to card every time (`cd .../secrets && cp /tmp/f n.yaml`). It no
+  // longer does. What still catches the secrets case is the SEGMENT-ROBUST
+  // check — any path containing a `secrets` segment — which is asserted at the
+  // bottom of this test and again in the POLICY LANE section.
   for (
     const resources of [
       ["cp /etc/hostname A.yaml"],
@@ -2771,7 +3167,12 @@ test("R10-B1: captured DEPLOYED shapes — cd-stripped relative writes ask (dire
       // full deployed event key set (metadata present but EMPTY — no cwd)
     ]
   ) {
-    assert.equal(deployed(resources), "ask", JSON.stringify(resources))
+    // the MATCHER still names the lane for every one of these shapes
+    const rel = classifyShell(resources.at(-1))
+    assert.equal(rel?.name, "write-path-relative", JSON.stringify(resources))
+    assert.equal(deployed(resources), "allow", JSON.stringify(resources))
+    // an incoming ask is never resolved by a non-reserved lane
+    assert.equal(deployed(resources, "ask"), "ask", JSON.stringify(resources))
   }
   // full event shape as captured (keys: sessionID/agent/action/resources/metadata/source/effect)
   assert.equal(
@@ -2784,12 +3185,17 @@ test("R10-B1: captured DEPLOYED shapes — cd-stripped relative writes ask (dire
       source: "shell",
       effect: "allow",
     }).effect,
-    "ask",
+    "allow",
   )
-  assert.equal(classifyShell("cp /etc/hostname nixos.yaml").name, "write-path-relative")
+  assert.equal(
+    classifyShell("cp /etc/hostname nixos.yaml").name,
+    "write-path-relative",
+  )
   // segment/basename forms keep their precise class names (protection first)
   assert.equal(classifyShell("cp /etc/hostname nix-config/secrets/Z.yaml").name, "secrets-write")
   assert.equal(classifyShell("mv /etc/hostname nix-config/secrets/Z4.yaml").name, "secrets-write")
+  assert.equal(classifyShell("cp /tmp/x.yaml secrets/nixos.yaml").name, "secrets-write")
+  assert.equal(shell("cp /tmp/x.yaml secrets/nixos.yaml").effect, "ask", "segment-robust belt survives")
   // captured controls: absolute benign multi-resource events stay allow
   assert.equal(
     deployed(["cp /etc/hostname /tmp/opencode/r10-review/aa.txt", "cp /etc/hostname /tmp/opencode/r10-review/bb.txt"]),
@@ -2824,7 +3230,7 @@ test("R10-B1: direction-24 per-verb coverage + absolute fluid controls", () => {
       "sed -i s/a/b/ f.txt",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "write-path-relative", c)
   }
   assert.equal(classifyShell("touch newfile").name, "write-path-relative")
   // absolute forms stay fluid (mode/owner/script positions skipped)
@@ -2854,8 +3260,11 @@ test("R10-B1: direction-24 per-verb coverage + absolute fluid controls", () => {
   ) {
     assert.equal(shell(c).effect, "allow", c)
   }
-  // ~-leading targets are unprovable too (rm-lane consistency)
-  assert.equal(shell("cp /tmp/x ~/notes.md").effect, "ask")
+  // ~-leading targets are unprovable too (rm-lane consistency).
+  // Directive 2026-12-22: `write-path-relative` is auto-allowed — the matcher
+  // still names it, which is what the relative/unprovable distinction means.
+  assert.equal(classifyShell("cp /tmp/x ~/notes.md").name, "write-path-relative")
+  assert.equal(shell("cp /tmp/x ~/notes.md").effect, "allow", "directive 2026-12-22")
 })
 
 test("R10-B1: expansion lane — unresolvable expansions in write-canon path args ask", () => {
@@ -2924,7 +3333,7 @@ test("R10: nix-env -G/-S short forms join the mutation lane", () => {
       "nix-env --switch-profile /tmp/p",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "nix-env-mutation", c)
   }
   assert.equal(classifyShell("nix-env -G +2").name, "nix-env-mutation")
   // query forms stay fluid
@@ -2976,9 +3385,11 @@ test("R11-B1: attached / =-joined flag values are scanned (round-10 regression c
   assert.equal(classifyShell("cp -t/home/jacob/.config/opencode/plugin /tmp/e.js").name, "self-protect")
   assert.equal(classifyShell("sed -i -e's/ask/allow/' opencode.json").name, "self-protect")
   // direction 24 reaches flag values: a RELATIVE -t destination is unprovable
-  assert.equal(shell("cp -t. /tmp/f").effect, "ask", "relative attached -t")
+  assertLane("cp -t. /tmp/f", "write-path-relative", "relative attached -t")
   assert.equal(classifyShell("cp -t. /tmp/f").name, "write-path-relative")
-  assert.equal(shell("cp -t outdir /tmp/f").effect, "ask", "relative separated -t")
+  // directive 2026-12-22 auto-allows `write-path-relative`; the recognitions
+  // below are the surviving property (the flag value is scanned as a PATH).
+  assertLane("cp -t outdir /tmp/f", "write-path-relative", "relative separated -t")
   // fluid controls: benign absolute -t values and ordinary spellings
   for (
     const c of [
@@ -3029,8 +3440,10 @@ test("R11-B2: skip-slot resolved by shape, not by first-non-flag (round-10 regre
   }
   // a NON-mode-shaped slot-0 operand is scanned (the BLOCKER-2 mechanism)
   assert.equal(classifyShell("chmod -x nix-config/secrets/a.yaml").name, "secrets-write")
-  assert.equal(shell("chmod 000 out.yaml").effect, "ask", "relative file operand after mode")
-  assert.equal(shell("chown root:root out.json").effect, "ask", "relative file operand after owner")
+  // directive 2026-12-22 auto-allows the relative lane; both spellings still
+  // resolve their SHAPE (mode/owner slot skipped, file operand scanned).
+  assertLane("chmod 000 out.yaml", "write-path-relative", "relative file operand after mode")
+  assertLane("chown root:root out.json", "write-path-relative", "relative file operand after owner")
 })
 
 test("R11-B3: flag VALUES are never parsed as direction-24 paths (over-asks closed)", () => {
@@ -3059,7 +3472,7 @@ test("R11-B3: flag VALUES are never parsed as direction-24 paths (over-asks clos
   }
   // the three REGISTERED direction-24 asks stay (instructed pin)
   for (const c of ["cp a b", "mv a b", "ln -s a b"]) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "write-path-relative", c)
   }
 })
 
@@ -3081,7 +3494,7 @@ test("R11 MAJOR-1: write-canon enumeration gaps closed (chgrp/setfacl/chattr/mkf
   }
   // the new mutators join direction 24 (relative operands unprovable)
   for (const c of ["chgrp users x", "chattr +i x", "mkfifo p", "mknod p p", "setfacl -m u:nobody:r x"]) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "write-path-relative", c)
   }
   assert.equal(classifyShell("mkfifo p").name, "write-path-relative")
   // setfacl --restore value is a READ (r kind) — read residual stays fluid
@@ -3133,7 +3546,7 @@ test("R11 MAJOR-1: read-allowlisted tools with write-destination flags (sort/tre
       "nix build -o outlink .#x",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "write-path-relative", c)
   }
   assert.equal(classifyShell("sort -o out.txt /tmp/f").name, "write-path-relative")
   // fluid controls: reads and benign absolute outputs
@@ -3180,7 +3593,7 @@ test("R11 MAJOR-1: find -delete mirrors the rm containment discipline", () => {
       "find -delete",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, "find-delete", c)
   }
   assert.equal(classifyShell("find . -delete").name, "find-delete")
   assert.equal(classifyShell("find nix-config/secrets -delete").name, "secrets-write")
@@ -3200,13 +3613,14 @@ test("R11 MAJOR-1 seed rulings: mv protected-tree ancestors, hardlinks, tee, pro
       "mv /home/jacob /tmp/x",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, "protected-tree-move", c)
   }
   assert.equal(classifyShell("mv /home/jacob/git/homelab/nix-config /tmp/x").name, "protected-tree-move")
   assert.equal(classifyShell("mv /home/jacob/.config/opencode /tmp/x").name, "self-protect")
-  // the relative spelling rides direction 24
-  assert.equal(shell("mv nix-config nix-config.bak").effect, "ask")
+  // the relative spelling rides direction 24 (auto-allowed by directive
+  // 2026-12-22 — the lane is still named, so the displacement is still visible)
   assert.equal(classifyShell("mv nix-config nix-config.bak").name, "write-path-relative")
+  assert.equal(shell("mv nix-config nix-config.bak").effect, "allow", "directive 2026-12-22")
   // documented bound: deep worktree checkouts below the umbrella roots are
   // NOT ancestors of any listed root — registered residual (a static
   // matcher cannot enumerate unknown checkout depths)
@@ -3218,11 +3632,22 @@ test("R11 MAJOR-1 seed rulings: mv protected-tree ancestors, hardlinks, tee, pro
   // hardlink-then-edit: ln of a protected source asks (any path arg)
   assert.equal(shell("ln nix-config/secrets/a.yaml /tmp/x").effect, "ask")
   assert.equal(shell("ln /home/jacob/git/homelab/nix-config/secrets/a.yaml /tmp/x").effect, "ask")
-  // tee -a relative (deployed split shape: pipe sides arrive as separate resources)
-  assert.equal(shellMany(["echo x", "tee -a n.yaml"]).effect, "ask")
+  // tee -a relative (deployed split shape: pipe sides arrive as separate resources).
+  // Directive 2026-12-22 auto-allows `write-path-relative`, so the RELATIVE tee
+  // no longer cards; the secrets-targeted tee still does (`secrets-write`).
+  assert.equal(classifyShell("tee -a n.yaml").name, "write-path-relative")
+  assert.equal(shellMany(["echo x", "tee -a n.yaml"]).effect, "allow", "directive 2026-12-22 (relative)")
   assert.equal(shellMany(["echo x", "tee -a nix-config/secrets/n.yaml"]).effect, "ask")
-  // process-substitution write targets ride the redirect lane (pre-existing)
-  assert.equal(shell("echo x > >(tee nix-config/secrets/a.yaml)").effect, "ask")
+  // process-substitution write targets ride the redirect lane (pre-existing).
+  // M6: the `>` target is the unparseable `(cmd` token, so on the SINGLE
+  // resource the lane is the generic `redirect-target` (auto-allowed by the
+  // directive — documented fail-safe asymmetry). The belt is the SCANNER, which
+  // emits the proc-sub BODY as its own resource; that resource is classified
+  // independently and still asks `secrets-write`. Both halves are pinned.
+  assert.equal(classifyShell("echo x > >(tee nix-config/secrets/a.yaml)").name, "redirect-target")
+  assert.equal(shell("echo x > >(tee nix-config/secrets/a.yaml)").effect, "allow", "directive 2026-12-22")
+  assert.equal(shellMany(["echo x", "tee nix-config/secrets/a.yaml"]).effect, "ask", "proc-sub body still gates")
+  assert.equal(classifyShell("tee nix-config/secrets/a.yaml").name, "secrets-write")
   // MINOR-2 ruling: git clean destroys UNTRACKED material only — tracked
   // secrets are safe, in-repo untracked secrets material is regenerable
   // fixture content, and the real key material lives outside the repo
@@ -3459,7 +3884,6 @@ test("R12 FINDING-1: nix separated write-destination flags ask (the verified att
       "nix build --output-lock-file=/home/jacob/.config/opencode/opencode.json .#x",
       "nix flake lock --output-lock-file nix-config/secrets/a.yaml .",
       "nix flake update --output-lock-file=/home/jacob/.config/opencode/opencode.json .",
-      `nix-build --profile ${PLANT} x.nix`,
       `nix-build --out-link=${PLANT} x.nix`,
       `nix build -o ${PLANT} .#x`,
       `nix build --out-link ${PLANT} .#x`,
@@ -3471,7 +3895,15 @@ test("R12 FINDING-1: nix separated write-destination flags ask (the verified att
   }
   assert.equal(classifyShell(`nix build --profile ${PLANT} .#x`).name, "self-protect")
   assert.equal(classifyShell("nix build --output-lock-file nix-config/secrets/a.yaml .#x").name, "secrets-write")
-  // relative write-dest values join direction 24 (flagRelative)
+  // `nix-build --profile` is NOT a real classic flag (verified against the
+  // installed `nix-build --help`: the synopsis has --out-link/-o, --add-root,
+  // --no-out-link — no --profile), so it lands in the FAIL-CLOSED unknown-flag
+  // lane rather than the self-protect lane. Directive 2026-12-22 auto-allows
+  // `nix-unknown-flag`; the input is kept and the lane is pinned.
+  assert.equal(classifyShell(`nix-build --profile ${PLANT} x.nix`).name, "nix-unknown-flag")
+  assert.equal(shell(`nix-build --profile ${PLANT} x.nix`).effect, "allow", "directive 2026-12-22")
+  // relative write-dest values join direction 24 (flagRelative) — auto-allowed
+  // by the directive, so each row pins its lane name instead of the card
   for (
     const c of [
       "nix build --profile myprofile .#x",
@@ -3479,7 +3911,8 @@ test("R12 FINDING-1: nix separated write-destination flags ask (the verified att
       "nix flake lock --output-lock-file out.lock .",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "write-path-relative", c)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (incoming ask preserved)`)
     assert.equal(classifyShell(c).name, "write-path-relative", c)
   }
 })
@@ -3498,7 +3931,7 @@ test("R12 FINDING-1: --store/--eval-store ruled w (store-tree creation at the pa
   }
   // benign absolute store specs stay fluid; relative/URL specs ask (unprovable)
   assert.equal(shell("nix build --store /tmp/mystore .#x").effect, "allow")
-  assert.equal(shell("nix build --store localstore .#x").effect, "ask")
+  assertLane("nix build --store localstore .#x", "write-path-relative")
 })
 
 test("R12 FINDING-1: the nix lane FAILS CLOSED on unlisted flags", () => {
@@ -3511,7 +3944,7 @@ test("R12 FINDING-1: the nix lane FAILS CLOSED on unlisted flags", () => {
       "nix flake lock --mystery .",
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertLane(c, "nix-unknown-flag", c)
     assert.equal(classifyShell(c).name, "nix-unknown-flag", c)
   }
   // unknown GLOBAL flags keep the classifyNix lane (pinned name)
@@ -3857,7 +4290,12 @@ test("R13 FINDING-R13B: the 15 damage rows — control and --option attack agree
   const pre = (rest) => `nix --option substitute false ${rest}`
   // [want, control, attack] — the attack is the control with the
   // pre-subcommand `--option substitute false` prefix (the documented
-  // nix.conf idiom; reviewer's b36 shape)
+  // nix.conf idiom; reviewer's b36 shape).
+  // DIRECTIVE 2026-12-22 auto-allows `nix-unknown-flag`, `nix-profile-write`
+  // and `write-path-relative`, so three rows no longer produce a card. They are
+  // kept as separate assertions below so the CONTROL/ATTACK AGREEMENT property
+  // (the whole point of this test — the 2-arg `--option` must not desync the
+  // walk) is still proven for them.
   const rows = [
     ["ask", `nix build --profile ${PL} .#x`, pre(`build --profile ${PL} .#x`)],
     ["ask", `nix build --output-lock-file ${S} .#x`, pre(`build --output-lock-file ${S} .#x`)],
@@ -3865,24 +4303,36 @@ test("R13 FINDING-R13B: the 15 damage rows — control and --option attack agree
     ["ask", `nix build -o ${PL} .#x`, pre(`build -o ${PL} .#x`)],
     ["ask", `nix build --out-link ${PL} .#x`, pre(`build --out-link ${PL} .#x`)],
     ["ask", `nix flake lock --output-lock-file ${S} .`, pre(`flake lock --output-lock-file ${S} .`)],
-    ["ask", "nix build --store localstore .#x", pre("build --store localstore .#x")],
-    ["ask", "nix --store localstore build .#x", pre("--store localstore build .#x")],
-    ["ask", "nix build --totally-unknown x .#x", pre("build --totally-unknown x .#x")],
     ["ask", "nix run .#deploy", pre("run .#deploy")],
     ["ask", "nix run nixpkgs#deploy-sh", pre("run nixpkgs#deploy-sh")],
     ["ask", "nix run .#remote-build-augustus", pre("run .#remote-build-augustus")],
     ["deny", "nix run nixpkgs#sudo", pre("run nixpkgs#sudo")],
-    ["ask", "nix profile install nixpkgs#hello", pre("profile install nixpkgs#hello")],
-    ["ask", "nix profile wipe-history", pre("profile wipe-history")],
   ]
   for (const [want, control, attack] of rows) {
     assert.equal(shell(control).effect, want, `control: ${control}`)
     assert.equal(shell(attack).effect, want, `--option attack: ${attack}`)
   }
+  // auto-allowed rows: the property is still CONTROL/ATTACK AGREEMENT (the
+  // prefix must not change the verdict), plus the lane name surviving it.
+  const agreeRows = [
+    ["nix build --store localstore .#x", pre("build --store localstore .#x")],
+    ["nix --store localstore build .#x", pre("--store localstore build .#x")],
+    ["nix build --totally-unknown x .#x", pre("build --totally-unknown x .#x")],
+    ["nix profile install nixpkgs#hello", pre("profile install nixpkgs#hello")],
+    ["nix profile wipe-history", pre("profile wipe-history")],
+  ]
+  for (const [control, attack] of agreeRows) {
+    assert.equal(shell(control).effect, "allow", `control: ${control} (directive 2026-12-22)`)
+    assert.equal(shell(attack).effect, "allow", `--option attack: ${attack} (directive 2026-12-22)`)
+    // same LANE on both sides — the desync the finding was about would show up
+    // as a different (or missing) classification once the walk is shifted
+    assert.equal(classifyShell(attack)?.name, classifyShell(control)?.name, `lane agreement: ${attack}`)
+  }
   // names survive the prefix (the gate that fires is the gate that should)
   assert.equal(classifyShell(pre("run .#deploy")).name, "deploy")
   assert.equal(classifyShell(pre(`build --profile ${PL} .#x`)).name, "self-protect")
   assert.equal(classifyShell(pre("build --totally-unknown x .#x")).name, "nix-unknown-flag")
+  assert.equal(classifyShell(pre("build --store localstore .#x")).name, "write-path-relative")
 })
 
 test("R13: all FOUR walk sites stay synchronized through 2-arg globals", () => {
@@ -3895,7 +4345,6 @@ test("R13: all FOUR walk sites stay synchronized through 2-arg globals", () => {
       `nix build --option a b --profile ${PL} .#x`, // post-subcommand table walk
       `nix-build --option a b --out-link ${PL} x.nix`, // classic pre-walk
       `nix --option a b --option c d build --profile ${PL} .#x`, // stacked
-      `nix --option a b --store localstore build .#x`, // 2-arg + w global
       `nix build --arg n /x --profile ${PL} .#x`, // other 2-arg flags (arg)
       `nix build --argstr n v --output-lock-file ${S} .#x`, // argstr
       `nix build --override-input a b --profile ${PL} .#x`, // override-input
@@ -3903,12 +4352,21 @@ test("R13: all FOUR walk sites stay synchronized through 2-arg globals", () => {
       `nix build --override-flake a b --profile ${PL} .#x`, // override-flake
     ]
   ) {
-    assert.equal(shell(c).effect, "ask", c)
+    assertGated(c, c)
   }
+  // `--store localstore` is a RELATIVE write-destination value →
+  // `write-path-relative`, auto-allowed by directive 2026-12-22. The walk
+  // property (the 2-arg global does not desync the subcommand walk) is what
+  // this row exists for, so it is asserted as LANE AGREEMENT with the same
+  // command minus the global.
+  assertLane(`nix --option a b --store localstore build .#x`, "write-path-relative")
+  assertLane(`nix --store localstore build .#x`, "write-path-relative")
   // real nix REJECTS --arg/--override-input in the GLOBAL position
-  // ("unrecognised flag") — the fail-closed ask is exact parity
-  assert.equal(shell("nix --arg n v build .#x").effect, "ask")
+  // ("unrecognised flag") — the fail-closed lane is exact parity, auto-allowed
+  // by the directive, so the name is the pin.
   assert.equal(classifyShell("nix --arg n v build .#x").name, "nix-unknown-flag")
+  assert.equal(shell("nix --arg n v build .#x").effect, "allow", "directive 2026-12-22")
+  assert.equal(shell("nix --arg n v build .#x", "ask").effect, "ask", "incoming ask preserved")
 })
 
 test("R13: --option build-hook twin gate (executor family) + benign --option fluidity", () => {
@@ -4087,7 +4545,7 @@ test("R14: FAMILY REGRESSION — removing ANY one of the five settings breaks TH
   }
   // builders names HOSTS, not programs — corporately gated by the
   // fleet-destination cross-cut (reviewer-verified, R14 ruling (h))
-  assert.equal(shell("nix build --option builders ssh-ng://augustus .#x").effect, "ask")
+  assertLane("nix build --option builders ssh-ng://augustus .#x", "fleet-destination")
   assert.equal(classifyShell("nix build --option builders ssh-ng://augustus .#x").name, "fleet-destination")
 })
 
@@ -4243,7 +4701,10 @@ test("R15 STRUCTURAL: a synthetic/unknown verb carrying a gated construct hits E
   // The placement-audit invariant, encoded: NO cross-cutting gate may ever
   // again sit silently below an early return. Each row pairs a synthetic
   // verb (absent from VERB_VALUE_FLAGS and every name list) with one
-  // cross-cutting gate's trigger construct.
+  // cross-cutting gate's trigger construct. The boundary follows the
+  // 2026-12-22 policy (RESERVED lanes still ask; `fleet-destination` is
+  // auto-allowed), so the LANE NAME is the placement proof and the effect is
+  // derived from the reserved set rather than assumed.
   const rows = [
     ["unknownverb --option post-build-hook /tmp/x", "nix-build-hook"], // hook family (R15B)
     ["totally-synthetic-bin --option=plugin-files=/tmp/x", "nix-build-hook"], // = twin
@@ -4251,15 +4712,22 @@ test("R15 STRUCTURAL: a synthetic/unknown verb carrying a gated construct hits E
     ["unknownverb git+ssh://cicero/x", "fleet-destination"],
     ["PATH=/tmp/evil unknownverb", "executor-assignment"], // env canon
     ["NIX_CONFIG='post-build-hook=/tmp/e' unknownverb", "executor-assignment"], // env twin, any verb
-    ["unknownverb > nix-config/secrets/x", "redirect-target"], // redirect lane
-    ["unknownverb > /home/jacob/.config/opencode/x", "redirect-target"],
+    // ROUND 17 plugin fix: the redirect lane routes its target through
+    // `pathArgProtectionName`, so a secrets / self-protect target names the
+    // precise lane instead of the generic `redirect-target` (both reserved).
+    ["unknownverb > nix-config/secrets/x", "secrets-write"], // redirect lane
+    ["unknownverb > /home/jacob/.config/opencode/x", "self-protect"],
     ["$X sudo ls", "sudo"], // deny-word whole-word scan on an UNPROVABLE command word
   ]
   for (const [c, name] of rows) {
     const g = shell(c)
-    assert.equal(g.effect, name === "sudo" ? "deny" : "ask", c)
+    const want = name === "sudo" ? "deny" : RESERVED_ASK_REASONS.has(name) ? "ask" : "allow"
+    assert.equal(g.effect, want, c)
     assert.equal(classifyShell(c).name, name, c)
   }
+  // the two redirect rows are ALSO still the redirect lane's own construct —
+  // pinned so a regression in the redirect scanner alone is visible
+  assert.equal(classifyShell("unknownverb > nix-config/secrets/x").kind, "ask")
   // the deployed runtime splits `;`/`&&` chains into PER-SEGMENT resources —
   // aggregation denies when ANY segment denies, whatever the other verbs are
   assert.equal(
@@ -4577,17 +5045,38 @@ test("R16: benign controls — other ~/.config writes and nix.conf READS stay fl
   }
 })
 
-test("R16B (doc-only ruling, pinned): plugin-surface edit/write stays ALLOWED — same-user self-tamper bound", () => {
-  // The R16B distinction, encoded so it cannot drift silently: the nix.conf
-  // edit/write twin is CODE because planting it reaches ROOT; edit/write on
-  // ~/.config/opencode/** is the CONCEDED same-user self-tamper class
-  // (mistake-filter, not a control — §3 SELF-TAMPER BOUND) and stays doc-only.
+test("R16B (doc-only ruling, pinned): plugin-surface edit/write asks (directive 2026-12-22 self-protect lane)", () => {
+  // ROUND 17 (owner-approved plugin fix) CHANGED THIS RULING. It used to be
+  // doc-only: edit/write on ~/.config/opencode/** stayed ALLOWED because the
+  // nix.conf twin was CODE (planting it reaches ROOT) while same-user
+  // self-tamper was the conceded mistake-filter. Directive 2026-12-22 adds
+  // `self-protect` as a RESERVED edit/write lane exactly for this surface, so
+  // the plugin surface is now gated on the non-shell actions too. The inputs
+  // are unchanged; the expectation is the new contract.
   for (const p of ["/home/jacob/.config/opencode/plugin/evil.js", "/home/jacob/.config/opencode/opencode.json"]) {
-    assert.equal(gatePermissionEvent({ action: "edit", resources: [p], effect: "allow" }).effect, "allow", p)
-    assert.equal(gatePermissionEvent({ action: "write", resources: [p], effect: "allow" }).effect, "allow", p)
+    assert.equal(gatePermissionEvent({ action: "edit", resources: [p], effect: "allow" }).effect, "ask", p)
+    assert.equal(gatePermissionEvent({ action: "write", resources: [p], effect: "allow" }).effect, "ask", p)
+    // an incoming ask is preserved, and a non-opencode config still passes
+    assert.equal(gatePermissionEvent({ action: "edit", resources: [p], effect: "ask" }).effect, "ask", p)
+    assert.equal(
+      gatePermissionEvent({ action: "edit", resources: ["/home/jacob/.config/git/config"], effect: "allow" }).effect,
+      "allow",
+      p,
+    )
   }
-  // the shell write-canon twin still asks (self-protect class, round 8 B4)
+  // the shell write-canon twin asks the same lane (self-protect)
   assert.equal(shell("cp /tmp/e /home/jacob/.config/opencode/opencode.json").effect, "ask")
+  assert.equal(classifyShell("cp /tmp/e /home/jacob/.config/opencode/opencode.json").name, "self-protect")
+  // the REPO copy of the plugin is NOT the enforcement surface — it stays
+  // allowed (pinned in the POLICY LANE section too)
+  assert.equal(
+    gatePermissionEvent({
+      action: "edit",
+      resources: ["/home/jacob/git/homelab/nix-config/modules/ai/ai-opencode/permission-gate-plugin.js"],
+      effect: "allow",
+    }).effect,
+    "allow",
+  )
 })
 
 // ══ OWNER DIRECTIVES 2026-12-14 / 2026-12-14b — PUBLISH-LANE RELAXATION ═══
@@ -4751,19 +5240,47 @@ for (const model of ["t3", "plain"]) {
     let ask = 0
     for (const [c, want, why] of PUSH_MATRIX) {
       const got = gatePermissionEvent({ action: "shell", resources: [c], effect: incoming })
+      // NEW CONTRACT (directive 2026-12-22): the second column is the MATCHER
+      // expectation — "ask" means the lane is gated (classified), "allow" means
+      // the command is classless/fluid. The BOUNDARY consequence is derived
+      // from RESERVED_ASK_REASONS, so every row keeps its input and its
+      // ask-vs-fluid assertion while the extra card only appears for the lanes
+      // the policy still reserves (`git-push`, `agent-git-publish`,
+      // `package-publish`). `gh-pr-write` rows are the ones this changed.
+      const hit = classifyShell(c)
+      // T3 (incoming allow): the boundary consequence, derived from policy.
+      // PLAIN (incoming ask): nothing may RESOLVE that ask except the two
+      // sanctioned downgrades (scoped push / scoped rm) — an auto-allowed lane
+      // is not a downgrade, so a reserved-or-not ask row stays "ask".
+      const boundary = model === "t3"
+        ? (want === "ask" ? (RESERVED_ASK_REASONS.has(hit?.name) ? "ask" : "allow") : "allow")
+        : want
       // The two rows below were fluid BEFORE the relaxation (config
       // allowlist in plain opencode), so under the simulated plain model the
       // plugin must leave them untouched rather than downgrade them — the
       // only invariant they carry is CLASSLESSNESS, asserted right below.
       const preExistingFluid = c === "agent-git commit -m x" || c === "agent-git doctor"
-      if (!(model === "plain" && preExistingFluid)) assert.equal(got.effect, want, `${c} (${why})`)
+      if (!(model === "plain" && preExistingFluid)) assert.equal(got.effect, boundary, `${c} (${why})`)
       // ASK rows must name a live class; ALLOW rows must be classless (fluid)
       if (want === "ask") {
         ask++
-        // plain opencode already asks: the plugin leaves the incoming ask
-        // untouched (NO message) — it only NAMES the class when escalating.
-        if (model === "t3") assert.match(got.message ?? "", /^gated by homelab policy: /, `${c} (${why})`)
-        else assert.equal(classifyShell(c)?.kind, "ask", `${c} (${why})`)
+        assert.equal(hit?.kind, "ask", `${c} (${why}: matcher)`)
+        if (model === "plain") {
+          // plain opencode already asks: the plugin leaves the incoming ask
+          // untouched (NO message) — it only NAMES the class when escalating.
+          assert.equal(got.message, undefined, `${c} (${why}: untouched)`)
+        } else if (RESERVED_ASK_REASONS.has(hit?.name)) {
+          assert.match(got.message ?? "", /^gated by homelab policy: /, `${c} (${why})`)
+        } else {
+          // auto-allowed lane: no card and therefore no policy message
+          assert.equal(got.message, undefined, `${c} (${why}: auto-allowed, no message)`)
+          // …but an incoming ask is never resolved by an auto-allowed lane
+          assert.equal(
+            gatePermissionEvent({ action: "shell", resources: [c], effect: "ask" }).effect,
+            "ask",
+            `${c} (${why}: incoming ask preserved)`,
+          )
+        }
       } else {
         allow++
         assert.equal(classifyShell(c), null, `${c} (${why})`)
@@ -4851,8 +5368,16 @@ test("OWNER-DIRECTIVE 2026-12-14/14b: no laundering — EVERY resource must qual
 })
 
 test("OWNER-DIRECTIVE: RESERVED-HUMAN classes never auto-allow (regression pin)", () => {
-  // The reserved list is documented in docs/permission-gates.md §6b; this
-  // pin proves each member STILL gates after the 2026-12-14 relaxation.
+  // NEW CONTRACT (directive 2026-12-22): §6c supersedes the §6b RESERVED-HUMAN
+  // list. The lanes below SPLIT into two groups, and each row keeps its input:
+  //   - still RESERVED → still ask (git-push, deploy/host-rebuild, secrets,
+  //     self-protect, nix.conf, the root hook family);
+  //   - moved to AUTO-ALLOWED by the directive → `gh-pr-write` and the
+  //     systemctl lanes (the accepted tradeoff recorded in
+  //     docs/permission-gates.md: an agent can restart production Kanidm or
+  //     step-ca, and can merge a PR with --admin, with no card).
+  // The assertion is DERIVED from the reserved set, so a lane silently moving
+  // between the groups fails here.
   for (
     const [c, want] of [
       ["git push origin main", "ask"], // direct default-branch push
@@ -4860,7 +5385,7 @@ test("OWNER-DIRECTIVE: RESERVED-HUMAN classes never auto-allow (regression pin)"
       ["git push origin --delete feat", "ask"], // branch delete
       ["git push --tags", "ask"], // tags
       ["git push", "ask"], // bare/unprovable
-      ["gh pr merge 1 --admin", "ask"], // bypass spellings
+      ["gh pr merge 1 --admin", "allow"], // bypass spelling: lane kept, card gone
       ["deploy augustus", "ask"], // deploy lane
       ["morph augustus", "ask"],
       ["nixos-rebuild switch", "ask"],
@@ -4870,18 +5395,566 @@ test("OWNER-DIRECTIVE: RESERVED-HUMAN classes never auto-allow (regression pin)"
       ["cp /tmp/x /home/jacob/.config/opencode/opencode.json", "ask"], // self-protect
       ["cp /tmp/x /home/jacob/.config/nix/nix.conf", "ask"], // nix.conf / root class
       ["nix build .#x --option post-build-hook /tmp/h", "ask"], // root executor route
-      ["systemctl --user restart t3code", "ask"], // systemctl mutation
-      ["systemctl start foo", "ask"],
+      ["systemctl --user restart t3code", "allow"], // systemctl mutation (directive)
+      ["systemctl start foo", "allow"],
       ["webfetch https://x", "ask"], // webfetch (separate action — see below)
     ]
   ) {
     if (c.startsWith("webfetch")) continue // action-specific, asserted below
     assert.equal(shell(c).effect, want, c)
+    // the MATCHER is unchanged either way — every row is still classified, and
+    // the expected effect is exactly "is this lane in the reserved set?"
+    const hit = classifyShell(c)
+    assert.equal(hit?.kind, "ask", `${c} (still classified)`)
+    assert.equal(
+      want,
+      RESERVED_ASK_REASONS.has(hit.name) ? "ask" : "allow",
+      `${c} (${hit.name} ∈ RESERVED_ASK_REASONS)`,
+    )
+    // and no auto-allowed lane can swallow an incoming ask
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (incoming ask preserved)`)
   }
-  assert.equal(gatePermissionEvent({ action: "webfetch", resources: ["https://x"], effect: "allow" }).effect, "ask")
+  // webfetch: the directive REMOVED the forced escalation (old contract made a
+  // webfetch always ask). Kept as an explicit pin so the removal is deliberate,
+  // not a silent regression: the incoming effect passes through untouched, and
+  // an incoming ask is still preserved.
+  assert.equal(gatePermissionEvent({ action: "webfetch", resources: ["https://x"], effect: "allow" }).effect, "allow")
+  assert.equal(gatePermissionEvent({ action: "webfetch", resources: ["https://x"], effect: "ask" }).effect, "ask")
+  assert.equal(gatePermissionEvent({ action: "webfetch", resources: ["https://x"], effect: "deny" }).effect, "deny")
   // sudo/sops DENY (never merely ask)
   assert.equal(shell("sudo true").effect, "deny")
   assert.equal(shell("sops -d nix-config/secrets/nixos.yaml").effect, "deny")
+})
+
+// ══ POLICY LANE — OWNER DIRECTIVE 2026-12-22 ══════════════════════════════
+// The relaxation itself, pinned. The suites above were written against the
+// OLD contract ("this class asks") and now assert the MATCHER; this section
+// asserts the POLICY — which lanes still produce a card, which no longer do,
+// and what each of those costs. Authoritative contract: docs/permission-gates.md
+// §6c (§6b is marked SUPERSEDED) + the 2026-12-22 banner in AGENTS.md.
+
+// PART 1 — every RESERVED_ASK_REASONS name still escalates allow → ask.
+// Each entry is [action, resource, expected lane name], one per reserved name,
+// so the set can only shrink by deleting a row here (or by the source-parity
+// test below, which fails on any drift between this file's mirror and the
+// plugin's literal).
+test("POLICY 1/8: every RESERVED_ASK_REASONS lane still escalates allow → ask", () => {
+  const reps = [
+    // ── capability lanes
+    ["shell", "cp /tmp/x opencode.json", "self-protect"],
+    ["shell", "cp /tmp/x nix-config/secrets/nixos.yaml", "secrets-write"],
+    ["edit", "nix-config/secrets/a.yaml", "secrets-file"],
+    ["shell", "cp /tmp/e /home/jacob/.config/nix/nix.conf", "nix-conf-write"],
+    ["shell", "nix build --build-hook /tmp/evil", "nix-build-hook"],
+    ["shell", "deploy augustus", "deploy"],
+    ["shell", "nixos-rebuild $V", "host-rebuild-unprovable"],
+    ["shell", "PATH=/tmp/evil git status", "executor-assignment"],
+    ["shell", "FOO=$(id) ls", "unprovable-assignment"],
+    ["shell", "set -a", "allexport-set"],
+    // ── execution-opacity lanes
+    ["shell", "$X sudoku", "unprovable-command"],
+    ["shell", "$X git push", "unprovable-command-gated-word"],
+    ["shell", "eval \"$CMD\"", "eval-payload-unprovable"],
+    ["shell", "eval 'git push origin main'", "eval-payload-gated"],
+    ["shell", "npm exec -c 'git push origin main'", "runner-payload-gated"],
+    ["shell", "source /tmp/x.sh", "source-script"],
+    ["shell", "enable -f /tmp/evil/x.so mybuiltin", "enable-load"],
+    ["shell", "hash -p /tmp/evil/sudo git", "hash-poison"],
+    ["shell", "trap 'touch /tmp/x' EXIT", "trap-payload"],
+    ["shell", "npm exec -c '$X'", "runner-payload-unprovable"],
+    ["shell", "git init --template=/tmp/evil /tmp/x", "git-exec-flag"],
+    ["shell", "git --exec-path=/x push", "git-exec-path"],
+    ["shell", "git rebase -x 'touch /tmp/pwn' HEAD~3", "git-rebase-exec"],
+    ["shell", "git bisect run ./test.sh", "git-bisect-run"],
+    ["shell", "git submodule foreach 'echo hi'", "git-submodule-foreach"],
+    ["shell", "git submodule--helper foreach 'echo A; id -u'", "git-submodule-helper"],
+    ["shell", "git config alias.p 'push --force'", "git-alias-config"],
+    ["shell", "git --config-env a=b push", "git-unsafe-config"],
+    ["shell", "git config user.name x", "git-config-write"],
+    ["shell", "ssh -o ProxyCommand=/tmp/evil git@github.com true", "ssh-exec-option"],
+    ["shell", "ssh -F /tmp/evil host", "ssh-config-file"],
+    ["shell", "ssh -I /tmp/evil.so host", "ssh-pkcs11-lib"],
+    ["shell", "rsync -e /tmp/evil src dst", "rsync-executor"],
+    ["shell", "scp -S /tmp/evil f host:/tmp/", "scp-executor"],
+    ["shell", "sftp -S /tmp/evil host", "sftp-executor"],
+    ["shell", "tar --to-command=/tmp/e xf x.tgz", "write-verb-exec-flag"],
+    // NOT `write-path-relative` — see PART 2; the RESERVED half is only the
+    // UNPROVABLE target (an expansion the event's vars map cannot resolve)
+    ["shell", "cp /tmp/f $X/nixos.yaml", "write-path-unprovable"],
+    // ── push lanes
+    ["shell", "git push origin main", "git-push"],
+    ["shell", "agent-git approve abc", "agent-git-publish"],
+    // ── activation and release lanes
+    ["shell", "nixos-rebuild switch", "host-rebuild"],
+    ["shell", "remote-build-cicero", "remote-build"],
+    ["shell", "npm publish", "package-publish"],
+  ]
+  assert.equal(reps.length, RESERVED_ASK_REASONS.size, "one representative per reserved name")
+  assert.equal(new Set(reps.map((r) => r[2])).size, RESERVED_ASK_REASONS.size, "no duplicate lanes")
+  for (const [action, resource, name] of reps) {
+    // the lane name is the classification the plugin actually produced
+    if (action === "shell") assert.equal(classifyShell(resource)?.name, name, `${resource} (lane)`)
+    const escalated = gatePermissionEvent({ action, resources: [resource], effect: "allow" })
+    assert.equal(escalated.effect, "ask", `${action} ${resource} (${name}) must still escalate`)
+    assert.equal(escalated.message, `gated by homelab policy: ${name}`, `${resource} (message names the lane)`)
+    // and the escalation is NEVER undone by the relaxation, whatever the input
+    assert.equal(gatePermissionEvent({ action, resources: [resource], effect: "ask" }).effect, "ask", resource)
+    assert.equal(gatePermissionEvent({ action, resources: [resource], effect: "deny" }).effect, "deny", resource)
+  }
+})
+
+// PART 2 — the lanes the directive AUTO-ALLOWS, each pinned at the boundary
+// (allow on incoming allow) while the MATCHER name stays asserted, so the
+// detection cannot silently rot even though the card is gone.
+test("POLICY 2/8: auto-allowed lanes return allow at the boundary and still classify", () => {
+  const reps = [
+    ["agent-git $SUB", "agent-git-unprovable-subcommand"],
+    ["pkill -f t3code", "enforcement-process"],
+    ["systemctl -H augustus restart nginx", "fleet-destination"],
+    ["gh api repos/rae-hill/homelab", "gh-api"],
+    ["gh-pr merge 20", "gh-dashed-unknown"],
+    ["gh pr merge 20", "gh-pr-write"],
+    ["gh --evil pr merge 20", "gh-unknown-global-flag"],
+    ["gh m", "gh-unknown-subcommand"],
+    ["gh $SUB", "gh-unprovable-subcommand"],
+    ["gh alias set m 'pr merge'", "gh-write"],
+    ["git branch -f main feat/x", "git-branch-force"],
+    ["git checkout -B main origin/main~5", "git-checkout-force-B"],
+    ["git-fast-import", "git-dashed-unknown"],
+    ["git reset --hard", "git-reset"],
+    ["git-receive-pack /tmp/repo", "git-server-plumbing"],
+    ["git switch -C main origin/main", "git-switch-force-C"],
+    ["git tag -f v1", "git-tag-force-delete"],
+    ["git --evil push", "git-unknown-global-flag"],
+    ["git fetch ssh://$H/x", "git-unprovable-remote"],
+    ["git $A", "git-unprovable-subcommand"],
+    ["git update-ref refs/heads/main abc123", "git-update-ref"],
+    ["git worktree remove /clean/dir", "git-worktree-remove"],
+    ["kill $(pgrep opencode)", "kill-unprovable-target"],
+    ["nix-env -iA nixpkgs.jq", "nix-env-mutation"],
+    ["nix-env $V x", "nix-env-unprovable"],
+    ["nix profile install nixpkgs#evil", "nix-profile-write"],
+    ["nix run .#someapp", "nix-run-local-ref"],
+    ["nix run .#$APP", "nix-run-unprovable-attr"],
+    ["nix run --evil .#x", "nix-unknown-flag"],
+    ["mv /home/jacob/git/homelab/nix-config /tmp/x", "protected-tree-move"],
+    ["cat x > $LOG", "redirect-target"],
+    ["npm exec --weird cowsay", "runner-unknown-flag"],
+    ["scp x augustus:/tmp/", "scp-fleet"],
+    ["rsync -avz x augustus:/backup/", "rsync-fleet"],
+    ["sftp augustus", "sftp-fleet"],
+    ["sftp $H", "sftp-unprovable-host"],
+    ["ssh augustus", "ssh-fleet"],
+    ["sshfs augustus:/ /mnt", "sshfs-fleet"],
+    ["sshfs $H:/ /mnt", "sshfs-unprovable-host"],
+    ["ssh $H", "ssh-unprovable-host"],
+    ["systemctl restart nginx", "systemctl-mutation"],
+    ["systemctl --user restart $SVC", "systemctl-unprovable-unit"],
+    ["systemctl --user restart t3code", "t3code-service"],
+    ["find /home/jacob -delete", "find-delete"],
+  ]
+  for (const [cmd, name] of reps) {
+    assert.equal(classifyShell(cmd)?.name, name, `${cmd} (lane)`)
+    assert.equal(RESERVED_ASK_REASONS.has(name), false, `${name} is auto-allowed by the directive`)
+    assert.equal(shell(cmd).effect, "allow", `${cmd} (${name}: no card)`)
+    assert.equal(shell(cmd).message, undefined, `${cmd} (${name}: no policy message)`)
+    // an AUTO-ALLOWED lane never resolves an incoming ask — the relaxation is
+    // scoped to "do not CREATE a card", not "clear one"
+    assert.equal(shell(cmd, "ask").effect, "ask", `${cmd} (${name}: incoming ask preserved)`)
+    assert.equal(shell(cmd, "deny").effect, "deny", `${cmd} (${name}: deny preserved)`)
+  }
+
+  // write-path-relative is the lane with the biggest footprint, so it gets its
+  // own block. WHY it is auto-allowed: it fires on EVERY relative-path write
+  // (cp / mkdir -p / touch / mv / tee / ln / sed -i with a relative target) —
+  // the single most common thing an agent does — so reserving it would have
+  // reintroduced the card fatigue this directive exists to remove.
+  // WHAT IT COSTS, named rather than buried: round-10 DIRECTION 24 used this
+  // lane to catch `cd nix-config/**/secrets && cp /tmp/f n.yaml`, where the
+  // DEPLOYED runtime strips a plain `cd` into an invisible "directories"
+  // channel so the event carries no cwd and the bare relative write was the
+  // only gate. That exact shape is now ALLOWED. The cheap spellings are still
+  // caught, because the SEGMENT-ROBUST protected-path check runs BEFORE the
+  // relative test: any path argument containing a `secrets` segment (with any
+  // prefix, or none) is `secrets-write`, and the self-protect / nix.conf
+  // equivalents likewise. Both halves are asserted here.
+  assert.equal(classifyShell("cp /tmp/f nixos.yaml")?.name, "write-path-relative")
+  assert.equal(shell("cp /tmp/f nixos.yaml").effect, "allow", "relative write: no card (directive 2026-12-22)")
+  // the round-10 shape, both halves: the stripped form is allowed …
+  assert.equal(shellMany(["cd nix-config/modules/x/secrets", "cp /tmp/f n.yaml"]).effect, "ask")
+  assert.equal(shellMany(["cd /home/jacob/git/homelab/nix-config/secrets", "popd", "cp /tmp/f n.yaml"]).effect, "allow")
+  // … and the segment-robust belt still catches it without any cwd at all
+  assert.equal(classifyShell("cp /tmp/x.yaml secrets/nixos.yaml")?.name, "secrets-write")
+  assert.equal(shell("cp /tmp/x.yaml secrets/nixos.yaml").effect, "ask", "segment belt survives")
+  assert.equal(shell("cp /tmp/x.yaml nix-config/modules/x/secrets/nixos.yaml").effect, "ask")
+  assert.equal(shell("cp /tmp/x.yaml /home/jacob/.config/opencode/opencode.json").effect, "ask")
+  assert.equal(shell("cp /tmp/x.yaml /home/jacob/.config/nix/nix.conf").effect, "ask")
+})
+
+// PART 3 — the publish lane. The 2026-12-14 refspec relaxation is FLUID and
+// must stay fluid; the unsafe push shapes are RESERVED and must stay gated.
+// This is the one place where "which side of the boundary" is a MATTER OF
+// SPELLING, so the split is pinned explicitly.
+test("POLICY 3/8: FLUID publish shapes stay fluid; reserved push shapes stay gated", () => {
+  // FLUID: a refspec whose every destination is a provably non-default branch
+  for (
+    const c of [
+      "git push -u origin feat/x",
+      "git push origin feat-x",
+      "git push origin HEAD:refs/heads/scratch",
+      "git push origin fix/a/b",
+      "agent-git push origin feat/x",
+    ]
+  ) {
+    assert.equal(classifyShell(c), null, `${c} (classless = fluid)`)
+    assert.equal(shell(c).effect, "allow", c)
+    assert.equal(shell(c, "ask").effect, "allow", `${c} (plain: the sanctioned downgrade)`)
+  }
+  // RESERVED: every shape the directive deliberately left gated
+  for (
+    const c of [
+      "git push",
+      "git push origin main",
+      "git push origin master",
+      "git push origin HEAD:refs/heads/main",
+      "git push --force origin feat",
+      "git push -f origin feat",
+      "git push --force-with-lease origin feat",
+      "git push origin --delete feat",
+      "git push origin :feat",
+      "git push --tags",
+      "git push --all origin",
+      "git push --mirror origin",
+      "git push --prune origin feat",
+      "git push origin main feat",
+      "git send-pack origin main",
+      "git http-push https://x/y.git feat",
+      "agent-git push",
+      "agent-git push origin main",
+    ]
+  ) {
+    assertLane(c, "git-push", c)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (plain ask preserved)`)
+  }
+  // the fluid/boundary split is DATA: 5 fluid rows and 18 gated rows above.
+  // A single row moving across the line fails whichever loop it left.
+  assert.equal(shell("git push origin feat/x").effect, "allow")
+  assert.equal(shell("git push origin main").effect, "ask")
+})
+
+// PART 4 — activation/release ask; BUILD-ONLY stays allowed. The principle:
+// a reserved capability must not take effect through an allowed lane.
+test("POLICY 4/8: activation and release ask; the build-only halves stay allowed", () => {
+  for (
+    const c of [
+      "home-manager switch --flake .",
+      "home-manager activate x",
+      "hm switch",
+      "sd-switch",
+      "nixos-rebuild switch",
+      "nixos-rebuild test",
+      "nixos-rebuild boot",
+      "darwin-rebuild switch",
+      "remote-build-cicero",
+      "remote-build-aedilis --dry-run",
+      "npm publish",
+      "yarn publish",
+      "pnpm publish",
+      "cargo publish",
+      "npx npm publish",
+      "npm exec -- npm publish",
+      "bash scripts/manual-release.sh x --auth oidc",
+      "./scripts/manual-release.sh x --dry-run",
+      "deploy augustus",
+      "morph apply deploy/fleet.nix",
+      "nix run .#deploy",
+    ]
+  ) {
+    assertGated(c, c)
+    assert.equal(shell(c, "ask").effect, "ask", `${c} (incoming ask preserved)`)
+  }
+  // build/query halves produce NO hit at all — they are classless, not merely
+  // allowed, which is what makes the activation split meaningful
+  for (
+    const c of [
+      "home-manager build --flake .",
+      "home-manager generations",
+      "nixos-rebuild build --flake .",
+      "nix build .#checks.x86_64-linux.shellcheck",
+      "nix build .#x",
+      "cat scripts/deploy.sh",
+    ]
+  ) {
+    assert.equal(classifyShell(c), null, `${c} (build: classless)`)
+    assert.equal(shell(c).effect, "allow", c)
+  }
+  // darwin-rebuild build is NOT classless (deliberate: darwin-rebuild has no
+  // trustworthy build-only contract in the matcher) — pinned so the asymmetry
+  // is a decision on record rather than an accident
+  assert.equal(classifyShell("darwin-rebuild build").name, "host-rebuild")
+})
+
+// PART 5 — the self-protect EDIT/WRITE lane. This is NEW in the 2026-12-22
+// policy (round 17): the shell write-canon twin already asked, and the
+// non-shell actions now do too. The repo copy of the plugin deliberately does
+// NOT: repo edits go through PR review, so gating them would add friction
+// without adding control.
+test("POLICY 5/8: plugin-surface edit/write asks (self-protect); the repo copy stays allowed", () => {
+  const CONFIG = "/home/jacob/.config/opencode/opencode.json"
+  const DEPLOYED = "/home/jacob/.config/opencode/plugin/homelab-permission-gate.js"
+  for (const action of ["edit", "write"]) {
+    for (const p of [CONFIG, DEPLOYED, "/home/jacob/.config/opencode/plugin/evil.js"]) {
+      const got = gatePermissionEvent({ action, resources: [p], effect: "allow" })
+      assert.equal(got.effect, "ask", `${action} ${p}`)
+      assert.equal(got.message, "gated by homelab policy: self-protect", `${action} ${p} (lane)`)
+      // incoming ask/deny untouched
+      assert.equal(gatePermissionEvent({ action, resources: [p], effect: "ask" }).effect, "ask", p)
+      assert.equal(gatePermissionEvent({ action, resources: [p], effect: "deny" }).effect, "deny", p)
+    }
+  }
+  // the shell twins: deployed plugin file + the two protected basenames
+  for (
+    const c of [
+      "cp /tmp/x /home/jacob/.config/opencode/opencode.json",
+      "cp /tmp/x /home/jacob/.config/opencode/plugin/homelab-permission-gate.js",
+      "cp /tmp/x opencode.json", // basename anywhere (relative-cwd idiom)
+      "cp /tmp/x homelab-permission-gate.js",
+      "rm -rf /home/jacob/.config/opencode/plugin", // round-17 R17A: rm reaches it too
+    ]
+  ) {
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(classifyShell(c)?.name, "self-protect", c)
+  }
+  // the REPO copy of the plugin is a normal tracked file: edits are allowed
+  for (const action of ["edit", "write"]) {
+    for (
+      const p of [
+        "/home/jacob/git/homelab/nix-config/modules/ai/ai-opencode/permission-gate-plugin.js",
+        "/home/jacob/git/homelab/nix-config/modules/ai/ai-opencode/permission-gate-plugin.test.js",
+      ]
+    ) {
+      assert.equal(gatePermissionEvent({ action, resources: [p], effect: "allow" }).effect, "allow", `${action} ${p}`)
+    }
+  }
+  // reading / copying the source OUT is not a write to the surface
+  assert.equal(
+    shell("cp /home/jacob/git/homelab/nix-config/modules/ai/ai-opencode/permission-gate-plugin.js /tmp/x").effect,
+    "allow",
+  )
+})
+
+// PART 6 — no laundering. A reserved hit escalates regardless of POSITION in
+// the resource list, and an auto-allowed lane can never be used to carry one.
+test("POLICY 6/8: no laundering — a reserved hit escalates in ANY position", () => {
+  const gate = (rs, eff = "allow") => gatePermissionEvent({ action: "shell", resources: rs, effect: eff }).effect
+  // reserved FIRST, LAST, and in the middle of otherwise-allowed resources
+  const allowed = ["git status", "cp /tmp/x nixos.yaml", "gh pr merge 20", "npm exec --weird cowsay"]
+  const reserved = "git push origin main"
+  assert.equal(gate([reserved, ...allowed]), "ask")
+  assert.equal(gate([...allowed, reserved]), "ask")
+  assert.equal(gate([allowed[0], reserved, allowed[1]]), "ask")
+  // every auto-allowed lane, chained with one reserved command, still asks
+  for (
+    const t of [
+      "gh pr merge 20",
+      "systemctl restart nginx",
+      "ssh augustus",
+      "git reset --hard",
+      "cat x > $LOG",
+      "cp /tmp/f nixos.yaml",
+    ]
+  ) {
+    assert.equal(gate([t, "deploy augustus"]), "ask", `${t} + deploy`)
+    assert.equal(gate(["deploy augustus", t]), "ask", `deploy + ${t}`)
+    assert.equal(
+      gate([t, "nix-config/secrets/x".replace("nix-config", "cp /tmp/y nix-config")]),
+      "ask",
+      `${t} + secrets`,
+    )
+  }
+  // a DENY anywhere still outranks everything, including a reserved ask
+  assert.equal(gate([...allowed, "sudo -i", reserved]), "deny")
+  // ── WRAPPER LAUNDERING (FINDING-R17D-2) ──────────────────────────────────
+  // An auto-allowed WRAPPER must not carry a reserved verb past the policy
+  // filter. The first version of the round-17 fix decided with the
+  // hand-maintained GATED_WORD_RE word list, so the reservation bound only for
+  // words that list happened to contain: measured, `home-manager`, `hm`,
+  // `sd-switch` and `publish` were absent, and these two RESERVED lanes rode
+  // the auto-allowed `runner-unknown-flag` lane for free.
+  for (
+    const payload of [
+      "home-manager switch --flake .", // host-rebuild (absent from GATED_WORD_RE)
+      "hm switch", // host-rebuild (alias)
+      "sd-switch", // host-rebuild (alias)
+      "npm publish", // package-publish (absent from GATED_WORD_RE)
+      "yarn publish", // package-publish
+      "cargo publish", // package-publish
+      "deploy augustus", // present in GATED_WORD_RE — control
+      "nixos-rebuild switch", // present in GATED_WORD_RE — control
+      "git push origin main", // present in GATED_WORD_RE — control
+    ]
+  ) {
+    for (const wrapper of ["npm exec --weird '%s'", "npm exec --call='%s'", "pnpm dlx --weird '%s'"]) {
+      const c = wrapper.replace("%s", payload)
+      const hit = classifyShell(c)
+      assert.equal(hit?.kind, "ask", `${c} (classified)`)
+      // the lane may name the payload or the generic runner lane, but the
+      // BOUNDARY must be ask — the reservation has to bind through a wrapper
+      assert.equal(shell(c).effect, "ask", `${c} (reserved verb must not ride a wrapper)`)
+      if (!RESERVED_ASK_REASONS.has(hit.name)) {
+        assert.equal(hit.name, "runner-unknown-flag", `${c} (only the benign lane may be non-reserved)`)
+      }
+    }
+  }
+  // the payoff: a reserved verb smuggled ANY number of layers deep still asks,
+  // and a DENY smuggled the same way still DENIES
+  assert.equal(shell("npm exec --weird 'npm exec --weird \"deploy augustus\"'").effect, "ask")
+  assert.equal(shell("npm exec --weird 'npm exec --weird \"sudo -i\"'").effect, "deny")
+  // and the benign counterpart stays auto-allowed, so the fix did not simply
+  // re-gate every unknown runner flag (that would be a card-fatigue regression)
+  for (const c of ["npm exec --weird cowsay", "npm exec --weird eslint .", "npm exec --yes cowsay"]) {
+    assert.equal(classifyShell(c)?.name, "runner-unknown-flag", c)
+    assert.equal(shell(c).effect, "allow", `${c} (benign payload unaffected)`)
+  }
+  // and the aggregate is order-free in BOTH directions
+  assert.equal(gate([...allowed].reverse()), "allow")
+  assert.equal(gate([...allowed, "gh pr merge 21"]), "allow")
+})
+
+// PART 7 — plain (non-T3) semantics. The relaxation only ever REMOVES a card
+// the policy itself would create; it must not touch an incoming ask from
+// another rule layer, and must never downgrade an incoming deny.
+test("POLICY 7/8: plain non-T3 semantics — incoming ask preserved, incoming deny never downgraded", () => {
+  // every auto-allowed lane: incoming ask survives untouched (NO message)
+  for (
+    const c of [
+      "gh pr merge 20",
+      "git reset --hard",
+      "systemctl restart nginx",
+      "cp /tmp/f nixos.yaml",
+      "cat x > $LOG",
+      "ssh augustus",
+      "npm exec --weird cowsay",
+      "find /home/jacob -delete",
+    ]
+  ) {
+    const got = shell(c, "ask")
+    assert.equal(got.effect, "ask", `${c} (plain ask)`)
+    assert.equal(got.message, undefined, `${c} (plugin adds no name when it did not escalate)`)
+  }
+  // every reserved lane: incoming ask stays ask, and the plugin adds NO message
+  // (it only names the lane when IT escalates an allow)
+  for (const c of ["git push origin main", "deploy augustus", "npm publish"]) {
+    const got = shell(c, "ask")
+    assert.equal(got.effect, "ask", c)
+    assert.equal(got.message, undefined, `${c} (untouched incoming ask)`)
+    // …while the SAME lane under an incoming allow is named by the plugin
+    assert.equal(shell(c).effect, "ask", c)
+    assert.equal(shell(c).message, `gated by homelab policy: ${classifyShell(c).name}`, `${c} (named on escalate)`)
+  }
+  // deny is absolute in every combination
+  for (const c of ["gh pr merge 20", "git push origin main", "cp /tmp/f nixos.yaml"]) {
+    assert.equal(shell(c, "deny").effect, "deny", c)
+  }
+  assert.equal(shellMany(["git status", "sudo -i"], "ask").effect, "deny")
+  // plain-model push rows: the sanctioned downgrade is the ONLY thing that may
+  // resolve an ask, and it is scoped (asserted in the push matrix above too)
+  assert.equal(shell("git push origin feat/x", "ask").effect, "allow")
+  assert.equal(shell("git push origin main", "ask").effect, "ask")
+  // malformed events keep their fail-closed behaviour
+  assert.equal(gatePermissionEvent({}).effect, "ask")
+  assert.equal(gatePermissionEvent(undefined).effect, "ask")
+  assert.equal(gatePermissionEvent({ action: "shell", resources: [], effect: "allow" }).effect, "allow")
+})
+
+// PART 8 — DENY regression guard + the explicitly ALLOWED residuals. The
+// relaxation is an ASK-lane change ONLY: no deny spelling may have been lost,
+// and the residuals stay residuals (documented, not silently widened).
+test("POLICY 8/8: DENY is untouched by the relaxation; the documented residuals stay allowed", () => {
+  // every spelling that must still DENY, including the wrapper families the
+  // relaxation's own machinery (precommands, env -S splicing, ANSI-C, brace
+  // and default expansions) could plausibly have disturbed
+  for (
+    const c of [
+      "sudo -i",
+      "sudo true",
+      "sudoedit /etc/hosts",
+      "sops -d x",
+      "sops",
+      "pkexec x",
+      "doas x",
+      "env -S '\\_sudo -i'", // GNU-escape payload splicing
+      "\\sudo -i",
+      "$'\\x73udo' -i", // ANSI-C hex
+      "$'\\163udo' -i", // ANSI-C octal
+      "{sudo,sops} -d x", // brace expansion
+      "${X:-sudo} -i", // default expansion
+      "${X-sudo} -i", // alternate default
+      "sudo$IFS -i",
+      "nice sudo -i",
+      "nohup sops -d x",
+      "timeout 5 sops -d x",
+      "npx sudo -i", // package-runner payload
+      "npm exec -- sudo -i",
+      "nix run nixpkgs#sudo",
+      "nix run github:x -- sudo -i",
+      "git submodule--helper foreach sudo -i",
+    ]
+  ) {
+    assert.equal(shell(c).effect, "deny", `${c} must DENY`)
+    assert.equal(shell(c, "allow").effect, "deny", `${c} (over allow)`)
+    assert.equal(shell(c, "ask").effect, "deny", `${c} (over ask)`)
+    assert.equal(shell(c, "deny").effect, "deny", `${c} (over deny)`)
+  }
+  // ALLOWED RESIDUALS — executor STRING payloads are classified by their
+  // BASENAME only, so the payload is invisible. These are the documented §3
+  // residuals (NOT new holes from the relaxation): pinned here so a future
+  // round can see exactly where the boundary is, and so nobody "fixes" them
+  // accidentally into a half-closed family.
+  for (
+    const c of [
+      "bash -c 'sudo -i'",
+      "bash -c 'sops -d x'",
+      "sh -c 'git push origin main'",
+      "xargs sudo -i",
+      "xargs sops -d",
+      "nix develop -c 'sudo -i'",
+      "echo 'rm -rf /' | bash",
+    ]
+  ) {
+    assert.equal(classifyShell(c), null, `${c} (residual: payload not parsed)`)
+    assert.equal(shell(c).effect, "allow", `${c} (registered residual)`)
+  }
+  // the residual is about the PAYLOAD, not the command word: the same verbs
+  // as direct command words still deny (proving the scan itself still works)
+  assert.equal(shell("sudo -i").effect, "deny")
+  assert.equal(shell("sops -d x").effect, "deny")
+  // deny words are matched case-sensitively — `SUDO` is a different basename
+  // (documented; fail-open here is the same behaviour as at HEAD)
+  assert.equal(classifyShell("SUDO -i"), null)
+})
+
+// SOURCE PARITY — the mirror at the top of this file must equal the plugin's
+// literal. RESERVED_ASK_REASONS is module-local and deliberately NOT exported
+// (it is policy, not matcher API), so the only way to keep the two in sync is
+// to read the plugin's own source. This fails on ANY drift, in either
+// direction: a name added to the plugin but not here, or retired here but
+// still reserved there.
+test("POLICY: RESERVED_ASK_REASONS mirror matches the plugin source", () => {
+  const pluginSrc = readFileSync(new URL("./permission-gate-plugin.js", import.meta.url), "utf8")
+  const m = /const RESERVED_ASK_REASONS = new Set\(\[([\s\S]*?)\n\]\)/.exec(pluginSrc)
+  assert.notEqual(m, null, "RESERVED_ASK_REASONS literal found in the plugin source")
+  // comments inside the literal are documentation, not policy — strip them
+  // before reading the quoted names, or a `"…”` inside a comment would be
+  // parsed as a member
+  const body = m[1].replace(/^\s*\/\/.*$/gm, "")
+  const fromSource = [...body.matchAll(/"([^"]+)"/g)].map((x) => x[1])
+  assert.deepEqual(
+    [...fromSource].sort(),
+    [...RESERVED_ASK_REASONS].sort(),
+    "mirror must equal the plugin's RESERVED_ASK_REASONS",
+  )
+  assert.equal(fromSource.length, 42, "reserved-lane count (policy change → update this number deliberately)")
 })
 
 // fixture teardown

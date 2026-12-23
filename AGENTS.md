@@ -273,7 +273,29 @@ wins), so under T3 the wildcard outvotes the entire list above, **including the 
 denies**. The config rules above govern PLAIN opencode sessions only. The mode-independent
 enforcement layer is the HM-deployed **`homelab-permission-gate` plugin**
 (`nix-config/modules/ai/ai-opencode/permission-gate.nix`): its `permission.evaluate` hook fires
-after ALL rule layers and escalates — **ASK**: `git push` EXCEPT a
+after ALL rule layers.
+
+**⚠ OWNER DIRECTIVE 2026-12-22 — the ask lane was NARROWED. Read everything below as
+CLASSIFICATION, not as what asks.** The hook now escalates ONLY the names in the exported
+`RESERVED_ASK_REASONS` set; every other classification is AUTO-ALLOWED at the boundary. The
+matcher itself is unchanged — it still classifies all ~74 lanes exactly as described — so the
+enumeration below remains an accurate map of _what the matcher notices_, but most of it no longer
+produces a card. For the current reserved list, the measurement evidence behind each entry, and
+the tradeoffs explicitly accepted, see **`docs/permission-gates.md` §6c**. Two of those tradeoffs
+are worth stating here because they contradict text further down: `write-path-relative` is now
+ALLOWED (reversing round-10 DIRECTION 24, because the lane fires on every relative-path write and
+reserving it would have defeated the directive), and unattended contexts — workers, delegates,
+scheduled tasks, where an escalated ask used to become a deny — now have every auto-allowed lane
+available to them. Still escalating: the capability lanes (`self-protect`, `secrets-write`/
+`secrets-file`, `nix-conf-write`, `nix-build-hook`, `deploy`, `host-rebuild`, `remote-build`,
+`package-publish`, `executor-assignment`), the execution-opacity lanes that could otherwise smuggle
+a reserved verb (`git-rebase-exec`, `git-bisect-run`, `git-submodule-foreach`, `ssh-exec-option`,
+`rsync-executor`, `write-verb-exec-flag`, `source-script`, `eval-payload-unprovable`,
+`unprovable-command`, …), and the unsafe push shapes (`git-push` bare/`main`/force/tags/
+`send-pack`/`http-push`, `agent-git-publish`). The DENY lane is unchanged. **Historical text
+follows.**
+
+Formerly — **ASK**: `git push` EXCEPT a
 refspec-scoped push to a provably non-default branch (owner directive 2026-12-14: explicit
 refspec whose every destination is a non-default branch → FLUID; bare `git push`, `HEAD`,
 `main`/`master` destinations, force/deletion/tags/`--all`/`--mirror`/`--prune`, unknown flags
