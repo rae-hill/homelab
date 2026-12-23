@@ -155,6 +155,19 @@
   - `gh pr merge --merge` is fully **headless** (API lane), enabling
     owner-absent merges per the owner's "y'all can merge automatically, no
     need to wait for me".
+  - **2026-12-23 corollary — the same logic applies to LOCAL rebases.** GitHub's
+    rebase-and-merge was ruled out because a rewrite cannot be re-signed; a
+    developer's `git rebase` is the same rewrite a few inches to the left, so
+    the old "rebase active branches onto current `origin/main`" rule produced
+    the exact commit class this decision rejects. Measured: unsigned replay
+    drops `U`→`N`; with signing enabled the replay is re-signed under whatever
+    key is configured; with this repo's config (nano key unusable from an
+    agent shell) the rebase aborts mid-flight leaving a detached HEAD. The
+    ruleset also never required a current base —
+    `strict_required_status_checks_policy: false` (API re-read 2026-12-23).
+    Incident: PRs #54–#58 all merged with zero rebases, #54, #55 and #58 on a
+    measurably moved base, every commit `verified: true`. Rule + preference
+    order now in AGENTS.md → Shared-repo git safety, currency bullet.
 - **Decision B — ruleset hardened (owner, 2026-12-11).** Live `protec main`
   inventory: `required_signatures` ON + `pull_request` {
   `allowed_merge_methods: ["merge"]`, `required_approving_review_count: 1`,

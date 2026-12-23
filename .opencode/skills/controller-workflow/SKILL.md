@@ -134,23 +134,47 @@ description: Operating as a Controller agent — the top-level T3-level thread t
    merge-commit body (`--body`; specimens: #13, #14). **Never squash** —
    destroys the per-commit `Agent-*` trailers (repo-level squash is disabled
    server-side); **never force-push.** If GitHub rejects the merge as
-   stale/conflicted, rebase the branch locally onto fresh `origin/main`,
-   re-run step 2, and get the owner's explicit OK before any
-   `--force-with-lease` on that PR branch (a PR branch nobody else has
-   checked out — `main` is never force-pushed, see bans). Record the
-   force-push in the report.
+   stale/conflicted, **do not rebase** — a rebase rewrites every replayed
+   commit and a rewritten commit is unsigned unless re-signed, which is
+   exactly what `required_signatures` rejects (`docs/`: AGENTS.md →
+   Shared-repo git safety, currency bullet, measured 2026-12-23). In
+   preference order: (a) `git merge origin/main` into the branch and commit
+   the merge **signed** — `git merge --no-commit --no-ff origin/main` then
+   `agent-git commit --no-edit` (verified: two parents, original SHAs and
+   signatures intact, merge commit signed; GitHub checks it too, so it MUST
+   be signed); (b) accept the stale base when there is no file overlap and
+   `mergeStateStatus` is `MERGEABLE` — the merge-commit method lands the
+   original signed commits and GitHub signs the merge commit itself, which is
+   what carried PRs #54–#58 on 2026-12-23 (not a single rebase). Rebasing
+   and force-pushing is the last resort and needs the owner's explicit OK
+   (`--force-with-lease` on that PR branch only — a PR branch nobody else has
+   checked out — `main` is never force-pushed, see bans). Record a
+   force-push in the report. There is no re-sign lane in
+   `scripts/agent-git.sh` (verified 2026-12-23), so a rebase means re-signing
+   by hand first.
 7. **Sync local `main`** from the PRIMARY checkout: `git fetch origin` +
    `git merge --ff-only origin/main` (keep every other worktree's base
    current, below).
 8. **Report plainly:** PR URL, merged SHA range, what it contained (which
    workers'/threads' work), validation status, and anything the owner waived.
 
-**Before every push:** every active worktree must be current with
-`origin/main`. A worktree sitting on a stale base is the divergence window —
-rebase active Controller/worker branches onto the current `origin/main` (or
-park/drop finished ones) so what lands is history every worktree already
-shares. Keep your own worktree rebased as `origin/main` moves, and land or
-park finished work promptly.
+**Before every push:** a stale base is a divergence risk to MANAGE, not a
+rebase queue — and since 2026-12-23 **it is not a rebase trigger at all**.
+It used to say: "rebase active Controller/worker branches onto the current
+`origin/main` … keep your own worktree rebased as `origin/main` moves." That
+contradicted the merge-commit rule above (a rebase rewrites commits, a
+rewritten commit is unsigned unless re-signed, and `required_signatures`
+rejects exactly those), and the ruleset does not even ask for it —
+`strict_required_status_checks_policy` is `false` on `protec main`, so
+GitHub never requires a branch to be up to date. Branch from current
+`origin/main` at the start; if the branch must absorb new `main`, **merge
+`origin/main` into it and sign the merge commit** (`git merge --no-commit
+--no-ff origin/main` → `agent-git commit --no-edit`); otherwise accept the
+stale base once `MERGEABLE` is confirmed with no file overlap. Full
+preference order, measurements and the #54–#58 incident: AGENTS.md →
+Shared-repo git safety, currency bullet. Keep worktrees short-lived and land
+or park finished work promptly — that, not rebasing, is what keeps the
+divergence window small.
 
 ## GitHub auth
 

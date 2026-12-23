@@ -194,7 +194,10 @@ authorized_keys-style syntax, github/ssh_data#70.)
 
 ## 6. Land + activate the nix config (supervisor)
 
-1. Land this branch onto local `main` (AGENTS.md rebase + ff-only flow).
+1. Land this branch onto local `main` through the PR flow (AGENTS.md →
+   Shared-repo git safety, currency bullet: branch from current
+   `origin/main`, never rebase a published branch — the merge-commit method
+   lands it with signatures intact).
 2. On the workstation, rebuild host `nixos` (carries the HM config for
    jacob) per the usual deploy flow, e.g.
    `nixos-rebuild switch --flake .#nixos` (or `home-manager switch` for a

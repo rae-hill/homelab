@@ -599,11 +599,78 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
   the `required_signatures` ruleset), while a merge commit lands PR commits untouched — SHAs,
   SSH signatures and `Agent-*` trailers intact. Never squash (destroys the trailers; disabled
   server-side), never force-push.
-- **Every active worktree must be current with `origin/main` before a push.** A worktree sitting
-  on a stale base is the divergence window. Before publishing, rebase active Controller/worker
-  branches onto the current `origin/main` (finished work landed via PR or dropped), so the
-  history being published is history every worktree already shares. Agents: keep your worktree
-  rebased as `origin/main` moves, and land or park finished work promptly.
+- **Branch currency: never rebase a published branch to chase `origin/main` — merge instead.**
+  _Changed 2026-12-23. It used to say: "Before publishing, rebase active Controller/worker
+  branches onto the current `origin/main` … keep your worktree rebased as `origin/main` moves."_
+  That instruction contradicted the merge-commit rule directly above it: `git rebase` rewrites
+  every replayed commit, a rewritten commit carries no signature unless it is **re-signed**, and
+  `required_signatures` demands a verified signature on every commit a PR introduces. Following
+  the old text literally therefore produced exactly the commit class the ruleset rejects.
+  - **Measured 2026-12-23** (scratch clones under `/tmp/opencode`, SSH signing, `%G?` before →
+    after): with `commit.gpgsign=false`, a rebased commit drops `U` (good signature) → `N`
+    (unsigned). With `commit.gpgsign=true` and a working signer, rebase **re-signs** the replay
+    (new SHA, signature valid — and silently under whichever key is configured, so a different
+    key re-signs it under a different identity). With this repo's actual config
+    (`commit.gpgsign=true`, nano signing key unusable from an agent shell) the rebase **aborts
+    mid-flight**: `Couldn't sign message: invalid format?`, exit 1, `HEAD` detached,
+    "Could not apply …" — strictly worse than silent loss, because it leaves a broken worktree.
+  - **Ground truth from the live ruleset** (`gh api repos/rae-hill/homelab/rulesets/28405778`,
+    2026-12-23): `required_signatures` ON; `pull_request` ON with
+    `allowed_merge_methods: ["merge"]`, `required_approving_review_count: 1`,
+    `require_last_push_approval: true`; `required_status_checks` ON with
+    **`strict_required_status_checks_policy: false`** — i.e. GitHub does **not** require a branch
+    to be up to date with `main` before merging. There is no server-side reason to rebase, and a
+    signature reason not to.
+  - **The incident that forced this (2026-12-23):** five PRs (#54–#58) merged with **no rebase**
+    at all. Three of them (#54, #55, #58) rested on a base that had measurably moved before the
+    merge — for #58 that meant a stale base through two intervening merges; #56 and #57 were cut
+    at the then-current tip. All five landed cleanly from `MERGEABLE`, and every commit carries
+    GitHub's `verified: true`, because the merge-commit method lands the original signed commits
+    untouched. The ad-hoc resolution worked five times; this bullet records it as policy instead
+    of leaving it as folklore for the next agent to rediscover.
+  - **Sanctioned alternatives, in preference order:**
+    1. **Branch from current `origin/main` at the start** — the default. `git fetch`, then
+       `git switch -c <branch> origin/main`; no rebase is ever needed. Best for work that fits
+       in one sitting. `main` advancing during the work is **not by itself** a reason to act —
+       see 3.
+    2. **`git merge origin/main` INTO the branch** when it must genuinely absorb new `main` (a
+       real conflict, or a dependency on something just landed). Preserves the original commits
+       and their signatures and adds a merge commit **that must itself be signed** — GitHub
+       checks every commit the PR introduces, including a locally created merge commit. The
+       agent-git lane can sign it: `git merge --no-commit --no-ff origin/main` then
+       `agent-git commit --no-edit` (verified 2026-12-23: two parents, original commit SHA
+       unchanged, one signature block, `%G?`=`U`). Costs one merge commit and a second-parent
+       history; rewrites nothing.
+    3. **Accept the stale base** when there is no file overlap and GitHub reports the PR
+       `MERGEABLE` — the merge-commit method lands the original signed commits and GitHub
+       creates and signs the merge commit itself (committer `GitHub <noreply@github.com>`,
+       `verified: true` on every one of the #54–#58 merges, API-read 2026-12-23). This is what
+       worked five times on 2026-12-23. Costs: review against a
+       slightly older `main`, and required checks ran on a tree that is not the exact post-merge
+       tree (`strict_required_status_checks_policy: false` is what permits this). Do **not** use
+       it when the diff overlaps files another in-flight PR touches — overlap is what turns a
+       stale base into a real conflict; confirm with
+       `gh pr view <n> --json mergeable,mergeStateStatus` plus the file lists.
+       _Server-side variant:_ the repo has `allow_update_branch: true`, and GitHub's
+       "Update branch" (`PUT /pulls/<n>/update-branch`, exposed as the `update_pull_request_branch`
+       MCP tool, `docs/github-mcp.md`) **merges** the base into the PR branch — it does not rebase,
+       so the original commits survive. Headless (API lane, no YubiKey touch). **Unverified
+       2026-12-23:** whether GitHub signs the merge commit it creates this way, and therefore
+       whether it satisfies `required_signatures`. Check the PR's commit list for Verified badges
+       before relying on it; option 2 is the verified-by-measurement path.
+    4. **Rebase and re-sign** — only when a rewritten series is genuinely required. There is
+       **no lane for it** (`scripts/agent-git.sh` has no rebase or re-sign verb, verified
+       2026-12-23), so it means rebasing with a working signer and force-pushing the PR branch,
+       which this file already gates behind the owner's explicit OK (`--force-with-lease`, a PR
+       branch nobody else has checked out). A last resort, never a routine step.
+  - **Scope and what still stands.** The prohibition is about **published** branches: rebasing
+    commits that were never pushed or reviewed is fine — in this repo they are re-signed on
+    replay by `commit.gpgsign=true` (if the signer is unusable the rebase aborts instead of
+    silently producing unsigned commits, per the measurement above).
+    A stale base is still a divergence risk to _manage_ — land or park finished work promptly
+    and keep worktrees short-lived; "don't rebase" is not a licence to park work for days.
+    Never force-push `main`; never squash. Those rules are unchanged and are not weakened by
+    this one.
 - **Never move a branch that another worktree has checked out.** No `--update-head-ok`, no
   `git branch -f main`, no `git update-ref refs/heads/main` from a linked worktree. To
   unshallow, use plain `git fetch --unshallow` (it touches only remote-tracking refs).
