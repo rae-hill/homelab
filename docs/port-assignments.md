@@ -81,10 +81,11 @@ Last updated: 2026-12-04
 | ----- | --------------------- | -------- | --------------- | --------------------------------------------- |
 | 22    | OpenSSH               | TCP      | tailscale0 only | SSH access                                    |
 | 80    | Caddy (ACME HTTP-01)  | TCP      | tailscale0 only | step-ca challenge for opencode/t3/alloy certs |
-| 443   | Caddy (HTTPS)         | TCP      | tailscale0 only | opencode + t3 mTLS vhosts (firewall gen.)     |
+| 443   | Caddy (HTTPS)         | TCP      | tailscale0 only | opencode + t3 + nixos-metrics mTLS (fw gen.)  |
 | 3773  | T3 Code server        | TCP      | 127.0.0.1       | `t3 serve` user service (behind Caddy)        |
 | 5252  | Tailscale metrics     | TCP      | tailscale0 only | Prometheus scrape target                      |
 | 5353  | Avahi (mDNS)          | UDP      | 0.0.0.0         | AirPlay/UxPlay discovery                      |
+| 9100  | Node Exporter         | TCP      | 127.0.0.1       | Host metrics (behind mTLS Caddy vhost)        |
 | 10200 | Wyoming Piper (TTS)   | TCP      | 0.0.0.0         | Text-to-speech for Home Assistant             |
 | 10300 | Wyoming Whisper (STT) | TCP      | 0.0.0.0         | Speech-to-text for Home Assistant             |
 | 11434 | Ollama                | TCP      | 0.0.0.0         | LLM inference (openFirewall)                  |

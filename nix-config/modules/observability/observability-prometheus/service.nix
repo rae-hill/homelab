@@ -185,6 +185,33 @@ in
             metrics_path = "/metrics";
           }
           {
+            # The workstation. Same mTLS shape as cicero-node/aedilis-node: the
+            # nixos-metrics vhost is client-cert gated against the step-ca root
+            # and shares Caddy's managed server cert, so only the CA needs naming
+            # here — `server_name` pins the name Caddy serves.
+            job_name = "nixos-node";
+            scheme = "https";
+            tls_config = {
+              ca_file = toString c.ca.rootCert;
+              cert_file = "${
+                config.security.acme.certs."${c.services.prometheus-client.domain}".directory
+              }/fullchain.pem";
+              key_file = "${
+                config.security.acme.certs."${c.services.prometheus-client.domain}".directory
+              }/key.pem";
+              server_name = c.services.nixos-metrics.domain;
+            };
+            static_configs = [
+              {
+                targets = [ "${c.services.nixos-metrics.domain}:443" ];
+                labels = {
+                  instance = "nixos";
+                };
+              }
+            ];
+            metrics_path = "/metrics";
+          }
+          {
             job_name = "aedilis-dns";
             scheme = "https";
             # Short-lived bearer token minted by the technitium-metrics-token oneshot.
@@ -279,6 +306,13 @@ in
           user = "prometheus_exporter";
         };
       };
+
+      # augustus is itself a fleet member, so it publishes ITS repo revision
+      # through the same node_exporter textfile collector every other host uses
+      # (the module asserts the exporter above is enabled). Sibling of
+      # `services.prometheus`, not a child — the exporter lives under
+      # services.prometheus.exporters, but this module owns its own option root.
+      services.configuration-revision-metric.enable = true;
 
       # PostgreSQL monitoring user (read-only via pg_monitor)
       users.users.prometheus_exporter = {
