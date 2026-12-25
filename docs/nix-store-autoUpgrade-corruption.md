@@ -1,7 +1,7 @@
 # Nix store corruption from `system.autoUpgrade` (2026-12-23/24)
 
-Status: **writer removed** (PR #53), **legacy damage remains**, deploys unblocked by
-re-ingestion. Root-owned cleanup still outstanding.
+Status: **writer removed** (PR #53), **legacy damage partly cleaned** (2026-12-24 run deleted 8
+dead paths; 98 remain, held alive by gc roots), deploys unblocked by re-ingestion.
 
 ## Symptom
 
@@ -48,7 +48,7 @@ against it changed content simultaneously, and all of them became invalid at onc
 Measured 2026-12-24 via `find /nix/store -maxdepth 2 -name flake.lock -newermt 2000-01-01`:
 
 - **106 corrupt `flake.lock` files**, all under `*-source` paths, spread over **4 poisoned inodes**
-  — 96 paths on inode `2252950`, 8 on `40662122`, 1 each on `49206469` and `51388767`. (An earlier
+  — 96 paths on inode `2252950`, 8 on `49206469`, 1 each on `40662122` and `51388767`. (An earlier
   count of 99 used a different criterion; the store moves between measurements.)
 - Every inode's link count is exactly **paths + 1** — `links=97` for 96 paths, `links=9` for 8,
   `links=2` for 1. The extra link is the `/nix/store/.links/<hash>` dedup entry.
@@ -62,6 +62,9 @@ Measured 2026-12-24 via `find /nix/store -maxdepth 2 -name flake.lock -newermt 2
 - The modification was a single node: nixpkgs `64ac961a07ffd23b52f06ae9f6e6fc84dad7906e` →
   `d2459b10f99a84d4807eb2be29a0bb2ff2330323`, i.e. the value `--update-input` resolved to.
 - The corrupt file carried `size=10907` and `mtime=2026-12-23 04:00:15` — the job's scheduled time.
+- The four poisoned `.links` entries carry mtimes at **04:00 on four different days** —
+  `2025-04-23 04:00:24`, `2026-10-30 04:00:12`, `2026-11-30 04:00:07` and `2026-12-23 04:00:15` —
+  so the job corrupted the store on four separate occasions over about eight months, not once.
 - Every other file in the affected paths kept nix's normalized `1970-01-01 00:00:01` epoch; only
   `flake.lock` carried a real mtime. **That is the tell**: a file written after ingestion keeps a
   real mtime, ingested files do not.
@@ -82,38 +85,59 @@ The `.links` entry keyed by the legitimate hash no longer exists, so dedup canno
 corrupt content. **Consequence: any new commit produces a clean source path**, which is how deploys
 were unblocked without root access or store surgery.
 
-## What is NOT fixed
+## What remains (state after the 2026-12-24 cleanup run)
 
-The 106 legacy paths still hold their corrupt inodes. Nothing **live** references them — the
-deployed toplevels were checked and show zero overlap with the corrupt set, all referencing the
-committed nixpkgs — but they are **not inert**, and my first read of this was wrong:
+A cleanup script ran on 2026-12-24 via `systemd-run`:
 
-- They will fail `nix copy` if anything ever needs to ship them again, which is exactly how the
-  blocked deploy above presented.
-- More seriously, each poisoned inode is still registered in `/nix/store/.links` **under its
-  original hash while holding different content**. Nix hardlinks to `.links/<hash>` on ingestion
-  _without re-reading the target_, so any future ingestion of a file whose content matches one of
-  those four original hashes would **silently receive the corrupt content**. The practical trigger
-  is checking out or bisecting an older commit whose `flake.lock` is one of those four versions:
-  the build would evaluate against a lock it never asked for. Current `main` is unaffected (its
-  legitimate lock hash has no `.links` entry, so ingestion creates a fresh one).
+| item                             | count                                 |
+| -------------------------------- | ------------------------------------- |
+| corrupt `flake.lock` files found | 106                                   |
+| deleted (dead)                   | 8                                     |
+| alive, left alone                | 98                                    |
+| poisoned `.links` entries        | 4 — survived the first run, see below |
 
-Owner-only cleanup (root required; agents are denied it):
+The 98 remaining paths are **alive**: held by gc roots, mostly the flake registrations of the
+worktrees under `~/.local/share/opencode/worktree/*` (79 at the time) and
+`/nix/var/nix/gcroots/auto/*`. Nothing live in a deployed toplevel references them (checked: zero
+overlap with the shipped closures), so they are harmless — but they will fail `nix copy` if
+anything ever needs to ship them again, and they become deletable as the worktrees are cleaned up.
+Re-running the script then collects them.
+
+### Why the four `.links` entries survived — the store is mounted read-only
+
+NixOS mounts `/nix/store` **read-only** by default (`boot.readOnlyNixStore`, applied in
+`stage-2-init.sh`), and only the `nix-daemon` holds a writable view, in its own mount namespace.
+The script's direct `find -delete` on `.links` hit **EROFS** even as root. It looked successful
+because `find -print -delete` prints _before_ attempting the delete and the error had been
+redirected to `2>/dev/null`. Remove the entries through the daemon's namespace instead:
 
 ```sh
-sudo nix-store --verify --check-contents 2>&1 | tee /tmp/store-verify.txt
-grep -c 'was modified' /tmp/store-verify.txt          # scale
+sudo nsenter -t "$(pgrep -xo nix-daemon)" -m -- rm -f \
+  /nix/store/.links/<each poisoned name>
 ```
 
-A `-source` path has no upstream to re-fetch from, so `--repair` cannot restore it. Deletion is the
-simple fix and needs `--ignore-liveness` for any still-referenced path; the four poisoned `.links`
-entries must go with them, or the hazard above survives the deletion.
+The script now detects the read-only store, deletes via that namespace, and verifies by re-running
+the inode search rather than trusting the print.
 
-Do not hand-write a "corrected" `flake.lock` into a shared inode. Within one inode group every
-lock **was byte-identical** — that is why they deduped — so the original content is recoverable in
-principle by finding the commit whose `flake.lock` hashes to that group's `.links` name; but the
-four groups hold four different originals, and a single write would fix one group and corrupt the
-others. Deletion avoids needing to know which is which.
+### The re-ingestion hazard, corrected
+
+Nix hardlinks to `.links/<hash>` on ingestion _without re-reading the target_, so a poisoned entry
+would hand corrupt content to any future file that hashes to its name. What is **not** supported is
+the trigger named in the first version of this document — checking out or bisecting an older commit
+whose `flake.lock` is one of those four versions. Only 31 commits in this repo have ever touched
+`flake.lock`, all 31 were hashed, and **none** matches any of the four poisoned entry names. Those
+names therefore correspond to a lock state that never reached a commit on `main` — most likely a
+transient `--update-input` output or a branch outside `main`'s history. The mechanism is proven
+(all four entries: name ≠ content); that trigger is not, and should not be repeated as fact.
+
+### Still not fixed
+
+- The 98 alive paths — dead weight until their gc roots go away.
+- The four poisoned `.links` entries, until the `nsenter` command above is run.
+- No `--repair`: a `-source` path has no upstream to re-fetch from. Do not hand-write a
+  "corrected" `flake.lock` into a shared inode — the four inode groups hold four different
+  originals, and one write fixes one group while corrupting the others. (And because none of the
+  names matches a commit, the original content is not necessarily recoverable from git at all.)
 
 ## Diagnosis traps recorded so the next person does not repeat them
 
@@ -143,6 +167,15 @@ others. Deletion avoids needing to know which is which.
 8. **A timestamp earlier than the tree containing it is impossible — so it was linked, not
    written.** The corrupt lock's mtime predated the commit whose source path held it by 13 hours.
    That contradiction, not the hash mismatch, is what revealed hardlink sharing.
+9. **`/nix/store` is mounted read-only on NixOS; only `nix-daemon` has a writable view.** So a
+   direct `rm`/`find -delete` fails with EROFS even as root, while `nix-store --delete` works (it
+   goes through the daemon). `findmnt -T /nix/store` shows `ro` on the host and `nix-daemon`'s
+   `/proc/<pid>/mountinfo` shows `rw` in its own namespace. To delete store files directly, use
+   `nsenter -t "$(pgrep -xo nix-daemon)" -m -- rm -f …`.
+10. **`find -print -delete` prints before deleting, and `2>/dev/null` hides the failure.** The
+    first cleanup run reported "deleted:" for all four `.links` entries while none were actually
+    removed. Verify the post-condition with a second lookup; never trust a print. And do not
+    redirect stderr away on a destructive step.
 
 ## Related
 
