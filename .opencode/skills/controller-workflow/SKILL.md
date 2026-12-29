@@ -107,10 +107,20 @@ description: Operating as a Controller agent — the top-level T3-level thread t
    The plain opencode ask-prompt alone is overridden under T3 full-access —
    the plugin hook is what actually emits the card). The Controller may
    solicit it; **workers may not**.
-5. **`gh pr create`**, then **delegate a PR review** per the
-   `reviewing-pull-requests` skill to a stronger model (e.g.
-   `openrouter/qwen/qwen4-max`); address the findings (extra commits on the
-   same branch — the reviewer's verdict + numbered findings are the contract).
+5. **`gh pr create`**, then wait for the repo's **PR-Agent** workflow
+   (`.github/workflows/pr-agent.yml`). It runs automatically after CI completes,
+   posts its review, and — when its gated auto-approval conditions pass
+   (`no_concerns_found`: CI green, head current with base, human authors, no
+   sensitive paths/risky shapes, changed lines under the cap) — approves the
+   reviewed commit as `github-actions[bot]`. The Controller MUST NOT approve its
+   own PRs: **`agent-git approve` is disabled** and the coding agent must not
+   self-approve. Address any PR-Agent findings (extra commits on the same branch
+   trigger a fresh review; a push invalidates the prior approval). If PR-Agent
+   cannot auto-approve (e.g. sensitive paths such as `.github/workflows/**` or
+   `.pr_agent.toml`, CI failure, diff over the cap), ask the owner to review and
+   approve. A delegated stronger-model review per `reviewing-pull-requests` may
+   still be used for extra scrutiny, but it does not replace PR-Agent or the
+   ruleset's approval.
 6. **Merge with `gh pr merge --merge`** — the **merge-commit method is the
    standard** (owner decision 2026-12-11, `docs/triage/README.md` item 10):
    GitHub's rebase-and-merge regenerates commits server-side and CANNOT
@@ -127,11 +137,9 @@ description: Operating as a Controller agent — the top-level T3-level thread t
    `docs/permission-gates.md`) remains
    the Controller's approval gate; the live `protec main` ruleset
    (required_signatures + 1 approval + last-push approval, merge-only) is
-   the server-side gate. **Interim bypass pattern:** until the reviewer-bot
-   approval lane lands, the required approval is unsatisfiable for
-   Controller-opened PRs (author = owner account cannot self-approve) →
-   merge with `--admin` and quote the delegated reviewer's verdict in the
-   merge-commit body (`--body`; specimens: #13, #14). **Never squash** —
+   the server-side gate. The required approval comes from **PR-Agent's gated
+   auto-approval** (or the owner) — never from the Controller's own
+   reviewer-bot lane (`agent-git approve` is disabled). **Never squash** —
    destroys the per-commit `Agent-*` trailers (repo-level squash is disabled
    server-side); **never force-push.** If GitHub rejects the merge as
    stale/conflicted, **do not rebase** — a rebase rewrites every replayed

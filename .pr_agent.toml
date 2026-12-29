@@ -1,0 +1,35 @@
+# PR-Agent repository settings. Host-only settings (enable_auto_approval,
+# max_changed_lines, sensitive_paths, ...) cannot be set here and live in
+# .github/workflows/pr-agent.yml instead.
+
+[pr_reviewer]
+# We have no external ticket tracker wired up; skip the ticket-compliance section.
+require_ticket_analysis_review = false
+# Keep the security review on — this is the main second-eye purpose.
+require_security_review = true
+require_tests_review = true
+
+extra_instructions = """
+This is rae-hill/homelab: a NixOS + TypeScript monorepo. Review against the
+conventions in AGENTS.md and treat security regressions as the highest-priority
+category. Specifically check for:
+- Plaintext secrets or credentials added to diffs; sops/age secret handling;
+  anything that exposes secret values in logs, argv or the store.
+- Permission-gate changes (nix-config/modules/ai/ai-opencode/permission-gate-plugin.js
+  and docs/permission-gates.md): a change that widens an allow lane, drops a DENY
+  word, or weakens a reserved ASK reason is a blocker.
+- Workflow / deploy / host-rebuild changes (.github/workflows/**, scripts/deploy.sh,
+  nix-config/modules/deploy/**, identity/step-ca, kanidm) — call these out explicitly
+  even when they look benign.
+- Shell scripts and Nix string interpolation: quoting/injection, unquoted expansions,
+  missing timeout on long-running commands, destructive commands without guards.
+- Nix correctness: options that do not exist, host configs that will fail eval,
+  service ordering/dependencies, catalog/DNS/firewall/Caddy generator wiring, ports
+  registered in service-registry.nix and docs/port-assignments.md.
+- Backup coverage (restic paths) and observability (failure-notifs attachment) for
+  new services.
+- Tests/validation: whether the PR shows evidence of typecheck/lint/test/shellcheck
+  or nix eval for the touched hosts; flag missing coverage on behaviour changes.
+Only report findings you are confident are real and actionable. Avoid style nits
+already handled by formatters.
+"""

@@ -1,21 +1,15 @@
 #!/usr/bin/env bash
-# agent-git — headless git commit/push/approve lanes for AGENTS ONLY
-# (rae-hill/homelab). TWO-BOT separation of duties (owner amendment,
-# 2026-12-11): the WRITE lane and the REVIEW lane are different GitHub
-# identities with different credentials in different 1Password vaults behind
-# different service accounts — the author of a PR can never be its approver.
+# agent-git — headless git commit/push lanes for AGENTS ONLY (rae-hill/homelab).
 #
 #   agent-git commit [args...]   git commit --no-verify with the WRITE bot's
 #                                identity + SSH signing (all args pass through)
 #   agent-git push [args...]     git push over the WRITE bot's 1Password SSH key
-#   agent-git approve <pr> [--body <text>]
-#                                gh pr review --approve as the REVIEWER bot
-#                                (rae-hill-bot-reviewer), using its
-#                                1Password-held CLASSIC PAT (public_repo scope
-#                                ONLY; intended approval-only — the personal-
-#                                repo write-role reality, the compensating
-#                                controls, and why NOT fine-grained: §3.4b)
-#   agent-git doctor             diagnostics for BOTH lanes (pass/fail output)
+#   agent-git approve <pr>       DISABLED (owner decision 2026-12-29): PR
+#                                approvals come from PR-Agent's gated auto-
+#                                approval (.github/workflows/pr-agent.yml) or
+#                                the owner. The code-creating agent must not
+#                                approve its own PRs.
+#   agent-git doctor             diagnostics (pass/fail output)
 #
 # Purpose: agents can publish when the owner is NOT home to touch her YubiKey
 # nano (docs/nano-yubikey-ssh-enrollment.md). These are ADDITIVE lanes — the
@@ -105,7 +99,7 @@ REVIEW_OP_VAULT="${AGENT_GIT_REVIEW_OP_VAULT:-homelab-agent-reviewers}"
 REVIEW_OP_ITEM_PAT="${AGENT_GIT_REVIEW_OP_ITEM_PAT:-homelab-agent-reviewer-pat}"
 
 # Repository the approve lane acts on (gh --repo target).
-REPO="${AGENT_GIT_REPO:-rae-hill/homelab}"
+
 
 # SA token files — the sops-nix-deployed secret locations wired in
 # nix-config/modules/ai/ai-opencode/agent-git.nix (HM default secrets dir,
@@ -193,12 +187,10 @@ subcommands:
                              repo/user config)
   push [git-push-args]       git push over the WRITE bot's 1Password SSH key
                              (temporary ssh-agent; ask-gated in the harness)
-  approve <pr-number> [--body <text>]
-                             approve a PR as the REVIEWER bot
-                             rae-hill-bot-reviewer via `gh pr review
-                             --approve`, using its 1Password-held
-                             approval-only classic PAT (separate vault +
-                             SA; ask-gated in the harness)
+  approve <pr-number> [...]    DISABLED — PR approvals come from PR-Agent's
+                             gated auto-approval (.github/workflows/pr-agent.yml)
+                             or the owner; the code-creating agent must not
+                             approve its own PRs
   doctor                     diagnostics for BOTH lanes (token files, op CLI,
                              SA auth, agent round-trip, github.com SSH lane
                              identity; review-lane PAT + gh identity —
@@ -215,7 +207,6 @@ env overrides:
   AGENT_GIT_REVIEW_OP_VAULT  review-lane vault  (default: homelab-agent-reviewers)
   AGENT_GIT_REVIEW_OP_ITEM_PAT
                              review-lane PAT item (default: homelab-agent-reviewer-pat)
-  AGENT_GIT_REPO             approve-lane repo  (default: rae-hill/homelab)
 
 Runbook + threat model: docs/agent-git-1password.md
 EOF
@@ -407,84 +398,9 @@ cmd_push() {
 }
 
 cmd_approve() {
-  local pr="" body="Approved via delegated review (agent-git approve lane)."
-  while (( $# > 0 )); do
-    case "$1" in
-      --body)
-        (( $# >= 2 )) || die "approve: --body requires a value"
-        body="$2"
-        shift 2
-        ;;
-      --body=*)
-        body="${1#--body=}"
-        shift
-        ;;
-      -*)
-        die "approve: unknown option: $1 (usage: agent-git approve <pr-number> [--body <text>])"
-        ;;
-      *)
-        if [[ -z "$pr" ]]; then
-          pr="$1"
-          shift
-        else
-          die "approve: unexpected extra argument: $1 (usage: agent-git approve <pr-number> [--body <text>])"
-        fi
-        ;;
-    esac
-  done
-  if [[ -z "$pr" ]]; then
-    usage >&2
-    die "approve requires a PR number"
-  fi
-  [[ "$pr" =~ ^[0-9]+$ ]] || die "approve: PR number must be a positive integer, got: $pr"
-
-  # The review lane is gh-over-HTTPS as the REVIEWER bot: no SSH agent, no
-  # keypair, and — by design — a DIFFERENT SA token, vault and identity from
-  # the write lane (separation of duties: author never approves its own PR).
-  have_cmds op jq gh || die "approve lane unavailable (see $RUNBOOK §6)."
-  if [[ ! -r "$REVIEW_TOKEN_FILE" || ! -s "$REVIEW_TOKEN_FILE" ]]; then
-    die "reviewer SA token file missing/empty: $REVIEW_TOKEN_FILE
-agent-git: OWNER SETUP PENDING — the review lane's sops secret
-agent-git: (op_reviewer_sa_token) is not deployed yet. Provision per
-agent-git: $RUNBOOK §3.4b + §3.5, then HM-switch (§3.7). One-off override:
-agent-git: OP_REVIEWER_SA_TOKEN_FILE=<file>."
-  fi
-
-  # Fetch the reviewer PAT (memory only). Distinguish "owner hasn't created
-  # the item yet" (pending setup, §3.4b) from hard failures (SA auth/network).
-  ERR_FILE="$(mktemp "${TMPDIR:-/tmp}/agent-git-err.XXXXXX")"
-  local pat rc=0
-  pat="$(fetch_reviewer_pat 2> "$ERR_FILE")" || rc=$?
-  if (( rc != 0 )); then
-    if grep -q "isn't an item" "$ERR_FILE"; then
-      die "PAT item not found — OWNER SETUP STEP PENDING: 1Password item
-agent-git: '$REVIEW_OP_ITEM_PAT' does not exist in vault '$REVIEW_OP_VAULT'.
-agent-git: Create the reviewer bot's classic PAT (public_repo scope) and
-agent-git: store it there per $RUNBOOK §3.4b."
-    fi
-    echo "agent-git: fetching the reviewer PAT from 1Password failed (vault=$REVIEW_OP_VAULT item=$REVIEW_OP_ITEM_PAT):" >&2
-    sed 's/^/agent-git:   /' "$ERR_FILE" >&2
-    die "likely causes: reviewer SA token revoked/expired (its own SA —
-agent-git: homelab-agent-reviewer-sa), vault/item renamed, network (see $RUNBOOK §6)."
-  fi
-  if [[ -z "$pat" ]]; then
-    die "PAT field on item '$REVIEW_OP_ITEM_PAT' is empty."
-  fi
-
-  echo "agent-git: approving PR #$pr on $REPO as $REVIEW_BOT_USER (approval-only reviewer PAT)" >&2
-  # The PAT reaches the gh child's environment ONLY (prefix assignment — never
-  # argv, never disk, never this shell's exported env).
-  if ! GH_TOKEN="$pat" gh pr review "$pr" --repo "$REPO" --approve --body "$body"; then
-    pat=""
-    die "gh pr review failed — check: PAT not expired/revoked (401), classic
-agent-git: PAT has public_repo scope on $REPO (403 'Resource not accessible'),
-agent-git: PR #$pr exists, the reviewer bot is a collaborator on $REPO
-agent-git: (role is write by necessity on personal repos — §3.4b), and the
-agent-git: PAT is the REVIEWER bot's — GitHub forbids
-agent-git: approving a PR authored by the same account. See $RUNBOOK §6."
-  fi
-  pat=""
-  echo "agent-git: PR #$pr approved as $REVIEW_BOT_USER" >&2
+  die "approve is DISABLED. PR approvals now come from PR-Agent's gated
+auto-approval (.github/workflows/pr-agent.yml) or the owner. The
+code-creating agent must not approve its own PRs; do not route around this."
 }
 
 cmd_doctor() {
