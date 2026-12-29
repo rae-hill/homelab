@@ -4164,6 +4164,13 @@ export function classifyCommand(n, vars, depth, cwd) {
       return sawPr ? null : { kind: "ask", name: "agent-git-publish" }
     }
     if (sub === "push") return classifyPushArgs(n.tokens.slice(2))
+    // `agent-git pr create` is the bot-authenticated equivalent of `gh pr
+    // create` (PR opened as rae-hill-bot); classify it as the same gh-pr-write
+    // lane so it is not an unclassified auto-allow. (gh-pr-write is not a
+    // reserved reason under the narrowed gate, so it stays auto-allowed like
+    // gh pr create; expansions/odd shapes still get classified by the same
+    // lane name.)
+    if (sub === "pr") return { kind: "ask", name: "gh-pr-write" }
     return null
   }
 

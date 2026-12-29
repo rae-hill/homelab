@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
-# agent-git — headless git commit/push lanes for AGENTS ONLY (rae-hill/homelab).
+# agent-git — headless git commit/push/pr lanes for AGENTS ONLY (rae-hill/homelab).
 #
-#   agent-git commit [args...]   git commit --no-verify with the WRITE bot's
-#                                identity + SSH signing (all args pass through)
+#   agent-git commit [args...]   git commit --no-verify; AUTHOR = the owner
+#                                identity (rae-hill <violet@rae-hill.dev>, so
+#                                contributions land on her contribution graph),
+#                                COMMITTER + SSH SIGNER = the WRITE bot
+#                                rae-hill-bot (GitHub verifies the signature
+#                                against the committer identity + bot key).
 #   agent-git push [args...]     git push over the WRITE bot's 1Password SSH key
+#   agent-git pr create [args...] create the PR as the WRITE bot rae-hill-bot
+#                                via its classic PAT (GH_TOKEN) — the PR author
+#                                is the bot, not the owner account.
 #   agent-git approve <pr>       DISABLED (owner decision 2026-12-29): PR
 #                                approvals come from PR-Agent's gated auto-
 #                                approval (.github/workflows/pr-agent.yml) or
@@ -35,13 +42,17 @@
 #   TWO SEPARATE VAULTS/SAs ARE A DELIBERATE REQUIREMENT: one SA reaching both
 #   credentials would collapse the separation (runbook §1).
 #
-# Commits are AUTHORED + SIGNED by the write bot; the husky prepare-commit-msg
+# Commits are AUTHORED by the owner identity (rae-hill, violet@rae-hill.dev)
+# and COMMITTED + SIGNED by the write bot (rae-hill-bot), so the contribution
+# graph credits the owner while GitHub's required-signature check verifies
+# against the bot's registered key. The husky prepare-commit-msg
 # Agent-Tool/Agent-Session/Agent-Host trailers plus a caller-supplied
-# Agent-Model trailer keep recording the real agent identity. Approvals post
-# as the reviewer bot — attribution-honest: the approving identity IS the
-# delegated reviewer, structurally a different account from the author.
+# Agent-Model trailer keep recording the real agent identity. PRs are created
+# by the write bot via `agent-git pr create` (GH_TOKEN = the bot's classic PAT
+# from the HM sops secret github_pat_author) so the PR author is the bot, not
+# the owner account.
 #
-# The push AND approve lanes stay ask-gated in the harness
+# The push lane stays ask-gated in the harness
 # (nix-config/modules/ai/ai-opencode/permissions.nix allowlists ONLY
 # `agent-git commit`); nothing here bypasses that — this script just does the
 # work it is told to do.
@@ -60,6 +71,22 @@ set -euo pipefail
 # ─────────────────────────────────────────────────────────────────────────────
 BOT_USER="${AGENT_GIT_BOT_USER:-rae-hill-bot}"
 BOT_EMAIL="${AGENT_GIT_BOT_EMAIL:-violet-bot@rae-hill.dev}"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# COMMIT AUTHOR = owner identity (contributions/attribution); COMMITTER + SIGNER
+# remains the write bot above. GitHub attributes commits to the ACCOUNT whose
+# verified email is the AUTHOR email, while signature verification checks the
+# COMMITTER email/key identity. Env overrides for testing.
+# ─────────────────────────────────────────────────────────────────────────────
+AUTHOR_NAME="${AGENT_GIT_AUTHOR_NAME:-Violet-Ræ}"
+AUTHOR_EMAIL="${AGENT_GIT_AUTHOR_EMAIL:-violet@rae-hill.dev}"
+
+# PR-creation credential: the write bot's classic PAT (public_repo scope
+# only), declared in nix-config/modules/ai/ai-opencode/mcp.nix (sops secret
+# github_pat_author; provisioned per docs/github-mcp.md §4) and deployed by
+# home-manager at ~/.config/sops-nix/secrets/github_pat_author (0400 jacob).
+# Used only as GH_TOKEN on the gh child process.
+AUTHOR_PAT_FILE="${AGENT_GIT_AUTHOR_PAT_FILE:-$HOME/.config/sops-nix/secrets/github_pat_author}"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # WRITE-LANE 1PASSWORD NAMES — ALL CONFIRMED (owner, 2026-12-11): vault
@@ -181,12 +208,21 @@ usage() {
 usage: agent-git <subcommand> [args...]
 
 subcommands:
-  commit [git-commit-args]   git commit --no-verify, authored + SSH-signed by
-                             the WRITE bot rae-hill-bot (identity via
-                             per-invocation `git -c`, never mutating
-                             repo/user config)
+  commit [git-commit-args]   git commit --no-verify; AUTHOR = the owner
+                             identity rae-hill <violet@rae-hill.dev> (so
+                             contributions land on her graph), COMMITTER +
+                             SSH SIGNER = the WRITE bot rae-hill-bot
+                             (GIT_AUTHOR_* + per-invocation `git -c`, never
+                             mutating repo/user config)
   push [git-push-args]       git push over the WRITE bot's 1Password SSH key
                              (temporary ssh-agent; ask-gated in the harness)
+  pr create [gh-pr-create-args...]
+                             create the PR as the WRITE bot rae-hill-bot
+                             (GH_TOKEN from the HM sops secret github_pat_author)
+                             so the PR author is the bot, not the owner account.
+                             Requires the branch to be already pushed and
+                             up to date on origin (use `agent-git push` first);
+                             pr create never pushes — the push gate stays on push.
   approve <pr-number> [...]    DISABLED — PR approvals come from PR-Agent's
                              gated auto-approval (.github/workflows/pr-agent.yml)
                              or the owner; the code-creating agent must not
@@ -201,6 +237,9 @@ env overrides:
   OP_REVIEWER_SA_TOKEN_FILE  review-lane SA token file (default: sops-nix path)
   AGENT_GIT_BOT_USER         write bot username (default: rae-hill-bot)
   AGENT_GIT_BOT_EMAIL        write bot email    (default: violet-bot@rae-hill.dev)
+  AGENT_GIT_AUTHOR_NAME      commit author name  (default: Violet-Ræ)
+  AGENT_GIT_AUTHOR_EMAIL     commit author email (default: violet@rae-hill.dev)
+  AGENT_GIT_AUTHOR_PAT_FILE  bot PR-creator PAT  (default: ~/.config/sops-nix/secrets/github_pat_author)
   AGENT_GIT_OP_VAULT         write-lane vault   (default: homelab-agents)
   AGENT_GIT_OP_ITEM          write-lane SSH item (default: homelab-agent-ssh-github-key)
   AGENT_GIT_REVIEW_BOT_USER  reviewer bot username (default: rae-hill-bot-reviewer)
@@ -371,13 +410,18 @@ cmd_commit() {
 
   local fingerprint
   fingerprint="$(ssh-keygen -lf "$PUBKEY_FILE" | awk '{print $2}')"
-  echo "agent-git: committing as $BOT_USER <$BOT_EMAIL> (SSH signing key $fingerprint)" >&2
+  echo "agent-git: committing author=$AUTHOR_NAME <$AUTHOR_EMAIL>, committer/signer=$BOT_USER <$BOT_EMAIL> (SSH signing key $fingerprint)" >&2
 
-  # Per-invocation identity via `git -c` ONLY — never mutate repo/user config
-  # (the owner's nano signing setup must survive untouched). --no-verify is the
-  # house agent-commit rule (AGENTS.md "Commits"); the prepare-commit-msg hook
-  # still runs under it and appends the Agent-* trailers.
-  git \
+  # Per-invocation identity via `git -c` + GIT_AUTHOR_* ONLY — never mutate
+  # repo/user config (the owner's nano signing setup must survive untouched).
+  # GIT_AUTHOR_* sets the AUTHOR to the owner identity (contributions graph);
+  # the COMMITTER stays the write bot, whose registered SSH key signs the
+  # commit (GitHub checks signature verification against the committer).
+  # --no-verify is the house agent-commit rule (AGENTS.md "Commits"); the
+  # prepare-commit-msg hook still runs under it and appends the Agent-* trailers.
+  GIT_AUTHOR_NAME="$AUTHOR_NAME" \
+    GIT_AUTHOR_EMAIL="$AUTHOR_EMAIL" \
+    git \
     -c "user.name=$BOT_USER" \
     -c "user.email=$BOT_EMAIL" \
     -c "gpg.format=ssh" \
@@ -395,6 +439,53 @@ cmd_push() {
 
   # GIT_SSH_COMMAND (exported by lane_up) carries the isolation options.
   git push "$@"
+}
+
+cmd_pr() {
+  local action="${1:-}"
+  [[ "$action" == "create" ]] ||
+    die "usage: agent-git pr create [gh-pr-create-args...] (only 'create' is supported)"
+  shift
+  # Require the branch to be already pushed to origin and up to date so
+  # `gh pr create` never pushes: pushing is the ask-gated `agent-git push` /
+  # `agent-git-publish` lane. (gh pr create would otherwise push using the
+  # lane SSH transport below, bypassing the push gate.)
+  local branch upstream
+  branch="$(git rev-parse --abbrev-ref HEAD)" || die "pr create: not a git worktree"
+  [[ "$branch" != "HEAD" ]] || die "pr create: detached HEAD — check out the branch to open a PR for"
+  upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" ||
+    die "pr create: branch '$branch' has no upstream. Push it first:
+agent-git:   agent-git push -u origin $branch"
+  case "$upstream" in
+    origin/*) ;;
+    *)
+      die "pr create: branch '$branch' tracks '$upstream', not origin. Push to origin first:
+agent-git:   agent-git push -u origin $branch"
+      ;;
+  esac
+  [[ "$(git rev-parse HEAD)" == "$(git rev-parse '@{u}')" ]] ||
+    die "pr create: local '$branch' is not up to date with '$upstream' — push first:
+agent-git:   agent-git push"
+  # lane_or_die validates the write-lane credential and exports
+  # GIT_SSH_COMMAND for the bot's temporary SSH agent (belt-and-braces: the
+  # checks above mean gh should never need to push).
+  lane_or_die
+  have_cmds gh || die "pr lane unavailable: gh CLI not found"
+  if [[ ! -r "$AUTHOR_PAT_FILE" || ! -s "$AUTHOR_PAT_FILE" ]]; then
+    die "author PAT file missing/empty: $AUTHOR_PAT_FILE
+agent-git: expected the home-manager sops secret github_pat_author (classic
+agent-git: PAT owned by $BOT_USER, public_repo scope), declared in
+agent-git: nix-config/modules/ai/ai-opencode/mcp.nix and provisioned per
+agent-git: docs/github-mcp.md §4. Runbook: docs/agent-git-1password.md."
+  fi
+  local tok rc=0
+  tok="$(< "$AUTHOR_PAT_FILE")"
+  echo "agent-git: creating PR as $BOT_USER (bot classic PAT from $AUTHOR_PAT_FILE)" >&2
+  # The PAT reaches the gh child's env ONLY (prefix assignment — never argv,
+  # never disk, never this shell's exported env).
+  GH_TOKEN="$tok" gh pr "$action" "$@" || rc=$?
+  tok=""
+  return "$rc"
 }
 
 cmd_approve() {
@@ -550,6 +641,7 @@ main() {
   case "$sub" in
     commit) cmd_commit "$@" ;;
     push) cmd_push "$@" ;;
+    pr) cmd_pr "$@" ;;
     approve) cmd_approve "$@" ;;
     doctor) cmd_doctor "$@" ;;
     -h | --help | help) usage ;;
