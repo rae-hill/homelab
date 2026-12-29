@@ -78,16 +78,62 @@
           [ -n "$EXIT_STATUS" ] || EXIT_STATUS="unknown"
           [ -n "$INVOCATION_ID" ] || INVOCATION_ID="unknown"
 
+          # Restart classification: nixos-rebuild restarts units with a stop→start
+          # cycle; the stop often exits non-zero (143/137/130), so systemd records
+          # result=exit-code and fires OnFailure even though the unit is restarted
+          # seconds later. Wait the grace period, then check the unit's live state:
+          # active/activating/reloading/deactivating means "restarting, not failed"
+          # → send a RESTARTING notification (restart emoji + title prefix + state
+          # detail) instead of a failure alert. Only a unit still failed/inactive
+          # after the grace window sends the failure alert.
+          UNIT="$SERVICE_NAME"
+          case "$UNIT" in
+            *.*) ;;
+            *) UNIT="$UNIT.service" ;;
+          esac
+          ACTIVE_STATE="unknown"
+          SUB_STATE="unknown"
+          NOTIFY_KIND="failure"
+          RESTART_GRACE_SECONDS=${toString cfg.restartGraceSeconds}
+          if [ "$RESTART_GRACE_SECONDS" -gt 0 ]; then
+            sleep "$RESTART_GRACE_SECONDS"
+            ACTIVE_STATE="$("${pkgs.systemd}/bin/systemctl" show -p ActiveState --value "$UNIT" 2>/dev/null || true)"
+            SUB_STATE="$("${pkgs.systemd}/bin/systemctl" show -p SubState --value "$UNIT" 2>/dev/null || true)"
+            [ -n "$ACTIVE_STATE" ] || ACTIVE_STATE="unknown"
+            [ -n "$SUB_STATE" ] || SUB_STATE="unknown"
+            case "$ACTIVE_STATE" in
+              active|activating|reloading|deactivating)
+                NOTIFY_KIND="restart"
+                echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE after ''${RESTART_GRACE_SECONDS}s grace — restarting/restarted (not failed); sending restarting notification"
+                ;;
+              *)
+                echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE after ''${RESTART_GRACE_SECONDS}s grace — sending failure notification"
+                ;;
+            esac
+          fi
+
           USER_KEY="$(cat "$PUSHOVER_USER_KEY_FILE")"
           API_TOKEN="$(cat "$PUSHOVER_TOKEN_FILE")"
 
-          TITLE="${cfg.emoji} ${cfg.titlePrefix}: $SERVICE_NAME"
-          MESSAGE="Unit: $SERVICE_NAME
+          if [ "$NOTIFY_KIND" = "restart" ]; then
+            TITLE="${cfg.restartEmoji} ${cfg.restartTitlePrefix}: $SERVICE_NAME"
+            MESSAGE="Unit: $SERVICE_NAME
           Host: ${config.networking.hostName}
+          Status: RESTARTING (not failed) — state $ACTIVE_STATE/$SUB_STATE after the grace window
           Result: $SERVICE_RESULT
           Exit code: $EXIT_CODE
           Exit status: $EXIT_STATUS
           Invocation: $INVOCATION_ID"
+          else
+            TITLE="${cfg.emoji} ${cfg.titlePrefix}: $SERVICE_NAME"
+            MESSAGE="Unit: $SERVICE_NAME
+          Host: ${config.networking.hostName}
+          Status: FAILED — state $ACTIVE_STATE/$SUB_STATE
+          Result: $SERVICE_RESULT
+          Exit code: $EXIT_CODE
+          Exit status: $EXIT_STATUS
+          Invocation: $INVOCATION_ID"
+          fi
 
           # --fail-with-body surfaces Pushover's JSON error (e.g. bad token) in logs
           # and makes the unit fail (paging-on-failure is intentional here).
@@ -101,7 +147,7 @@
             https://api.pushover.net/1/messages.json
 
           echo ""
-          echo "failure-notifs: pushover notification sent for $SERVICE_NAME (result=$SERVICE_RESULT, exit=$EXIT_CODE/$EXIT_STATUS)"
+          echo "failure-notifs: pushover notification sent for $SERVICE_NAME (kind=$NOTIFY_KIND, result=$SERVICE_RESULT, exit=$EXIT_CODE/$EXIT_STATUS)"
         '';
       };
 
@@ -161,6 +207,33 @@
           default = "🚨";
         };
 
+        restartEmoji = lib.mkOption {
+          type = lib.types.str;
+          default = "🔄";
+          description = "Emoji prepended to the notification title when the unit is restarting rather than failed.";
+        };
+
+        restartTitlePrefix = lib.mkOption {
+          type = lib.types.str;
+          default = "systemd restarting";
+          description = "Title prefix for notifications about units that are restarting rather than failed.";
+        };
+
+        restartGraceSeconds = lib.mkOption {
+          type = lib.types.ints.unsigned;
+          default = 20;
+          description = ''
+            Seconds the notification handler waits before sending a Pushover
+            message. After the wait it checks the failed unit's current
+            ActiveState; if the unit is active, activating, reloading, or
+            deactivating (i.e. it was restarted — e.g. by a deploy's stop→start
+            cycle — rather than staying failed) the handler sends a
+            "restarting" notification (restartEmoji + restartTitlePrefix +
+            state detail) instead of a failure alert. 0 disables the wait and
+            the state check (every notification is a failure alert).
+          '';
+        };
+
         attachServices = lib.mkOption {
           type = lib.types.listOf lib.types.str;
           description = "systemd units to attach OnFailure=failure-notifs@%N.service to.";
@@ -208,6 +281,9 @@
             serviceConfig = {
               Type = "oneshot";
               User = "root";
+              # Covers restartGraceSeconds (default 20s) + the curl retry budget
+              # (4 × 20s max-time + retry delays) without hitting the default 90s.
+              TimeoutStartSec = "3min";
               # ExecStart is the SecretSpec wrapper: it resolves the Pushover
               # credentials (scope failure-notifs-<host>, as_path → 0400
               # child-lifetime temp files) and its glue exports
