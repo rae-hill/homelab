@@ -28,6 +28,15 @@
 > `approve` fails with a clear pending message and `doctor` reports the
 > review lane as pending (not failure).
 
+> **2026-12-29 identity update:** `agent-git commit` now sets the commit **author**
+> to the owner (`Violet-Ræ <violet@rae-hill.dev>`) so contributions land on her
+> contribution graph; the **committer + SSH signer** stays `rae-hill-bot`.
+> PRs are created as **`rae-hill-bot`** via `agent-git pr create` using the
+> bot's classic `public_repo` PAT from the home-manager sops secret
+> `github_pat_author` (declared in `nix-config/modules/ai/ai-opencode/mcp.nix`,
+> provisioned per `docs/github-mcp.md` §4). `agent-git approve` is disabled;
+> approvals come from PR-Agent (`.github/workflows/pr-agent.yml`) or the owner.
+
 ## 1. Purpose + threat model
 
 Agents working this repo commit over the owner's YubiKey 5C Nano lane

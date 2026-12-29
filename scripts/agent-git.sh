@@ -82,8 +82,10 @@ AUTHOR_NAME="${AGENT_GIT_AUTHOR_NAME:-Violet-Ræ}"
 AUTHOR_EMAIL="${AGENT_GIT_AUTHOR_EMAIL:-violet@rae-hill.dev}"
 
 # PR-creation credential: the write bot's classic PAT (public_repo scope
-# only), deployed by home-manager from the sops secret github_pat_author
-# (0400 jacob). Used only as GH_TOKEN on the gh child process.
+# only), declared in nix-config/modules/ai/ai-opencode/mcp.nix (sops secret
+# github_pat_author; provisioned per docs/github-mcp.md §4) and deployed by
+# home-manager at ~/.config/sops-nix/secrets/github_pat_author (0400 jacob).
+# Used only as GH_TOKEN on the gh child process.
 AUTHOR_PAT_FILE="${AGENT_GIT_AUTHOR_PAT_FILE:-$HOME/.config/sops-nix/secrets/github_pat_author}"
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -439,11 +441,17 @@ cmd_pr() {
   [[ "$action" == "create" ]] ||
     die "usage: agent-git pr create [gh-pr-create-args...] (only 'create' is supported)"
   shift
+  # lane_or_die validates the write-lane credential and exports
+  # GIT_SSH_COMMAND for the bot's temporary SSH agent — so if gh pr create
+  # needs to push the branch it cannot fall back to the owner's identity.
+  lane_or_die
   have_cmds gh || die "pr lane unavailable: gh CLI not found"
   if [[ ! -r "$AUTHOR_PAT_FILE" || ! -s "$AUTHOR_PAT_FILE" ]]; then
     die "author PAT file missing/empty: $AUTHOR_PAT_FILE
 agent-git: expected the home-manager sops secret github_pat_author (classic
-agent-git: PAT owned by $BOT_USER, public_repo scope). See docs/github-mcp.md §4."
+agent-git: PAT owned by $BOT_USER, public_repo scope), declared in
+agent-git: nix-config/modules/ai/ai-opencode/mcp.nix and provisioned per
+agent-git: docs/github-mcp.md §4. Runbook: docs/agent-git-1password.md."
   fi
   local tok rc=0
   tok="$(< "$AUTHOR_PAT_FILE")"
