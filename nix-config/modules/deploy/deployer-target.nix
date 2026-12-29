@@ -21,9 +21,23 @@
       deployer-sudoers
     ];
 
-    # Tailnet SSH for the CI identity. The tailscaled-set oneshot re-applies
-    # the flag on every activation (nixpkgs 26.11 tailscale.nix extraSetFlags),
-    # so activation cannot silently drop the CI ingress.
+    # Tailnet SSH for the CI identity. The tailscaled-set oneshot (wantedBy
+    # tailscaled.service) runs at boot and whenever tailscaled starts, setting
+    # --ssh in tailscaled's state; it is inactive otherwise, so switch does not
+    # revisit it.
     services.tailscale.extraSetFlags = [ "--ssh" ];
+
+    # NEVER restart tailscaled during switch-to-configuration: the CI deploy
+    # session IS Tailscale SSH, so a tailscaled restart kills the very command
+    # running the activation. nixpkgs sets stopIfChanged=false (restart rather
+    # than stop+start), which still drops the session whenever the tailscale
+    # package/unit changes — hit live on the 26.05→26.11 rollout (aedilis:
+    # tailscale 1.104.5→1.106.3, switch-to-configuration interrupted
+    # mid-switch). This is a standing deploy-path property, not a one-off:
+    # any future tailscale bump would otherwise break the rollout the same way.
+    # Tradeoff: after a tailscale package/unit change the new binary takes
+    # effect at the next reboot or manual `systemctl restart tailscaled`
+    # (deploying-hosts skill); the running daemon stays healthy meanwhile.
+    systemd.services.tailscaled.restartIfChanged = false;
   };
 }
