@@ -301,8 +301,7 @@ refspec whose every destination is a non-default branch → FLUID; bare `git pus
 `main`/`master` destinations, force/deletion/tags/`--all`/`--mirror`/`--prune`, unknown flags
 stay ASK; the plumbing spellings `send-pack`/`http-push` stay ASK unconditionally), `agent-git push` (same refspec rule), every
 non-zero-bypass `gh pr merge` shape (bare/`--admin`/`--squash`/`--rebase`/`--auto` — only
-`--merge` with no bypass flag is FLUID, directive 2026-12-14b; `agent-git approve` is FLUID
-likewise), `git reset` (ANY form — another agent's git
+`--merge` with no bypass flag is FLUID, directive 2026-12-14b), `git reset` (ANY form — another agent's git
 process), `git branch -f/-D`, `git checkout -B` / `git switch -C`, `git update-ref` /
 `symbolic-ref`, `git worktree remove`, git config injection (`-c` is ALLOWLIST-gated: only
 user.name/user.email/commit.gpgsign/gpg.format pass — `alias.*`, include.path, core.fsmonitor,
@@ -529,17 +528,23 @@ git commit --no-verify -m "..."
   message itself. The Controller verifies trailers when reviewing worker branches/PRs before
   merge and surfaces missing metadata. Never remove, edit around, or bypass the hook.
 - **Headless agent git lane (when the owner is away).** `scripts/agent-git.sh` (devshell
-  `agent-git <commit|push|approve|doctor>`) commits + pushes over a _second_ SSH lane as the
+  `agent-git <commit|push|doctor>`) commits + pushes over a _second_ SSH lane as the
   dedicated GitHub **machine user `rae-hill-bot`**, signing with a 1Password-held ed25519 key
-  streamed into a throwaway ssh-agent (SA token in sops; the private key never touches disk);
-  `approve <pr>` posts formal PR approvals as a SEPARATE reviewer bot (`rae-hill-bot-reviewer`,
-  approval-only PAT in its own vault + SA — author/approver separation of duties). The owner's
-  nano lane is untouched and git transport stays SSH. `agent-git commit` is allowlisted;
-  **`agent-git approve <pr>` is FLUID by owner directive 2026-12-14b** (narrow shape: one
-  numeric PR + optional `--body`); **`agent-git push` follows the same refspec rule as
-  `git push`** (explicit non-default branch → fluid; bare/unprovable/default-branch → ask-gated
-  `agent-git-publish`). Bot-authored commits carry the
-  real actor in the `Agent-*` trailers (§7). Runbook + threat model: `docs/agent-git-1password.md`.
+  streamed into a throwaway ssh-agent (SA token in sops; the private key never touches disk).
+  The owner's nano lane is untouched and git transport stays SSH. `agent-git commit` is
+  allowlisted; **`agent-git push` follows the same refspec rule as `git push`** (explicit
+  non-default branch → fluid; bare/unprovable/default-branch → ask-gated `agent-git-publish`).
+  Bot-authored commits carry the real actor in the `Agent-*` trailers (§7). Runbook + threat
+  model: `docs/agent-git-1password.md`.
+- **PR approvals come from PR-Agent, not the code-creating agent** (owner decision
+  2026-12-29). `.github/workflows/pr-agent.yml` runs PR-Agent on every PR after CI completes;
+  its gated auto-approval (`config.enable_auto_approval`) approves the reviewed commit as
+  `github-actions[bot]` only when the computed verdict is `no_concerns_found` (CI green, head
+  current with base, human authors, no sensitive paths/risky shapes, changed lines under the
+  cap, whole PR reviewed). **`agent-git approve` is disabled** — the code-creating agent must
+  not approve its own PRs. PRs PR-Agent cannot auto-approve (e.g. sensitive paths such as
+  `.github/workflows/**` or `.pr_agent.toml`, CI failure, changed lines over the cap) need the
+  owner's review and approval.
 
 ### Shared-repo git safety (multiple agents + worktrees)
 
@@ -570,25 +575,27 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
   published (`yarn lint`/`typecheck`/`test`, the shellcheck + formatting checks, `nix eval` of
   touched host/home configs); review `git log --oneline origin/main..HEAD` and the diff for
   plaintext secrets (encrypted sops `ENC[...]` yaml is fine); `git push -u origin <branch>`;
-  `gh pr create`; delegate a review (`reviewing-pull-requests` skill, stronger model); address
-  findings; `gh pr merge --merge` (Controller-executed, ask-gated — merge-commit method per
-  owner decision 2026-12-11, `docs/triage/README.md` item 10; until the reviewer-bot approval
-  lane lands, merges needing the ruleset's required approval ride `--admin` with the
-  delegated verdict quoted in the merge-commit body); then sync local `main` ff-only. The human
+  `gh pr create`; wait for PR-Agent's automated review on the PR and address any findings (a
+  new push triggers a fresh review and invalidates the previous approval); never approve your
+  own PR (`agent-git approve` is disabled) — PR-Agent's gated auto-approval supplies the
+  approval when its conditions pass, otherwise ask the owner to review and approve;
+  `gh pr merge --merge` (Controller-executed, ask-gated — merge-commit method per owner
+  decision 2026-12-11, `docs/triage/README.md` item 10); then sync local `main` ff-only. The human
   gates on a publish — REAL inventory (2026-12-11 audit; plain opencode ask-prompts alone were
   overridden under T3 full-access, `docs/permission-gates.md`): **(i)** the
   **permission-gate plugin** ask card on **default-branch** `git push` / every non-zero-bypass
   merge shape (the plugin hook is the enforcement layer that actually emits it under T3).
-  **Owner directives 2026-12-14 / 2026-12-14b** moved three zero-bypass lanes to FLUID:
-  refspec-scoped pushes to a provably non-default branch, `gh pr merge --merge` (no
-  `--admin`/`--squash`/`--rebase`), and `agent-git approve <pr>` — so the card is no longer the
-  gate on the routine branch-push/zero-bypass-merge path; the **RESERVED-HUMAN** classes
+  **Owner directives 2026-12-14 / 2026-12-14b** moved two zero-bypass lanes to FLUID:
+  refspec-scoped pushes to a provably non-default branch, and `gh pr merge --merge` (no
+  `--admin`/`--squash`/`--rebase`); `agent-git approve` is disabled (approvals come from
+  PR-Agent or the owner) — so the card is no longer the gate on the routine
+  branch-push/zero-bypass-merge path; the **RESERVED-HUMAN** classes
   (bypass spellings incl. `--admin`, direct `main` pushes, force/delete/tags, bare unprovable
   pushes, deploys, secrets, self-protect, nix.conf/root routes, systemctl, sudo/sops, webfetch)
   still card or DENY — `docs/permission-gates.md` §6b; **(ii)** the GitHub **ruleset** on `main`
   (`required_signatures` + required approval leg — the ENFORCEMENT leg for the zero-bypass merge
-  lane now that its card is fluid; reviewer-bot lane pending, `--admin` interim
-  with the delegated verdict quoted, above); **(iii)** the **YubiKey touch** for the SSH git
+  lane now that its card is fluid; PR-Agent gated auto-approval supplies the approval, or the
+  owner approves manually when PR-Agent cannot, above); **(iii)** the **YubiKey touch** for the SSH git
   transport on cold windows ONLY (`origin` is `git@github.com:…`; `gh config git_protocol`
   is `ssh` since 2026-12-11 — a cold-window `git push` needs the owner's touch on the nano to
   warm the 15-minute ControlMaster window, `docs/nano-yubikey-ssh-enrollment.md`; the `gh` API

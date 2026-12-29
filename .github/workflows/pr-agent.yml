@@ -1,0 +1,71 @@
+# PR-Agent — automated second-eye review + gated approval for PRs to main.
+#
+# Triggered by:
+#   - workflow_run: "CI" completes for a pull request. Running after CI is required
+#     for PR-Agent's gated auto-approval: its deterministic "CI on reviewed head"
+#     check only passes once the head's checks are complete and green (at PR-open
+#     time they are still pending, so the verdict would fail closed and never approve).
+#   - issue_comment: manual PR-Agent commands (/review, /describe, /ask, ...) from
+#     the owner or a collaborator. Restricted so drive-by commenters on a public
+#     repo cannot trigger model calls.
+#
+# Approval: gated auto-approval (config.enable_auto_approval) approves the exact
+# reviewed commit only when the computed verdict is `no_concerns_found` (CI passed,
+# head current with base, human authors, no sensitive paths / risky shapes, changed
+# lines within cap, model returned no concerns + low risk, whole PR reviewed).
+# Each run withdraws PR-Agent's earlier approval first; a push leaves the PR
+# unapproved until the new head is reviewed and approved again.
+#
+# Reviewer identity: github-actions[bot] via the workflow GITHUB_TOKEN. The repo's
+# "Allow GitHub Actions to create and approve pull requests" setting is enabled so
+# this approval counts toward the ruleset's required approval. The code-creating
+# agent does NOT approve its own PR (agent-git approve is not used for PRs).
+#
+# Model: OpenRouter Claude Haiku 5.5 (fallback 4.5) via repo secret
+# OPENROUTER_API_KEY. Host-only settings (enable_auto_approval, max_changed_lines,
+# ...) are set here because .pr_agent.toml cannot change them.
+#
+# Image: pragent/pr-agent 0.51.0-github_action pinned by OCI index digest.
+name: PR Agent
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  pr_agent_job:
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request != null &&
+       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+       startsWith(github.event.comment.body, '/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      checks: write
+    steps:
+      - name: PR Agent action step
+        id: pragent
+        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER__KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          CONFIG__MODEL: "openrouter/anthropic/claude-haiku-5.5"
+          CONFIG__FALLBACK_MODELS: '["openrouter/anthropic/claude-haiku-4.5"]'
+          CONFIG__ENABLE_AUTO_APPROVAL: "true"
+          PR_REVIEWER__REQUIRE_MERGE_RECOMMENDATION: "true"
+          PR_REVIEWER__REQUIRE_RISK_ASSESSMENT: "true"
+          PR_REVIEWER__PUBLISH_MERGE_RECOMMENDATION_STATUS: "true"
+          PR_REVIEWER__MAX_CHANGED_LINES: "1000"
+          GITHUB_ACTION_CONFIG__AUTO_REVIEW: "true"
+          GITHUB_ACTION_CONFIG__AUTO_DESCRIBE: "false"
+          GITHUB_ACTION_CONFIG__AUTO_IMPROVE: "false"
