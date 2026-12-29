@@ -101,7 +101,7 @@ description: Operating as a Controller agent — the top-level T3-level thread t
    (`ENC[AES256_GCM,…]`) is fine and expected; plaintext keys/tokens/PINs are
    a **hard stop** (unwind before pushing, tell the owner, rotate anything
    exposed).
-4. **`git push -u origin <branch>`** — the **permission-gate plugin's** ask
+4. **`agent-git push -u origin <branch>`** — the **permission-gate plugin's** ask
    card is the human gate (POST-DEPLOY; interim posture until the plugin is
    deployed: chat authorization is the gate — `docs/permission-gates.md`.
    The plain opencode ask-prompt alone is overridden under T3 full-access —
@@ -109,20 +109,25 @@ description: Operating as a Controller agent — the top-level T3-level thread t
    solicit it; **workers may not**.
 5. **`agent-git pr create`** (creates the PR as the write bot `rae-hill-bot`, not the
    owner account; commits are authored by `rae-hill` — the owner's green squares — with
-   `rae-hill-bot` as committer/signer), then wait for the repo's **PR-Agent** workflow
-   (`.github/workflows/pr-agent.yml`). It runs automatically after CI completes,
-   posts its review, and — when its gated auto-approval conditions pass
-   (`no_concerns_found`: CI green, head current with base, human authors, no
-   sensitive paths/risky shapes, changed lines under the cap) — approves the
-   reviewed commit as `github-actions[bot]`. The Controller MUST NOT approve its
-   own PRs: **`agent-git approve` is disabled** and the coding agent must not
-   self-approve. Address any PR-Agent findings (extra commits on the same branch
-   trigger a fresh review; a push invalidates the prior approval). If PR-Agent
-   cannot auto-approve (e.g. sensitive paths such as `.github/workflows/**` or
-   `.pr_agent.toml`, CI failure, diff over the cap), ask the owner to review and
-   approve. A delegated stronger-model review per `reviewing-pull-requests` may
-   still be used for extra scrutiny, but it does not replace PR-Agent or the
-   ruleset's approval.
+   `rae-hill-bot` as committer/signer), then **wait for the repo's PR-Agent review**
+   (`.github/workflows/pr-agent.yml` runs after CI completes as the `PR Agent` workflow run
+   and publishes a `PR Agent - Review` check plus its review comment). Read the review
+   comment and the verdict check:
+   - **Address findings** on the same branch, push with `agent-git push`, and wait for the
+     fresh review on the new head (a push invalidates the previous approval and PR-Agent
+     re-reviews after the new CI run). Repeat until clean.
+   - If PR-Agent's gated auto-approval fires (`no_concerns_found`: CI green, head current
+     with base, human authors, no sensitive paths/risky shapes, changed lines under the cap,
+     whole PR reviewed; it approves as `github-actions[bot]`), proceed to merge — no owner
+     action needed.
+   - If PR-Agent will NOT auto-approve (model verdict `needs_review` or `changes_required`,
+     sensitive paths such as `.github/workflows/**` or `.pr_agent.toml`, CI failure, diff
+     over the cap, or no verdict), **notify the owner via the notification MCP `notify`
+     tool** (severity `normal`) with the PR URL and the `PR Agent - Review` verdict/reason,
+     then wait for her approval. The Controller MUST NOT approve its own PRs:
+     **`agent-git approve` is disabled** and the coding agent must not self-approve.
+     A delegated stronger-model review per `reviewing-pull-requests` may still be used for
+     extra scrutiny, but it does not replace PR-Agent or the ruleset's approval.
 6. **Merge with `gh pr merge --merge`** — the **merge-commit method is the
    standard** (owner decision 2026-12-11, `docs/triage/README.md` item 10):
    GitHub's rebase-and-merge regenerates commits server-side and CANNOT

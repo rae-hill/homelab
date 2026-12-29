@@ -490,6 +490,10 @@ surprise her — **use it, don't sit blocked.**
   only ensures she is looking at it.
 - When **blocked** needing an owner decision (ambiguous instruction, missing secret, a plan that
   needs a choice), send `notify` with the question in one line, then ask in chat.
+- **A PR needs owner approval:** when PR-Agent does not auto-approve a PR and the PR is otherwise
+  ready to land, send `notify` with severity `normal`, naming the PR (URL) and the
+  `PR Agent - Review` verdict/reason, then wait for her approval — do not let the PR sit
+  silently blocked, and do not self-approve.
 - Severity: `low` = informational, quiet (no sound) — do not use it for anything she must act on;
   `normal` = a decision is needed (the default); `high` = time-sensitive (bypasses quiet hours);
   `emergency` = **production-down class only** — repeats every 60s for up to an hour until
@@ -541,15 +545,20 @@ git commit --no-verify -m "..."
   non-default branch → fluid; bare/unprovable/default-branch → ask-gated `agent-git-publish`).
   Commits carry the real actor in the `Agent-*` trailers (§7). `agent-git approve` is disabled
   (see below). Runbook + threat model: `docs/agent-git-1password.md`.
-- **PR approvals come from PR-Agent, not the code-creating agent** (owner decision
+- **PR workflow: agent → PR → wait for PR-Agent → respond → merge** (owner decision
   2026-12-29). `.github/workflows/pr-agent.yml` runs PR-Agent on every PR after CI completes;
   its gated auto-approval (`config.enable_auto_approval`) approves the reviewed commit as
   `github-actions[bot]` only when the computed verdict is `no_concerns_found` (CI green, head
   current with base, human authors, no sensitive paths/risky shapes, changed lines under the
-  cap, whole PR reviewed). **`agent-git approve` is disabled** — the code-creating agent must
-  not approve its own PRs. PRs PR-Agent cannot auto-approve (e.g. sensitive paths such as
-  `.github/workflows/**` or `.pr_agent.toml`, CI failure, changed lines over the cap) need the
-  owner's review and approval.
+  cap, whole PR reviewed). The Controller creates the PR (`agent-git pr create`), waits for
+  the review, addresses any findings, pushes (`agent-git push`) and waits for the fresh
+  review on the new head. If PR-Agent auto-approves, the Controller merges without owner
+  action. **`agent-git approve` is disabled** — the code-creating agent must not approve its
+  own PRs. If PR-Agent will NOT auto-approve (model verdict `needs_review` or
+  `changes_required`, sensitive paths such as `.github/workflows/**` or `.pr_agent.toml`, CI
+  failure, diff over the cap, or no verdict), the Controller MUST page the owner through the
+  notification MCP `notify` tool (severity `normal`, PR URL + verdict/reason) and wait for
+  her approval.
 
 ### Shared-repo git safety (multiple agents + worktrees)
 
@@ -579,12 +588,14 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
 - **Publish flow (Controller):** branch from fresh `origin/main`; validate the exact tree being
   published (`yarn lint`/`typecheck`/`test`, the shellcheck + formatting checks, `nix eval` of
   touched host/home configs); review `git log --oneline origin/main..HEAD` and the diff for
-  plaintext secrets (encrypted sops `ENC[...]` yaml is fine); `git push -u origin <branch>`;
+  plaintext secrets (encrypted sops `ENC[...]` yaml is fine); `agent-git push -u origin <branch>`;
   `agent-git pr create` (PRs are authored by `rae-hill-bot`, not the owner account); wait for
   PR-Agent's automated review on the PR and address any findings (a
   new push triggers a fresh review and invalidates the previous approval); never approve your
   own PR (`agent-git approve` is disabled) — PR-Agent's gated auto-approval supplies the
-  approval when its conditions pass, otherwise ask the owner to review and approve;
+  approval when its conditions pass; otherwise send the owner a notification via the
+  notification MCP (`notify`, severity `normal`) with the PR URL + `PR Agent - Review`
+  verdict/reason and wait for her approval;
   `gh pr merge --merge` (Controller-executed, ask-gated — merge-commit method per owner
   decision 2026-12-11, `docs/triage/README.md` item 10); then sync local `main` ff-only. The human
   gates on a publish — REAL inventory (2026-12-11 audit; plain opencode ask-prompts alone were
