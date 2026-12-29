@@ -46,6 +46,12 @@
         text = ''
           set -euo pipefail
 
+          # Free-form operator options are shell-escaped at build time (never
+          # interpolated verbatim into the script) so a quote/$/backtick in an
+          # emoji or title prefix cannot break TITLE= or inject commands.
+          TITLE_BASE_FAILURE=${lib.escapeShellArg "${cfg.emoji} ${cfg.titlePrefix}"}
+          TITLE_BASE_RESTART=${lib.escapeShellArg "${cfg.restartEmoji} ${cfg.restartTitlePrefix}"}
+
           # systemd hands a service started by OnFailure= the MONITOR_* variables
           # below — but ONLY when the handler instance has a SINGLE triggering unit.
           # The old static failure-notifs.service was shared by 20+ units, so systemd
@@ -120,7 +126,14 @@
             if [ "$LOAD_STATE" = "loaded" ]; then
               case "$ACTIVE_STATE" in
                 active|activating|reloading)
-                  RESTART_CANDIDATE=1
+                  if [ "$SUB_STATE" = "auto-restart" ]; then
+                    # activating/auto-restart = a FAILED unit waiting out
+                    # RestartSec for an automatic Restart= retry — not a deploy
+                    # stop→start restart; keep the failure alert.
+                    RESTART_CANDIDATE=0
+                  else
+                    RESTART_CANDIDATE=1
+                  fi
                   ;;
                 deactivating)
                   # stuck/stopping — never classify as restarting
@@ -149,10 +162,10 @@
           API_TOKEN="$(cat "$PUSHOVER_TOKEN_FILE")"
 
           if [ "$NOTIFY_KIND" = "restart" ]; then
-            TITLE="${cfg.restartEmoji} ${cfg.restartTitlePrefix}: $SERVICE_NAME"
+            TITLE="$TITLE_BASE_RESTART: $SERVICE_NAME"
             STATUS_LINE="Status: RESTARTING (not failed) — state $ACTIVE_STATE/$SUB_STATE after the grace window"
           else
-            TITLE="${cfg.emoji} ${cfg.titlePrefix}: $SERVICE_NAME"
+            TITLE="$TITLE_BASE_FAILURE: $SERVICE_NAME"
             if [ "$STATE_CHECKED" = "1" ]; then
               STATUS_LINE="Status: FAILED — state $ACTIVE_STATE/$SUB_STATE"
             else
