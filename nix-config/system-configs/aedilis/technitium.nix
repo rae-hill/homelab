@@ -255,7 +255,10 @@ in
             certGroup = cfg.group; # "technitium" — service reads it for PKCS#12 conversion
             reloadServices = [
               "technitium-dns-server.service"
-              "technitium-provision.service"
+              # Re-run the PKCS#12 conversion/settings push after renewal (the
+              # old "technitium-provision.service" never existed; systemd 262
+              # makes the bad unit name fail the acme-order unit).
+              "technitium-provision-encrypted-dns.service"
             ]; # caddy.service prepended via reloadCaddy
             reloadCaddy = true;
             challenge = {
