@@ -139,11 +139,11 @@
           { pkgs, system, ... }:
           let
             # Dprint plugin wasms pinned to the nixos-26.05-packaged versions
-            # that the repo's formatting is defined against. The nixos-26.11
-            # plugins reformat 84 existing files (JSON/TOML/markdown) and drop
-            # the `semiColons` config option; keeping the wasm pins — which
-            # run under the 26.11 dprint binary — keeps `fmt` and
-            # checks.formatting byte-identical across the channel bump.
+            # that checks.formatting used before the channel bump. Verified
+            # with dprint 0.64.3 + these wasms: `dprint check` over the repo
+            # reports 0 diffs and checks.formatting passes, so the bump does
+            # not reformat 84 existing files (the 26.11 plugins changed
+            # JSON/TOML/markdown output and dropped the `semiColons` key).
             mkDprintPlugin =
               name: version: url: hash:
               pkgs.runCommand "dprint-plugin-${name}-${version}"

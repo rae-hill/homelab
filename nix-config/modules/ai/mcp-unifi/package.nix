@@ -74,10 +74,10 @@
 # pins 17.0.1), built against nix ffmpeg/gnutls with ordinary store RPATHs.
 # It enters the closure via buildPythonApplication's `dependencies` →
 # site.addsitedir in the wrapper. Compatibility with av 19 is smoke-tested at
-# build time: protect's pythonImportsCheck includes uiprotect and
+# build time: protect's postInstall explicitly imports uiprotect and
 # uiprotect.stream (stream.py imports av at module load and wraps
-# av.FFmpegError). The network app takes no exclusions and keeps the
-# uv.lock-pinned wheelhouse closure.
+# av.FFmpegError) against the installed closure. The network app takes no
+# exclusions and keeps the uv.lock-pinned wheelhouse closure.
 #
 # Secrets (runbook: docs/unifi-mcp.md §4). The launchers resolve credentials
 # in this order:
@@ -144,8 +144,8 @@ let
       # uv package names to DROP from the locked wheelhouse because a
       # nix-native build replaces them (see the `av` note in the header).
       excludePackages ? [ ],
-      # Extra modules imported by pythonImportsCheck (protect adds uiprotect,
-      # which imports PyAV at module load — the av-compatibility smoke test).
+      # Extra modules imported by an explicit postInstall smoke check (protect
+      # adds uiprotect, which imports PyAV at module load — av compatibility).
       extraImportsCheck ? [ ],
       # nix-native python deps, added to the wrapper's sys.path via
       # buildPythonApplication's `dependencies` — empty for the network app so
@@ -265,8 +265,17 @@ let
         appModule
         "unifi_core"
         "unifi_mcp_shared"
-      ]
-      ++ extraImportsCheck;
+      ];
+
+      # Explicit build-time smoke test for extra modules that depend on
+      # nativeDeps (e.g. uiprotect.stream importing PyAV): postInstall runs
+      # unconditionally in installPhase, independent of doCheck = false.
+      postInstall = lib.optionalString (extraImportsCheck != [ ]) ''
+        echo "Checking imports: ${lib.concatStringsSep " " extraImportsCheck}"
+        PYTHONPATH="$out/${python.sitePackages}:${
+          lib.concatMapStringsSep ":" (d: "${d}/${python.sitePackages}") nativeDeps
+        }" ${python.interpreter} -c 'import ${lib.concatStringsSep ", " extraImportsCheck}'
+      '';
 
       # Upstream's suite needs the dev dependency group (pytest plugins,
       # pytest-socket); tests run in upstream CI against the same lock.
@@ -310,8 +319,8 @@ let
       # python313Packages.av (19.0.1 in 26.11; the lock pins 17.0.1) so the
       # auditwheel bundle's missing libz/gnutls RPATH problem never occurs.
       useNativeAv = true;
-      # uiprotect imports PyAV at module load; importing it (and stream.py)
-      # during pythonImportsCheck smoke-tests av 19.0.1 compatibility.
+      # uiprotect imports PyAV at module load; its explicit postInstall import
+      # smoke-tests av 19.0.1 compatibility.
       extraImportsCheck = [
         "uiprotect"
         "uiprotect.stream"
