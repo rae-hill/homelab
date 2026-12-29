@@ -107,7 +107,9 @@ description: Operating as a Controller agent — the top-level T3-level thread t
    The plain opencode ask-prompt alone is overridden under T3 full-access —
    the plugin hook is what actually emits the card). The Controller may
    solicit it; **workers may not**.
-5. **`gh pr create`**, then wait for the repo's **PR-Agent** workflow
+5. **`agent-git pr create`** (creates the PR as the write bot `rae-hill-bot`, not the
+   owner account; commits are authored by `rae-hill` — the owner's green squares — with
+   `rae-hill-bot` as committer/signer), then wait for the repo's **PR-Agent** workflow
    (`.github/workflows/pr-agent.yml`). It runs automatically after CI completes,
    posts its review, and — when its gated auto-approval conditions pass
    (`no_concerns_found`: CI green, head current with base, human authors, no

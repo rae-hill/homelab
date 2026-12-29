@@ -528,14 +528,19 @@ git commit --no-verify -m "..."
   message itself. The Controller verifies trailers when reviewing worker branches/PRs before
   merge and surfaces missing metadata. Never remove, edit around, or bypass the hook.
 - **Headless agent git lane (when the owner is away).** `scripts/agent-git.sh` (devshell
-  `agent-git <commit|push|doctor>`) commits + pushes over a _second_ SSH lane as the
+  `agent-git <commit|push|pr|doctor>`) commits + pushes over a _second_ SSH lane as the
   dedicated GitHub **machine user `rae-hill-bot`**, signing with a 1Password-held ed25519 key
   streamed into a throwaway ssh-agent (SA token in sops; the private key never touches disk).
+  **Commit author = the owner identity (`rae-hill <violet@rae-hill.dev>`)** so commits land on
+  her contribution graph; **committer + SSH signer = `rae-hill-bot`** so GitHub verifies the
+  signature against the bot's registered key. **PRs are created as the write bot** via
+  `agent-git pr create …` (GH_TOKEN from the HM sops secret `github_pat_author`, a classic
+  `public_repo` PAT owned by `rae-hill-bot`) — the PR author is the bot, not the owner account.
   The owner's nano lane is untouched and git transport stays SSH. `agent-git commit` is
   allowlisted; **`agent-git push` follows the same refspec rule as `git push`** (explicit
   non-default branch → fluid; bare/unprovable/default-branch → ask-gated `agent-git-publish`).
-  Bot-authored commits carry the real actor in the `Agent-*` trailers (§7). Runbook + threat
-  model: `docs/agent-git-1password.md`.
+  Commits carry the real actor in the `Agent-*` trailers (§7). `agent-git approve` is disabled
+  (see below). Runbook + threat model: `docs/agent-git-1password.md`.
 - **PR approvals come from PR-Agent, not the code-creating agent** (owner decision
   2026-12-29). `.github/workflows/pr-agent.yml` runs PR-Agent on every PR after CI completes;
   its gated auto-approval (`config.enable_auto_approval`) approves the reviewed commit as
@@ -575,7 +580,8 @@ a debugging agent rewound `main` instead of diagnosing; then `fetch --unshallow
   published (`yarn lint`/`typecheck`/`test`, the shellcheck + formatting checks, `nix eval` of
   touched host/home configs); review `git log --oneline origin/main..HEAD` and the diff for
   plaintext secrets (encrypted sops `ENC[...]` yaml is fine); `git push -u origin <branch>`;
-  `gh pr create`; wait for PR-Agent's automated review on the PR and address any findings (a
+  `agent-git pr create` (PRs are authored by `rae-hill-bot`, not the owner account); wait for
+  PR-Agent's automated review on the PR and address any findings (a
   new push triggers a fresh review and invalidates the previous approval); never approve your
   own PR (`agent-git approve` is disabled) — PR-Agent's gated auto-approval supplies the
   approval when its conditions pass, otherwise ask the owner to review and approve;
