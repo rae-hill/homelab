@@ -157,6 +157,7 @@ let
     resume-site = mkCatalogDns "resume-site" "resume" "augustus";
     habitsync = mkCatalogDns "habitsync" "habitsync" "augustus";
     calibre = mkCatalogDns "calibre" "calibre" "augustus";
+    calibre-server = mkCatalogDns "calibre-server" "calibre-server" "augustus";
     rustical = mkCatalogDns "rustical" "rustical" "augustus";
     prometheus = mkCatalogDns "prometheus" "prometheus" "augustus";
     prometheus-client = mkCatalogDns "prometheus-client" "prometheus-client" "augustus";
@@ -356,9 +357,9 @@ in
       };
 
       # Calibre e-book library (modules/apps/apps-calibre): calibre-web web UI on
-      # `port` (behind Caddy); calibre-server Content server on
-      # `serverPort`, loopback-only (not exposed via the catalog — it has no
-      # authentication configured). One shared library directory.
+      # `port` (behind Caddy); calibre-server Content server on `serverPort`,
+      # loopback, fronted by Caddy at `calibre-server.*`. Both vhosts are
+      # mTLS-gated (catalog.nix). One shared library directory.
       calibre = {
         subdomain = "calibre";
         domain = mkDomain "calibre";
@@ -367,6 +368,12 @@ in
         serverPort = 8080;
         stateDir = "/var/lib/calibre-web";
         libraryDir = "/var/lib/calibre/library";
+      };
+
+      calibre-server = {
+        subdomain = "calibre-server";
+        domain = mkDomain "calibre-server";
+        url = mkUrl "calibre-server";
       };
 
       # CalDAV/CardDAV server (modules/productivity/rustical). Loopback TCP
