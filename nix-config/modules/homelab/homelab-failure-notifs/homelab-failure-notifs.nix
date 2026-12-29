@@ -3,7 +3,7 @@
   # Systemd failure notifications, delivered DIRECTLY to Pushover.
   #
   # The handler is a TEMPLATE unit (failure-notifs@.service): every monitored
-  # service attaches OnFailure=failure-notifs@%N.service, so each failing unit
+  # service attaches OnFailure=failure-notifs@%n.service, so each failing unit
   # gets its OWN handler instance. That is REQUIRED for systemd to pass the
   # MONITOR_* metadata (unit name / result / exit code / exit status / invocation
   # id) to the notifier — a single shared static handler makes systemd drop them
@@ -52,14 +52,14 @@
           # dropped the metadata entirely and every alert read "unknown"
           # (systemd.exec(5): "when multiple services specify the same unit as their
           # OnFailure= ... handler, those variables will not be passed"). The handler
-          # is now the TEMPLATE unit failure-notifs@%N.service: each failing unit gets
+          # is now the TEMPLATE unit failure-notifs@%n.service: each failing unit gets
           # its own instance with exactly one trigger, so MONITOR_* is reliably set
           # (added in systemd 251; the fleet ships 260.x).
           #
           # $1 is the template instance name — ExecStart passes %i, the ESCAPED
           # instance exactly as it appears in failure-notifs@<instance>.service
-          # (OnFailure= instantiates it with %N = the failed unit's full name
-          # minus its type suffix). Deliberately %i, NOT %I: %I UNESCAPES,
+          # (OnFailure= instantiates it with %n = the failed unit's full name,
+          # type suffix included). Deliberately %i, NOT %I: %I UNESCAPES,
           # turning dashes back into slashes (restic-backups-minecraft would
           # render as restic/backups/minecraft), while %i is byte-exact and —
           # unit-name escaping admits no spaces — always a single legal argv
@@ -99,14 +99,17 @@
           ACTIVE_STATE="unknown"
           SUB_STATE="unknown"
           NOTIFY_KIND="failure"
+          STATE_CHECKED="0"
           RESTART_GRACE_SECONDS=${toString cfg.restartGraceSeconds}
           if [ "$RESTART_GRACE_SECONDS" -gt 0 ]; then
+            STATE_CHECKED="1"
             # Every systemctl call is bounded (timeout 10, coreutils): a stalled
             # D-Bus/job-queue response must never stop the Pushover POST — on
             # timeout the empty result falls through to the failure notification.
             N_RESTARTS_BEFORE="$(timeout 10 "$SYSTEMCTL" show -p NRestarts --value "$UNIT" 2>/dev/null || true)"
             [ -n "$N_RESTARTS_BEFORE" ] || N_RESTARTS_BEFORE="0"
             sleep "$RESTART_GRACE_SECONDS"
+            LOAD_STATE="$(timeout 10 "$SYSTEMCTL" show -p LoadState --value "$UNIT" 2>/dev/null || true)"
             ACTIVE_STATE="$(timeout 10 "$SYSTEMCTL" show -p ActiveState --value "$UNIT" 2>/dev/null || true)"
             SUB_STATE="$(timeout 10 "$SYSTEMCTL" show -p SubState --value "$UNIT" 2>/dev/null || true)"
             N_RESTARTS_AFTER="$(timeout 10 "$SYSTEMCTL" show -p NRestarts --value "$UNIT" 2>/dev/null || true)"
@@ -114,27 +117,31 @@
             [ -n "$SUB_STATE" ] || SUB_STATE="unknown"
             [ -n "$N_RESTARTS_AFTER" ] || N_RESTARTS_AFTER="0"
             RESTART_CANDIDATE=0
-            case "$ACTIVE_STATE" in
-              active|activating|reloading)
-                RESTART_CANDIDATE=1
-                ;;
-              *)
-                # A start/restart job may still be queued behind ordering deps
-                # (e.g. a large nixos-rebuild start wave not yet reached this
-                # unit), in which case ActiveState can read inactive/dead.
-                # list-jobs shows the queued job; only start/restart counts —
-                # a unit stuck deactivating/stopping must still page.
-                PENDING_JOB="$(timeout 10 "$SYSTEMCTL" list-jobs --no-legend --no-pager 2>/dev/null | gawk -v unit="$UNIT" '$2 == unit && ($3 == "start" || $3 == "restart") { print $3 }' || true)"
-                [ -n "$PENDING_JOB" ] && RESTART_CANDIDATE=1
-                ;;
-            esac
+            if [ "$LOAD_STATE" = "loaded" ]; then
+              case "$ACTIVE_STATE" in
+                active|activating|reloading)
+                  RESTART_CANDIDATE=1
+                  ;;
+                deactivating)
+                  # stuck/stopping — never classify as restarting
+                  ;;
+                *)
+                  # A start/restart job may still be queued behind ordering deps
+                  # (e.g. a large nixos-rebuild start wave not yet reached this
+                  # unit), in which case ActiveState can read inactive/dead.
+                  # list-jobs shows the queued job; only start/restart counts.
+                  PENDING_JOB="$(timeout 10 "$SYSTEMCTL" list-jobs --no-legend --no-pager 2>/dev/null | gawk -v unit="$UNIT" '$2 == unit && ($3 == "start" || $3 == "restart") { print $3 }' || true)"
+                  [ -n "$PENDING_JOB" ] && RESTART_CANDIDATE=1
+                  ;;
+              esac
+            fi
             if [ "$RESTART_CANDIDATE" = 1 ] && [ "$N_RESTARTS_AFTER" = "$N_RESTARTS_BEFORE" ]; then
               NOTIFY_KIND="restart"
             fi
             if [ "$NOTIFY_KIND" = "restart" ]; then
               echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE after ''${RESTART_GRACE_SECONDS}s grace — restarting/restarted (not failed); sending restarting notification"
             else
-              echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE after ''${RESTART_GRACE_SECONDS}s grace — sending failure notification (NRestarts $N_RESTARTS_BEFORE→$N_RESTARTS_AFTER)"
+              echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE (load=$LOAD_STATE) after ''${RESTART_GRACE_SECONDS}s grace — sending failure notification (NRestarts $N_RESTARTS_BEFORE→$N_RESTARTS_AFTER)"
             fi
           fi
 
@@ -143,23 +150,22 @@
 
           if [ "$NOTIFY_KIND" = "restart" ]; then
             TITLE="${cfg.restartEmoji} ${cfg.restartTitlePrefix}: $SERVICE_NAME"
-            MESSAGE="Unit: $SERVICE_NAME
-          Host: ${config.networking.hostName}
-          Status: RESTARTING (not failed) — state $ACTIVE_STATE/$SUB_STATE after the grace window
-          Result: $SERVICE_RESULT
-          Exit code: $EXIT_CODE
-          Exit status: $EXIT_STATUS
-          Invocation: $INVOCATION_ID"
+            STATUS_LINE="Status: RESTARTING (not failed) — state $ACTIVE_STATE/$SUB_STATE after the grace window"
           else
             TITLE="${cfg.emoji} ${cfg.titlePrefix}: $SERVICE_NAME"
-            MESSAGE="Unit: $SERVICE_NAME
+            if [ "$STATE_CHECKED" = "1" ]; then
+              STATUS_LINE="Status: FAILED — state $ACTIVE_STATE/$SUB_STATE"
+            else
+              STATUS_LINE="Status: FAILED (state check disabled)"
+            fi
+          fi
+          MESSAGE="Unit: $SERVICE_NAME
           Host: ${config.networking.hostName}
-          Status: FAILED — state $ACTIVE_STATE/$SUB_STATE
+          $STATUS_LINE
           Result: $SERVICE_RESULT
           Exit code: $EXIT_CODE
           Exit status: $EXIT_STATUS
           Invocation: $INVOCATION_ID"
-          fi
 
           # --fail-with-body surfaces Pushover's JSON error (e.g. bad token) in logs
           # and makes the unit fail (paging-on-failure is intentional here).
@@ -263,7 +269,7 @@
 
         attachServices = lib.mkOption {
           type = lib.types.listOf lib.types.str;
-          description = "systemd units to attach OnFailure=failure-notifs@%N.service to.";
+          description = "systemd units to attach OnFailure=failure-notifs@%n.service to.";
           default = [ ];
         };
 
@@ -289,12 +295,12 @@
 
         systemd.services = {
           # TEMPLATE handler unit. Each monitored service attaches
-          # OnFailure=failure-notifs@%N.service, so a failing `foo.service`
+          # OnFailure=failure-notifs@%n.service, so a failing `foo.service`
           # starts `failure-notifs@foo.service`. Giving every trigger its OWN
           # instance is precisely what makes systemd populate MONITOR_* (a
           # single shared static handler suppresses them — see the script
           # header). Mirrors systemd.unit(5) Example 3, which installs
-          # OnFailure=failure-handler@%N.service for all services.
+          # OnFailure=failure-handler@%n.service for all services.
           "failure-notifs@" = {
             description = "Send a Pushover notification when %i fails";
             after = [ "network-online.target" ];
@@ -334,12 +340,14 @@
           builtins.map (name: {
             inherit name;
             value = {
-              # %N = the failing unit's full name minus its type suffix, so
-              # `foo.service` → `failure-notifs@foo.service` (systemd.unit(5)
-              # Example 3). A distinct instance per unit ⇒ systemd passes
-              # MONITOR_* (systemd.exec(5)). attachServices never lists the
-              # handler itself, so there is no recursive OnFailure chain.
-              unitConfig.OnFailure = [ "failure-notifs@%N.service" ];
+              # %n = the failing unit's FULL name including its type suffix, so
+              # `foo.service` → `failure-notifs@foo.service.service` and non-
+              # service units (bar.timer) keep their suffix — %N would strip it
+              # and the handler would query the wrong unit. A distinct instance
+              # per unit ⇒ systemd passes MONITOR_* (systemd.exec(5)).
+              # attachServices never lists the handler itself, so there is no
+              # recursive OnFailure chain.
+              unitConfig.OnFailure = [ "failure-notifs@%n.service" ];
             };
           }) cfg.attachServices
         );
