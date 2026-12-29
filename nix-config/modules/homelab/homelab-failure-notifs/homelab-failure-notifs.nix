@@ -101,12 +101,15 @@
           NOTIFY_KIND="failure"
           RESTART_GRACE_SECONDS=${toString cfg.restartGraceSeconds}
           if [ "$RESTART_GRACE_SECONDS" -gt 0 ]; then
-            N_RESTARTS_BEFORE="$("$SYSTEMCTL" show -p NRestarts --value "$UNIT" 2>/dev/null || true)"
+            # Every systemctl call is bounded (timeout 10, coreutils): a stalled
+            # D-Bus/job-queue response must never stop the Pushover POST — on
+            # timeout the empty result falls through to the failure notification.
+            N_RESTARTS_BEFORE="$(timeout 10 "$SYSTEMCTL" show -p NRestarts --value "$UNIT" 2>/dev/null || true)"
             [ -n "$N_RESTARTS_BEFORE" ] || N_RESTARTS_BEFORE="0"
             sleep "$RESTART_GRACE_SECONDS"
-            ACTIVE_STATE="$("$SYSTEMCTL" show -p ActiveState --value "$UNIT" 2>/dev/null || true)"
-            SUB_STATE="$("$SYSTEMCTL" show -p SubState --value "$UNIT" 2>/dev/null || true)"
-            N_RESTARTS_AFTER="$("$SYSTEMCTL" show -p NRestarts --value "$UNIT" 2>/dev/null || true)"
+            ACTIVE_STATE="$(timeout 10 "$SYSTEMCTL" show -p ActiveState --value "$UNIT" 2>/dev/null || true)"
+            SUB_STATE="$(timeout 10 "$SYSTEMCTL" show -p SubState --value "$UNIT" 2>/dev/null || true)"
+            N_RESTARTS_AFTER="$(timeout 10 "$SYSTEMCTL" show -p NRestarts --value "$UNIT" 2>/dev/null || true)"
             [ -n "$ACTIVE_STATE" ] || ACTIVE_STATE="unknown"
             [ -n "$SUB_STATE" ] || SUB_STATE="unknown"
             [ -n "$N_RESTARTS_AFTER" ] || N_RESTARTS_AFTER="0"
@@ -121,7 +124,7 @@
                 # unit), in which case ActiveState can read inactive/dead.
                 # list-jobs shows the queued job; only start/restart counts —
                 # a unit stuck deactivating/stopping must still page.
-                PENDING_JOB="$("$SYSTEMCTL" list-jobs --no-legend --no-pager 2>/dev/null | gawk -v unit="$UNIT" '$2 == unit && ($3 == "start" || $3 == "restart") { print $3 }' || true)"
+                PENDING_JOB="$(timeout 10 "$SYSTEMCTL" list-jobs --no-legend --no-pager 2>/dev/null | gawk -v unit="$UNIT" '$2 == unit && ($3 == "start" || $3 == "restart") { print $3 }' || true)"
                 [ -n "$PENDING_JOB" ] && RESTART_CANDIDATE=1
                 ;;
             esac
