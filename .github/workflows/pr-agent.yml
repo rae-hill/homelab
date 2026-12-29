@@ -23,10 +23,14 @@
 #
 # Model: NeuralWatt via its OpenAI-compatible Chat Completions endpoint
 # (https://api.neuralwatt.com/v1), repo secret NEURALWATT_API_KEY.
-# Model IDs use LiteLLM's `openai/<id>` prefix; primary is `nw-flash` (NeuralWatt's
-# latest-flash tracking alias), fallback `deepseek-v4.1-flash`. NeuralWatt's public
-# catalog has no Claude/Haiku — if your authenticated catalog exposes a private
-# model, change CONFIG__MODEL/CONFIG__FALLBACK_MODELS below.
+# Model IDs use LiteLLM's `openai/<id>` prefix; primary is `qwen4-35b-fast`
+# (a low-latency NeuralWatt model — nw-flash's 10-minute connection hangs hit
+# the 20-minute job timeout), fallback `deepseek-v4.1-flash`.
+# Speed guardrails: ai_timeout 120s, same-model timeout retries OFF (failover
+# to fallback instead of 5 × 120s), num_retries 2, reasoning_effort low
+# (explicitly listed via additional_reasoning_effort_models so the custom
+# model id receives the parameter). If your authenticated catalog exposes a
+# private Claude/Haiku model, change CONFIG__MODEL/CONFIG__FALLBACK_MODELS.
 # Host-only settings (enable_auto_approval, max_changed_lines, ...) are set here
 # because .pr_agent.toml cannot change them. NEURALWATT_API_KEY is an
 # environment-scoped secret on the `github-actions-pr-reviewer` environment, so
@@ -71,9 +75,14 @@ jobs:
           OPENAI__KEY: ${{ secrets.NEURALWATT_API_KEY }}
           OPENAI_API_BASE: "https://api.neuralwatt.com/v1"
           OPENAI__API_BASE: "https://api.neuralwatt.com/v1"
-          CONFIG__MODEL: "openai/nw-flash"
+          CONFIG__MODEL: "openai/qwen4-35b-fast"
           CONFIG__FALLBACK_MODELS: '["openai/deepseek-v4.1-flash"]'
           CONFIG__CUSTOM_MODEL_MAX_TOKENS: "200000"
+          CONFIG__AI_TIMEOUT: "120"
+          CONFIG__NUM_RETRIES: "2"
+          CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"
+          CONFIG__REASONING_EFFORT: "low"
+          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["openai/qwen4-35b-fast","openai/deepseek-v4.1-flash"]'
           CONFIG__ENABLE_AUTO_APPROVAL: "true"
           PR_REVIEWER__REQUIRE_MERGE_RECOMMENDATION: "true"
           PR_REVIEWER__REQUIRE_RISK_ASSESSMENT: "true"
