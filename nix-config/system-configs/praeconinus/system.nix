@@ -22,7 +22,7 @@
       # is list-valued and CONCATENATES (system-networking.nix comment), so a
       # second declaration here would emit `--ssh --ssh`. `tailscale set --ssh`
       # is runtime state the module's tailscaled-set oneshot re-applies on each
-      # activation (nixpkgs 26.05 tailscale.nix extraSetFlags).
+      # activation (nixpkgs 26.11 tailscale.nix extraSetFlags).
       # Owner practice confirmed 2026-12-08.
 
       # Systemd failure notifications, direct to Pushover (failure-notifs

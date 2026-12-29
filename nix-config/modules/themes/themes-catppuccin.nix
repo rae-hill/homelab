@@ -5,6 +5,9 @@
     {
       catppuccin = {
         enable = true;
+        # Match enable explicitly: catppuccin release-26.11 warns until
+        # autoEnable is set, and future releases gate enrollment on it.
+        autoEnable = true;
         flavor = "frappe";
         accent = "sapphire";
         kitty.enable = true;

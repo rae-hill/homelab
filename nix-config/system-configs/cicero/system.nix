@@ -12,8 +12,11 @@
       # (system-locale), and allowUnfree (system-nix-base) come from modules/system
       # — wired in default.nix. Only cicero-specific settings live here.
 
+      # nixpkgs 26.11's home-assistant module enables bluetooth when a
+      # bluetooth-using component (default_config/esphome) is present; keep it
+      # off explicitly on this headless server.
       hardware.bluetooth = {
-        enable = false;
+        enable = lib.mkForce false;
       };
 
       networking.hosts = {

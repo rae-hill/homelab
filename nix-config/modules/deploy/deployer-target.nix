@@ -22,7 +22,7 @@
     ];
 
     # Tailnet SSH for the CI identity. The tailscaled-set oneshot re-applies
-    # the flag on every activation (nixpkgs 26.05 tailscale.nix extraSetFlags),
+    # the flag on every activation (nixpkgs 26.11 tailscale.nix extraSetFlags),
     # so activation cannot silently drop the CI ingress.
     services.tailscale.extraSetFlags = [ "--ssh" ];
   };

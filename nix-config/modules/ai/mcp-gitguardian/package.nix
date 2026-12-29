@@ -16,7 +16,7 @@
 #
 # WHY BUILD FROM UPSTREAM SOURCE (not nixpkgs, not a release binary):
 # ggmcp is in neither nixpkgs branch (checked repos/nixpkgs-unstable +
-# nixpkgs-26.05 pkgs/by-name/gg/ — only ggshield) nor on PyPI (upstream
+# nixpkgs-26.11 pkgs/by-name/gg/ — only ggshield) nor on PyPI (upstream
 # PUBLISHING.md: the publish-to-pypi job is `if: false`; distribution is
 # GitHub source, uvx-from-git, or the ghcr Docker image). It is a Python ≥3.11
 # hatchling project whose core dependency fastmcp~=4.1 is ahead of nixpkgs

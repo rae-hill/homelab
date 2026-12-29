@@ -1,6 +1,6 @@
 # Grafana MCP server — read-only diagnosis wrapper (flake package `mcp-grafana`).
 #
-# Wraps nixpkgs-unstable's mcp-grafana (v2.3.0 today; nixpkgs 26.05 carries a
+# Wraps nixpkgs-unstable's mcp-grafana (v2.3.0 today; nixpkgs 26.05/26.11 carry a
 # stale 0.14.0) into a stdio MCP server usable by BOTH agent stacks with one
 # identical tool surface:
 #

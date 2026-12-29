@@ -25,11 +25,9 @@ in
       sopsFile = ./secrets + "/${config.networking.hostName}.yaml";
     in
     {
-      # nixpkgs 26.05 (augustus's base) ships rustical 0.12.15 and its module
-      # predates the 0.13 config reshuffle (http.host/port -> http.bind, bare
-      # CLI -> `rustical serve`), so it cannot drive the unstable package.
-      # Swap the base module out for the nixpkgs-unstable one (0.19.1), which
-      # matches pkgs-unstable.rustical.
+      # nixpkgs 26.11 ships rustical 0.19.1, older than the pkgs-unstable
+      # package this service uses (0.20.3). Swap the base module out for the
+      # nixpkgs-unstable one so module + package stay matched.
       disabledModules = [ "services/web-apps/rustical.nix" ];
       imports = [ "${inputs.nixpkgs-unstable}/nixos/modules/services/web-apps/rustical.nix" ];
 

@@ -1,6 +1,13 @@
 {
   flake.modules.homeManager.vscode =
-    { inputs, lib, config, pkgs, pkgs-unstable, ... }:
+    {
+      inputs,
+      lib,
+      config,
+      pkgs,
+      pkgs-unstable,
+      ...
+    }:
     {
       programs.vscode = {
         enable = true;
@@ -20,8 +27,8 @@
               elmtooling.elm-ls-vscode
               unifiedjs.vscode-mdx
               jnoortheen.nix-ide
-              github.copilot
-              github.copilot-chat
+              # GitHub Copilot / Copilot Chat are built into VS Code now;
+              # nixpkgs-unstable removed both extensions (2026-12-11).
               arrterian.nix-env-selector
               vue.volar
               vue.vscode-typescript-vue-plugin

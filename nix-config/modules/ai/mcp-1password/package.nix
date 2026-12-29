@@ -7,8 +7,9 @@
 # supported"). Two packages therefore cover the fleet:
 #
 # 1. `onepassword-mcp` (x86_64-linux — the nixos workstation) — wrapper around the
-#    OFFICIAL relay `share/1password/onepassword-mcp` inside the _1password-gui package.
-#    nixpkgs (26.05) only patchelfs {1password,1Password-BrowserSupport,
+#    OFFICIAL relay `share/1password/1password-mcp` inside the _1password-gui package
+#    (renamed from `onepassword-mcp` in the 8.12.4x release).
+#    nixpkgs (26.05/26.11) only patchelfs {1password,1Password-BrowserSupport,
 #    1Password-LastPass-Exporter,op-ssh-sign}, so the stock relay is unrunnable on NixOS
 #    ("Could not start dynamically linked executable"); this derivation patches
 #    interpreter+rpath and exposes it under the upstream-documented bin names.
@@ -71,9 +72,9 @@ let
         };
       }
       ''
-        install -Dm755 "${gui}/share/1password/onepassword-mcp" "$out/bin/onepassword-mcp"
-        ln -s "$out/bin/onepassword-mcp" "$out/bin/1password-mcp"
-        patchelf "$out/bin/onepassword-mcp" \
+        install -Dm755 "${gui}/share/1password/1password-mcp" "$out/bin/1password-mcp"
+        ln -s "$out/bin/1password-mcp" "$out/bin/onepassword-mcp"
+        patchelf "$out/bin/1password-mcp" \
           --set-interpreter "$(cat ${pkgs.stdenv.cc}/nix-support/dynamic-linker)" \
           --set-rpath "${
             lib.makeLibraryPath [

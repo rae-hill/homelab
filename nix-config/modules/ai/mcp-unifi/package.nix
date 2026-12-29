@@ -32,7 +32,7 @@
 #
 # PACKAGING CHOICE — upstream-uv.lock-driven wheelhouse FOD, the same pattern
 # as modules/ai/mcp-gitguardian. The apps require Python >=3.13 and their
-# locked closure is AHEAD of nixpkgs-26.05 (mcp 2.2.0 vs nixpkgs 1.26.0,
+# locked closure is AHEAD of nixpkgs 26.05/26.11 (mcp 2.2.0 vs nixpkgs 1.26.0,
 # aiounifi 95 vs 90, uiprotect 16.16.1 vs 10.4.1, cryptography 50.0.1,
 # pydantic 2.14.3), so a nixpkgs python-modules composition would mean
 # maintaining forks of the whole UniFi + MCP stack. Instead:
@@ -53,10 +53,10 @@
 # from the exported requirement file — they are installed from PyPI instead,
 # keeping the FOD closure purely third-party.
 #
-# Python: nixpkgs-26.05 `python3` is 3.13.18 — it satisfies requires-python
-# >=3.13 and matches the lock's `python_full_version < '3.14'` resolution
-# branch, so NO pkgs-unstable overlay is needed here (ggmcp needed unstable
-# only because its lock resolved cp314).
+# Python: pin python313 — it satisfies requires-python >=3.13 and matches the
+# lock's `python_full_version < '3.14'` resolution branch. nixpkgs 26.11's
+# default `python3` is 3.14, which changes the wheelhouse FOD output, so the
+# pin is explicit (26.05's `python3` happened to be 3.13.18).
 #
 # `av` — the ONE wheel NOT taken from the wheelhouse (Protect only).
 # uiprotect imports `av` (PyAV) for its stream layer, and PyPI's av 17.0.1
@@ -70,8 +70,8 @@
 # with `ImportError: libgnutls-…so: cannot open shared object file` — the
 # first unresolved dep to be reported (network never imports av at all).
 # FIX: `av` is DROPPED from the uv export (`--no-emit-package av`) and taken
-# from nixpkgs-26.05 instead — python3Packages.av is **17.0.1, the exact
-# uv.lock pin**, built against nix ffmpeg/gnutls with ordinary store RPATHs.
+# from nixpkgs instead — python313Packages.av (19.0.1 in 26.11; the lock
+# pins 17.0.1), built against nix ffmpeg/gnutls with ordinary store RPATHs.
 # It enters the closure via buildPythonApplication's `dependencies` →
 # site.addsitedir in the wrapper. The network app is untouched (no
 # exclusions) so its closure stays byte-identical to the verified build.
@@ -148,7 +148,7 @@ let
       description,
     }:
     let
-      python = pkgs.python3;
+      python = pkgs.python313;
       firstParty = firstPartyWheels { inherit pkgs; };
 
       src = pkgs.fetchFromGitHub {
@@ -299,8 +299,9 @@ let
       wheelHash = "sha256-S5D8WqwsTNBLNDUuKL4jnqQEa5kqV0DPeUGQTYOdGhU=";
       module = "unifi_protect_mcp";
       # `av` DROPPED from the wheelhouse — see the `av` note in the module
-      # header. nixpkgs-26.05 python3Packages.av is 17.0.1, the EXACT uv.lock
-      # pin, built against nix ffmpeg/gnutls.
+      # header. Built nix-native against nix ffmpeg/gnutls via
+      # python313Packages.av (19.0.1 in 26.11; the lock pins 17.0.1) so the
+      # auditwheel bundle's missing libz/gnutls RPATH problem never occurs.
       useNativeAv = true;
       wheelsHash = "sha256-ucipOdPPl4cy3JBKSNcLXn+tzME1AMOLut2bapWg1Ec=";
       description = "UniFi Protect MCP server (uv.lock-pinned closure)";
@@ -325,7 +326,7 @@ let
       appModule = spec.module;
       wheelsHash = spec.wheelsHash;
       excludePackages = lib.optional (spec.useNativeAv or false) "av";
-      nativeDeps = lib.optional (spec.useNativeAv or false) pkgs.python3Packages.av;
+      nativeDeps = lib.optional (spec.useNativeAv or false) pkgs.python313Packages.av;
     };
 
   # The launcher the agent actually spawns (opencode `mcp.servers.<name>`).

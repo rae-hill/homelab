@@ -22,7 +22,10 @@
     {
       nix = {
         settings = {
-          experimental-features = "nix-command flakes";
+          experimental-features = [
+            "nix-command"
+            "flakes"
+          ];
           flake-registry = "";
           nix-path = config.nix.nixPath;
           allowed-users = [ "@wheel" ];
@@ -57,7 +60,11 @@
     {
       nix = {
         settings = {
-          experimental-features = "nix-command flakes pipe-operators";
+          experimental-features = [
+            "nix-command"
+            "flakes"
+            "pipe-operators"
+          ];
           flake-registry = "";
           allowed-users = [ "@wheel" ];
           trusted-users = [

@@ -24,6 +24,8 @@ private/
 # Reference clones (scripts/reference-repos.sh): symlinks into the shared
 # ~/.cache/homelab-reference-repos cache — never git-tracked. Pins live in
 # repos/reference-repos.json; see docs/reference-repos.md.
+repos/nixpkgs-26.11
+# pre-26.11 symlink left behind in existing checkouts
 repos/nixpkgs-26.05
 repos/nixpkgs-unstable
 repos/astro

@@ -17,7 +17,7 @@
 | mini SA-token secret declaration            | `modules/ai/ai-openclaw/secretspec.toml` → `op_service_account_token` (sops-only chain)                                                                        | n/a (bootstrap secret)                              | **declared; NOT provisioned** — `secrets-check mini` reports exactly this one secret missing until §3.4 adds the sops key             |
 
 Why two different MCP servers: 1Password ships exactly ONE official MCP server — the
-**Environments relay** bundled with the desktop app (`share/1password/onepassword-mcp`,
+**Environments relay** bundled with the desktop app (`share/1password/1password-mcp`,
 documented as the `1password-mcp` PATH alias). It manages 1Password **Developer
 Environments** (8 tools: `authenticate`, `list_environments`, `create_environment`,
 `rename_environment`, `list_variables`, `append_variables`, `create_local_env_file`,

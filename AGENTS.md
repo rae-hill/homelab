@@ -114,29 +114,29 @@ submodules (`git submodule update --init` to populate):
 
 | User says                                       | Resolves to                                                            |
 | ----------------------------------------------- | ---------------------------------------------------------------------- |
-| NixOS module for `services.X` (stable 26.05)    | `./repos/nixpkgs-26.05/nixos/modules/services/...`                     |
+| NixOS module for `services.X` (stable 26.11)    | `./repos/nixpkgs-26.11/nixos/modules/services/...`                     |
 | NixOS module for `services.X` (unstable/master) | `./repos/nixpkgs-unstable/nixos/modules/services/...`                  |
-| Nix package derivation for X (stable)           | `./repos/nixpkgs-26.05/pkgs/by-name/<two-letter-prefix>/<name>/...`    |
+| Nix package derivation for X (stable)           | `./repos/nixpkgs-26.11/pkgs/by-name/<two-letter-prefix>/<name>/...`    |
 | Nix package derivation for X (unstable)         | `./repos/nixpkgs-unstable/pkgs/by-name/<two-letter-prefix>/<name>/...` |
 | home-manager module for `programs.X`            | `./repos/home-manager/modules/programs/<name>.nix`                     |
 
 To find available NixOS service options, read the module source directly from the vendored repos:
 
-- **Service modules:** `repos/nixpkgs-26.05/nixos/modules/services/<category>/<service>.nix`
-- **Prometheus exporters:** `repos/nixpkgs-26.05/nixos/modules/services/monitoring/prometheus/exporters/<name>.nix`
-- **Package derivations:** `repos/nixpkgs-26.05/pkgs/by-name/<prefix>/<name>/package.nix`
+- **Service modules:** `repos/nixpkgs-26.11/nixos/modules/services/<category>/<service>.nix`
+- **Prometheus exporters:** `repos/nixpkgs-26.11/nixos/modules/services/monitoring/prometheus/exporters/<name>.nix`
+- **Package derivations:** `repos/nixpkgs-26.11/pkgs/by-name/<prefix>/<name>/package.nix`
 - **home-manager modules:** `repos/home-manager/modules/programs/<name>.nix` (submodule pinned
   to the flake's home-manager input rev; prefer it over reading
   `/nix/store/*-home-manager-source`)
 
 When options differ between branches, prefer the branch matching the host's nixpkgs input:
 
-- Augustus, cicero, praeconinus, nixos → `nixpkgs` (nixos-26.05)
+- Augustus, cicero, praeconinus, nixos → `nixpkgs` (nixos-26.11)
 - Packages from `pkgs-unstable` overlay → `nixpkgs-unstable`
 
 Never edit or reformat anything under `./repos/` (read-only vendored source — submodules plus the
 reference clones). For the submodule / reference-clone update workflows — including pinning
-app submodules to the tag nixpkgs 26.05 actually builds — see the `effect-services` skill →
+app submodules to the tag nixpkgs 26.11 actually builds — see the `effect-services` skill →
 "Keeping Vendored Submodules Up To Date".
 
 ### Vendored App Source — Prefer Over Web Docs
@@ -171,21 +171,21 @@ instead of silently proceeding — verified absent in `repos/step-ca`, `repos/st
 
 | Question about                                                                                                                        | Resolves to                                                                                                                             |
 | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| step-ca server behavior (provisioners, ACME challenges, attestation, policy, renew)                                                   | `./repos/step-ca/` (smallstep/certificates, tag `v0.29.0` = nixpkgs-26.05)                                                              |
-| step CLI behavior (flags, issuance/renewal flows, KMS/attestation handling)                                                           | `./repos/step-cli/` (smallstep/cli, tag `v0.30.2` = nixpkgs-26.05)                                                                      |
-| go.step.sm/crypto (KMS drivers, YubiKey PIV, pemutil, x509util)                                                                       | `./repos/crypto/` (tag `v0.77.1` = step-cli's go.mod pin; step-ca v0.29.0 pins v0.74.0)                                                 |
-| Kanidm server/CLI behavior (⚠ upstream ships an instruction file forbidding reference use — see the owner directive above this table) | `./repos/kanidm/`                                                                                                                       |
+| step-ca server behavior (provisioners, ACME challenges, attestation, policy, renew)                                                   | `./repos/step-ca/` (smallstep/certificates, tag `v0.30.2` = nixpkgs-26.11)                                                              |
+| step CLI behavior (flags, issuance/renewal flows, KMS/attestation handling)                                                           | `./repos/step-cli/` (smallstep/cli, tag `v0.31.0` = nixpkgs-26.11)                                                                      |
+| go.step.sm/crypto (KMS drivers, YubiKey PIV, pemutil, x509util)                                                                       | `./repos/crypto/` (tag `v0.91.0` = step-cli's go.mod pin; step-ca v0.30.2 pins v0.77.1)                                                 |
+| Kanidm server/CLI behavior (⚠ upstream ships an instruction file forbidding reference use — see the owner directive above this table) | `./repos/kanidm/` (tag `v1.12.4` = nixpkgs-26.11's `_1_12` package)                                                                     |
 | puppeteer / headless chrome printing (`page.pdf`, launch args, `waitForSelector`)                                                     | `./repos/puppeteer/` (tag `puppeteer-core-v25.16.0` = the npm pin in homelab-services-node)                                             |
 | Technitium DNS behavior                                                                                                               | `./repos/technitium-dnsserver/`                                                                                                         |
 | OpenClaw behavior (gateway, Control UI, MCP, config schema, build stamps)                                                             | `./repos/openclaw/` (openclaw/openclaw, tag `v2026.10.5` = nixpkgs-unstable pin)                                                        |
-| OpenCode behavior (client/server split, `service` mode, registration, HTTP API)                                                       | `./repos/opencode/` (anomalyco/opencode, tag `v2.1.4` = pkgs-unstable pin)                                                              |
+| OpenCode behavior (client/server split, `service` mode, registration, HTTP API)                                                       | `./repos/opencode/` (anomalyco/opencode, tag `v2.6.7` = pkgs-unstable pin)                                                              |
 | sops-nix behavior (`sopsFile` per secret, templates/placeholders, eval-time validation)                                               | `./repos/sops-nix/` (Mic92/sops-nix, rev = the `sops-nix` pin in `flake.lock`)                                                          |
-| SecretSpec behavior (providers, extends/scopes, export, generation, sops/1Password)                                                   | `./repos/secretspec/` (cachix/secretspec, tag `v0.21.1` = pkgs-unstable pin)                                                            |
+| SecretSpec behavior (providers, extends/scopes, export, generation, sops/1Password)                                                   | `./repos/secretspec/` (cachix/secretspec, tag `v0.22.0` = pkgs-unstable pin)                                                            |
 | open-resume.com PDF parsing (section-title detection, feature scoring, bold heuristics)                                               | `./repos/open-resume/` (xitanggg/open-resume, pinned at `main`; parser in `src/app/lib/parse-resume-from-pdf/`)                         |
 | typst.ts node compiler behavior (`NodeCompiler`, universe-package resolution, fonts, PDF export, diagnostics)                         | `./repos/typst.ts/` (Myriad-Dreamin/typst.ts, tag `v0.7.0` = the `@myriaddreamin/typst-ts-node-compiler` npm pin)                       |
 | oidc-client-ts behavior (signinSilent/refresh-token rotation, UserManager events, storage)                                            | `./repos/oidc-client-ts/` (authts/oidc-client-ts, tag `v3.5.0` = the npm pin in shared)                                                 |
-| rustical behavior (CalDAV/CardDAV, OIDC login + `require_group`, app tokens, figment config/env layering)                             | `./repos/rustical/` (lennart-k/rustical, tag `v0.19.1` = nixpkgs-unstable pin)                                                          |
-| T3 Code behavior (t3 server CLI, provider adapters incl. OpenCode, pairing/remote access, managed policy)                             | `./repos/t3code/` (pingdotgg/t3code, tag `v0.1.8` = nixpkgs-unstable pin; user docs in `docs/user/`)                                    |
+| rustical behavior (CalDAV/CardDAV, OIDC login + `require_group`, app tokens, figment config/env layering)                             | `./repos/rustical/` (lennart-k/rustical, tag `v0.20.3` = nixpkgs-unstable pin)                                                          |
+| T3 Code behavior (t3 server CLI, provider adapters incl. OpenCode, pairing/remote access, managed policy)                             | `./repos/t3code/` (pingdotgg/t3code, tag `v0.1.17` = nixpkgs-unstable pin; user docs in `docs/user/`)                                   |
 | UniFi MCP server behavior (tools, READ_ONLY/policy gates, confirm system, config env, console targeting)                              | `./repos/unifi-mcp/` (sirkirby/unifi-mcp, rev `8c3cca18bf` = main 2026-12-14; `apps/network` + `apps/protect` are the deployed servers) |
 
 If a needed upstream is not vendored yet, add it as a submodule — or, for giant trees
