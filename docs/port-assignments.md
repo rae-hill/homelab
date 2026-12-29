@@ -2,7 +2,7 @@
 
 This document tracks all port assignments across homelab hosts to prevent conflicts.
 
-Last updated: 2026-12-04
+Last updated: 2026-12-29
 
 ---
 
@@ -26,6 +26,8 @@ Last updated: 2026-12-04
 | 5252  | Tailscale metrics      | TCP      | tailscale0 only          | Prometheus scrape target                |
 | 5432  | PostgreSQL             | TCP      | 0.0.0.0 (mTLS)           | Database; tailscale0 firewall + mTLS    |
 | 6842  | HabitSync              | TCP      | 127.0.0.1 (host network) | Habit tracker (behind Caddy)            |
+| 8080  | Calibre Content Server | TCP      | 127.0.0.1                | E-book Content server (loopback only)   |
+| 8083  | Calibre-Web            | TCP      | 127.0.0.1                | E-book web UI (behind Caddy)            |
 | 8123  | Home Assistant         | TCP      | 127.0.0.1                | Smart home (behind Caddy)               |
 | 8443  | Kanidm                 | TCP      | 127.0.0.1                | Identity management (behind Caddy)      |
 | 9090  | Prometheus             | TCP      | 127.0.0.1                | Metrics (behind Caddy with mTLS)        |
