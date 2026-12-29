@@ -3,7 +3,7 @@
   # Systemd failure notifications, delivered DIRECTLY to Pushover.
   #
   # The handler is a TEMPLATE unit (failure-notifs@.service): every monitored
-  # service attaches OnFailure=failure-notifs@%n.service, so each failing unit
+  # service attaches OnFailure=failure-notifs@%N.service, so each failing unit
   # gets its OWN handler instance. That is REQUIRED for systemd to pass the
   # MONITOR_* metadata (unit name / result / exit code / exit status / invocation
   # id) to the notifier — a single shared static handler makes systemd drop them
@@ -58,14 +58,15 @@
           # dropped the metadata entirely and every alert read "unknown"
           # (systemd.exec(5): "when multiple services specify the same unit as their
           # OnFailure= ... handler, those variables will not be passed"). The handler
-          # is now the TEMPLATE unit failure-notifs@%n.service: each failing unit gets
+          # is now the TEMPLATE unit failure-notifs@%N.service: each failing unit gets
           # its own instance with exactly one trigger, so MONITOR_* is reliably set
           # (added in systemd 251; the fleet ships 260.x).
           #
           # $1 is the template instance name — ExecStart passes %i, the ESCAPED
           # instance exactly as it appears in failure-notifs@<instance>.service
-          # (OnFailure= instantiates it with %n = the failed unit's full name,
-          # type suffix included). Deliberately %i, NOT %I: %I UNESCAPES,
+          # (OnFailure= instantiates it with %N = the failed unit's full name
+          # minus its type suffix; attachServices asserts .service units only).
+          # Deliberately %i, NOT %I: %I UNESCAPES,
           # turning dashes back into slashes (restic-backups-minecraft would
           # render as restic/backups/minecraft), while %i is byte-exact and —
           # unit-name escaping admits no spaces — always a single legal argv
@@ -112,16 +113,14 @@
             # Every systemctl call is bounded (timeout 10, coreutils): a stalled
             # D-Bus/job-queue response must never stop the Pushover POST — on
             # timeout the empty result falls through to the failure notification.
-            N_RESTARTS_BEFORE="$(timeout 10 "$SYSTEMCTL" show -p NRestarts --value "$UNIT" 2>/dev/null || true)"
-            [ -n "$N_RESTARTS_BEFORE" ] || N_RESTARTS_BEFORE="0"
             sleep "$RESTART_GRACE_SECONDS"
             LOAD_STATE="$(timeout 10 "$SYSTEMCTL" show -p LoadState --value "$UNIT" 2>/dev/null || true)"
             ACTIVE_STATE="$(timeout 10 "$SYSTEMCTL" show -p ActiveState --value "$UNIT" 2>/dev/null || true)"
             SUB_STATE="$(timeout 10 "$SYSTEMCTL" show -p SubState --value "$UNIT" 2>/dev/null || true)"
-            N_RESTARTS_AFTER="$(timeout 10 "$SYSTEMCTL" show -p NRestarts --value "$UNIT" 2>/dev/null || true)"
+            N_RESTARTS="$(timeout 10 "$SYSTEMCTL" show -p NRestarts --value "$UNIT" 2>/dev/null || true)"
             [ -n "$ACTIVE_STATE" ] || ACTIVE_STATE="unknown"
             [ -n "$SUB_STATE" ] || SUB_STATE="unknown"
-            [ -n "$N_RESTARTS_AFTER" ] || N_RESTARTS_AFTER="0"
+            [ -n "$N_RESTARTS" ] || N_RESTARTS="0"
             RESTART_CANDIDATE=0
             if [ "$LOAD_STATE" = "loaded" ]; then
               case "$ACTIVE_STATE" in
@@ -148,13 +147,16 @@
                   ;;
               esac
             fi
-            if [ "$RESTART_CANDIDATE" = 1 ] && [ "$N_RESTARTS_AFTER" = "$N_RESTARTS_BEFORE" ]; then
+            # NRestarts counts automatic Restart= retries and resets to 0 on any
+            # manual start/restart (deploy stop→start) — so a non-zero value
+            # within the grace window means a crash-loop, not a deploy restart.
+            if [ "$RESTART_CANDIDATE" = 1 ] && [ "$N_RESTARTS" = "0" ]; then
               NOTIFY_KIND="restart"
             fi
             if [ "$NOTIFY_KIND" = "restart" ]; then
               echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE after ''${RESTART_GRACE_SECONDS}s grace — restarting/restarted (not failed); sending restarting notification"
             else
-              echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE (load=$LOAD_STATE) after ''${RESTART_GRACE_SECONDS}s grace — sending failure notification (NRestarts $N_RESTARTS_BEFORE→$N_RESTARTS_AFTER)"
+              echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE (load=$LOAD_STATE, nrestarts=$N_RESTARTS) after ''${RESTART_GRACE_SECONDS}s grace — sending failure notification"
             fi
           fi
 
@@ -272,17 +274,18 @@
             message. After the wait it checks the unit's current ActiveState
             and asks systemd for the job queue; if the unit is active,
             activating, or reloading, or has a queued start/restart job (not
-            merely deactivating/stopping), and NRestarts did not increase during
-            the wait (a deploy stop→start, not an automatic crash-restart), it
-            sends a "restarting" notification (restartEmoji + restartTitlePrefix
-            + state detail) instead of a failure alert. 0 disables the wait and
-            the state check (every notification is a failure alert).
+            merely deactivating/stopping), and NRestarts is 0 (a deploy
+            stop→start resets it; automatic Restart= crash-retries increment
+            it), it sends a "restarting" notification (restartEmoji +
+            restartTitlePrefix + state detail) instead of a failure alert. 0
+            disables the wait and the state check (every notification is a
+            failure alert).
           '';
         };
 
         attachServices = lib.mkOption {
           type = lib.types.listOf lib.types.str;
-          description = "systemd units to attach OnFailure=failure-notifs@%n.service to.";
+          description = "systemd **service** units (systemd.services keys, with or without .service suffix) to attach OnFailure=failure-notifs@%N.service to. Non-.service units are rejected by an assertion because %N strips the type suffix.";
           default = [ ];
         };
 
@@ -300,6 +303,11 @@
       };
 
       config = lib.mkIf cfg.enable {
+        assertions = map (name: {
+          assertion = !(lib.hasInfix "." name) || lib.hasSuffix ".service" name;
+          message = "services.failure-notifs.attachServices: '${name}' must be a systemd service unit — the failure-notifs@%N.service template strips the type suffix, so non-.service units cannot be monitored.";
+        }) cfg.attachServices;
+
         # Register the notifier script + wrapper with the ShellCheck gate
         # (building the wrapper also lints its glue — a build-closure
         # dependency via getExe).
@@ -308,12 +316,12 @@
 
         systemd.services = {
           # TEMPLATE handler unit. Each monitored service attaches
-          # OnFailure=failure-notifs@%n.service, so a failing `foo.service`
+          # OnFailure=failure-notifs@%N.service, so a failing `foo.service`
           # starts `failure-notifs@foo.service`. Giving every trigger its OWN
           # instance is precisely what makes systemd populate MONITOR_* (a
           # single shared static handler suppresses them — see the script
           # header). Mirrors systemd.unit(5) Example 3, which installs
-          # OnFailure=failure-handler@%n.service for all services.
+          # OnFailure=failure-handler@%N.service for all services.
           "failure-notifs@" = {
             description = "Send a Pushover notification when %i fails";
             after = [ "network-online.target" ];
@@ -353,14 +361,15 @@
           builtins.map (name: {
             inherit name;
             value = {
-              # %n = the failing unit's FULL name including its type suffix, so
-              # `foo.service` → `failure-notifs@foo.service.service` and non-
-              # service units (bar.timer) keep their suffix — %N would strip it
-              # and the handler would query the wrong unit. A distinct instance
-              # per unit ⇒ systemd passes MONITOR_* (systemd.exec(5)).
+              # %N = the failing unit's full name minus its type suffix, so
+              # `foo.service` → `failure-notifs@foo.service` (systemd.unit(5)
+              # Example 3). attachServices asserts entries are .service units,
+              # so stripping the suffix is safe (a non-service unit cannot be
+              # attached and would otherwise query the wrong unit). A distinct
+              # instance per unit ⇒ systemd passes MONITOR_* (systemd.exec(5)).
               # attachServices never lists the handler itself, so there is no
               # recursive OnFailure chain.
-              unitConfig.OnFailure = [ "failure-notifs@%n.service" ];
+              unitConfig.OnFailure = [ "failure-notifs@%N.service" ];
             };
           }) cfg.attachServices
         );
