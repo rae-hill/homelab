@@ -35,8 +35,8 @@
   #   glue must not rely on ambient secret env.
   # - The sops provider shells out to the `sops` CLI, so both secretspec and
   #   sops go into runtimeInputs. secretspec must be >= 0.21 (run scope-scrub
-  #   + as_path semantics): pass pkgs-unstable.secretspec — nixpkgs 26.05
-  #   carries a stale 0.10.1.
+  #   + as_path semantics): pass pkgs-unstable.secretspec — nixpkgs 26.11
+  #   carries 0.21.1 while unstable tracks 0.22.0.
   config.constants.secretspec = {
     mkWrapper =
       pkgs:

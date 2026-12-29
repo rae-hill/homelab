@@ -90,22 +90,22 @@ Vendored nixpkgs submodules provide browsable NixOS module source for determinin
 
 | User says                                       | Resolves to                                                            |
 | ----------------------------------------------- | ---------------------------------------------------------------------- |
-| NixOS module for `services.X` (stable 26.05)    | `./repos/nixpkgs-26.05/nixos/modules/services/...`                     |
+| NixOS module for `services.X` (stable 26.11)    | `./repos/nixpkgs-26.11/nixos/modules/services/...`                     |
 | NixOS module for `services.X` (unstable/master) | `./repos/nixpkgs-unstable/nixos/modules/services/...`                  |
-| Nix package derivation for X (stable)           | `./repos/nixpkgs-26.05/pkgs/by-name/<two-letter-prefix>/<name>/...`    |
+| Nix package derivation for X (stable)           | `./repos/nixpkgs-26.11/pkgs/by-name/<two-letter-prefix>/<name>/...`    |
 | Nix package derivation for X (unstable)         | `./repos/nixpkgs-unstable/pkgs/by-name/<two-letter-prefix>/<name>/...` |
 
 ### Browsing NixOS Options
 
 To find available NixOS service options, read the module source directly from the vendored repos:
 
-- **Service modules:** `repos/nixpkgs-26.05/nixos/modules/services/<category>/<service>.nix`
-- **Prometheus exporters:** `repos/nixpkgs-26.05/nixos/modules/services/monitoring/prometheus/exporters/<name>.nix`
-- **Package derivations:** `repos/nixpkgs-26.05/pkgs/by-name/<prefix>/<name>/package.nix`
+- **Service modules:** `repos/nixpkgs-26.11/nixos/modules/services/<category>/<service>.nix`
+- **Prometheus exporters:** `repos/nixpkgs-26.11/nixos/modules/services/monitoring/prometheus/exporters/<name>.nix`
+- **Package derivations:** `repos/nixpkgs-26.11/pkgs/by-name/<prefix>/<name>/package.nix`
 
 When options differ between branches, prefer the branch matching the host's nixpkgs input:
 
-- Augustus, cicero, praeconinus, nixos → `nixpkgs` (nixos-26.05)
+- Augustus, cicero, praeconinus, nixos → `nixpkgs` (nixos-26.11)
 - Packages from `pkgs-unstable` overlay → `nixpkgs-unstable`
 
 ### Updating Vendored Nixpkgs
@@ -122,7 +122,7 @@ git add repos/nixpkgs-unstable
 
 > These submodules go stale (not auto-refreshed). For the full update workflow —
 > including pinning app submodules (e.g. `repos/kanidm`) to the **tag** nixpkgs
-> 26.05 actually builds and corroborating the version skew — see
+> 26.11 actually builds and corroborating the version skew — see
 > `.kiro/steering/effect-services.md` → "Keeping Vendored Submodules Up To Date".
 
 ## Hosts

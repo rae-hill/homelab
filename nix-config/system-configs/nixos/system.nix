@@ -10,7 +10,7 @@
     }:
     {
       # Boot (system-boot-systemd — linuxPackages_latest is fine, tied to
-      # nixos-26.05), binfmt+quickemu (system-emulation), fonts (system-fonts),
+      # nixos-26.11), binfmt+quickemu (system-emulation), fonts (system-fonts),
       # qmk/via (desktop-via), networking/DNS (system-networking), locale
       # (system-locale), allowUnfree (system-nix-base), ssh hardening
       # (shell-ssh-*) and the security baseline (system-security-*) all come from

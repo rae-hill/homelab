@@ -1,14 +1,14 @@
 [
   {
-    "name": "nixpkgs-26.05",
+    "name": "nixpkgs-26.11",
     "url": "https://github.com/NixOS/nixpkgs.git",
-    "rev": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
-    "branch": "nixos-26.05"
+    "rev": "c0e0185d28c3e3e945c9a937dc59cc1f7ea5c684",
+    "branch": "nixos-26.11"
   },
   {
     "name": "nixpkgs-unstable",
     "url": "https://github.com/NixOS/nixpkgs.git",
-    "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+    "rev": "c4761e97a7a1219b83355ea42658cecc5f6d9b40",
     "branch": "nixos-unstable"
   },
   {
@@ -24,7 +24,7 @@
   {
     "name": "kanidm",
     "url": "https://github.com/kanidm/kanidm.git",
-    "rev": "547933867e87da737e79d26942dc9261adaa5ee9"
+    "rev": "791b39d5be4f3ba222002f47d6be6ec9b6d2f692"
   },
   {
     "name": "openclaw",
@@ -34,12 +34,12 @@
   {
     "name": "opencode",
     "url": "https://github.com/anomalyco/opencode.git",
-    "rev": "68bc26b7da1990ce10ffecfbc1e09eb13aa5d824"
+    "rev": "e78283a2217c8c7501c5b45a4687ab1781f8e8c2"
   },
   {
     "name": "t3code",
     "url": "https://github.com/pingdotgg/t3code.git",
-    "rev": "bf469bb19669671d0df2efda74ed73867a7137c0"
+    "rev": "7d83e0cad934e53da313b1e4e410695d9706669d"
   },
   {
     "name": "unifi-mcp",

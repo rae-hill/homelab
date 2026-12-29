@@ -5,7 +5,7 @@ let
 in
 {
   # Kanidm unix CLIENT: NSS + PAM integration via kanidm-unixd. Enabling
-  # `services.kanidm.unix.enable` in nixpkgs 26.05 AUTO-WIRES the pam_kanidm
+  # `services.kanidm.unix.enable` in nixpkgs 26.11 AUTO-WIRES the pam_kanidm
   # rules (auth/account/session, sufficient, ignore_unknown_user) — do NOT
   # hand-write security.pam.services.*.rules.
   #

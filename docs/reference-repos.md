@@ -67,8 +67,10 @@ repos/<name>                        per-checkout SYMLINK -> the cache clone (git
 
 Every clone/worktree symlinks into the same cache, so the multi-gigabyte fetch happens **once
 per machine per pin**, not once per worktree. Existing paths like
-`repos/nixpkgs-26.05/nixos/modules/services/...` or `repos/openclaw/...` stay valid through the
-symlinks — no doc or habit changes needed.
+`repos/nixpkgs-26.11/nixos/modules/services/...` or `repos/openclaw/...` stay valid through the
+symlinks — no doc or habit changes needed. (The stable entry was renamed `nixpkgs-26.05` →
+`nixpkgs-26.11` in the 26.11 upgrade; old symlinks are still ignored by `.gitignore` and can be
+removed by hand.)
 
 ## Commands
 
@@ -125,6 +127,11 @@ git commit --no-verify -m "repos(nixpkgs-unstable): re-pin reference clone to $r
 For the root `nixpkgs` input (stable), resolve the deduped node name first:
 `jq -r '.nodes[(.nodes[.root].inputs.nixpkgs)].locked.rev' flake.lock`.
 
+When the stable channel itself moves (e.g. `nixos-26.05` → `nixos-26.11`), `reference-repos
+update <name>` requires the entry to exist, so edit the manifest entry's `name` and `branch`
+first, then run `reference-repos update <new-name> <rev>` (and update `.gitignore` + doc
+references to the new `repos/<name>` symlink).
+
 `home-manager` and `nix-darwin` remain **submodules** — re-pin those the old way
 (`effect-services` skill → "Keeping Vendored Submodules Up To Date").
 
@@ -141,10 +148,11 @@ in the `effect-services` skill.
 **Known pin drift** (owner re-pin decisions, tracked for a separate task — deliberately NOT
 re-pinned during the migration branches):
 
-- `opencode`: vendored at v2.1.4 (the pkgs-unstable pin at vendoring time) while the deployed
-  binary is v2.4.1 (PR #20 context) — vendored tree lags the deployment.
 - `astro`: vendored tree is `packages/astro` 7.0.8 while the workspace pins `astro@^6.4.2` —
   vendored tree is ahead of what the frontend builds.
+
+(The `opencode` lag from the migration branches was cleared by the 26.11 channel upgrade, which
+re-pinned `opencode` to `v2.6.7` = the new pkgs-unstable version.)
 
 ## Post-merge cleanup for EXISTING checkouts (one time per clone)
 

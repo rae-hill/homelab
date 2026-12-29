@@ -1,6 +1,6 @@
 # GitHub MCP server — author-role wrapper (flake package `mcp-github-author`).
 #
-# Wraps nixpkgs-unstable's github-mcp-server (v1.14.0 today; nixpkgs 26.05
+# Wraps nixpkgs-unstable's github-mcp-server (v1.14.0 today; nixpkgs 26.05/26.11
 # carries a stale v1.1.2) into a stdio MCP server for the workstation agent
 # stacks (docs/agentic-cicd-plan.md §5, docs/mcp-servers.md §4):
 #

@@ -32,7 +32,7 @@
 #
 # PACKAGING CHOICE — upstream-uv.lock-driven wheelhouse FOD, the same pattern
 # as modules/ai/mcp-gitguardian. The apps require Python >=3.13 and their
-# locked closure is AHEAD of nixpkgs-26.05 (mcp 2.2.0 vs nixpkgs 1.26.0,
+# locked closure is AHEAD of nixpkgs 26.05/26.11 (mcp 2.2.0 vs nixpkgs 1.26.0,
 # aiounifi 95 vs 90, uiprotect 16.16.1 vs 10.4.1, cryptography 50.0.1,
 # pydantic 2.14.3), so a nixpkgs python-modules composition would mean
 # maintaining forks of the whole UniFi + MCP stack. Instead:
@@ -53,10 +53,10 @@
 # from the exported requirement file — they are installed from PyPI instead,
 # keeping the FOD closure purely third-party.
 #
-# Python: nixpkgs-26.05 `python3` is 3.13.18 — it satisfies requires-python
-# >=3.13 and matches the lock's `python_full_version < '3.14'` resolution
-# branch, so NO pkgs-unstable overlay is needed here (ggmcp needed unstable
-# only because its lock resolved cp314).
+# Python: pin python313 — it satisfies requires-python >=3.13 and matches the
+# lock's `python_full_version < '3.14'` resolution branch. nixpkgs 26.11's
+# default `python3` is 3.14, which changes the wheelhouse FOD output, so the
+# pin is explicit (26.05's `python3` happened to be 3.13.18).
 #
 # `av` — the ONE wheel NOT taken from the wheelhouse (Protect only).
 # uiprotect imports `av` (PyAV) for its stream layer, and PyPI's av 17.0.1
@@ -70,11 +70,14 @@
 # with `ImportError: libgnutls-…so: cannot open shared object file` — the
 # first unresolved dep to be reported (network never imports av at all).
 # FIX: `av` is DROPPED from the uv export (`--no-emit-package av`) and taken
-# from nixpkgs-26.05 instead — python3Packages.av is **17.0.1, the exact
-# uv.lock pin**, built against nix ffmpeg/gnutls with ordinary store RPATHs.
+# from nixpkgs instead — python313Packages.av (19.0.1 in 26.11; the lock
+# pins 17.0.1), built against nix ffmpeg/gnutls with ordinary store RPATHs.
 # It enters the closure via buildPythonApplication's `dependencies` →
-# site.addsitedir in the wrapper. The network app is untouched (no
-# exclusions) so its closure stays byte-identical to the verified build.
+# site.addsitedir in the wrapper. Compatibility with av 19 is smoke-tested at
+# build time: protect's postInstall explicitly imports uiprotect and
+# uiprotect.stream (stream.py imports av at module load and wraps
+# av.FFmpegError) against the installed closure. The network app takes no
+# exclusions and keeps the uv.lock-pinned wheelhouse closure.
 #
 # Secrets (runbook: docs/unifi-mcp.md §4). The launchers resolve credentials
 # in this order:
@@ -141,6 +144,9 @@ let
       # uv package names to DROP from the locked wheelhouse because a
       # nix-native build replaces them (see the `av` note in the header).
       excludePackages ? [ ],
+      # Extra modules imported by an explicit postInstall smoke check (protect
+      # adds uiprotect, which imports PyAV at module load — av compatibility).
+      extraImportsCheck ? [ ],
       # nix-native python deps, added to the wrapper's sys.path via
       # buildPythonApplication's `dependencies` — empty for the network app so
       # its closure stays byte-identical to the shipping build.
@@ -148,7 +154,7 @@ let
       description,
     }:
     let
-      python = pkgs.python3;
+      python = pkgs.python313;
       firstParty = firstPartyWheels { inherit pkgs; };
 
       src = pkgs.fetchFromGitHub {
@@ -261,6 +267,16 @@ let
         "unifi_mcp_shared"
       ];
 
+      # Explicit build-time smoke test for extra modules that depend on
+      # nativeDeps (e.g. uiprotect.stream importing PyAV): postInstall runs
+      # unconditionally in installPhase, independent of doCheck = false.
+      postInstall = lib.optionalString (extraImportsCheck != [ ]) ''
+        echo "Checking imports: ${lib.concatStringsSep " " extraImportsCheck}"
+        PYTHONPATH="$out/${python.sitePackages}:${
+          lib.concatMapStringsSep ":" (d: "${d}/${python.sitePackages}") nativeDeps
+        }" ${python.interpreter} -c 'import ${lib.concatStringsSep ", " extraImportsCheck}'
+      '';
+
       # Upstream's suite needs the dev dependency group (pytest plugins,
       # pytest-socket); tests run in upstream CI against the same lock.
       doCheck = false;
@@ -288,8 +304,8 @@ let
       module = "unifi_network_mcp";
       # FOD hash over the locked third-party wheelhouse for this app.
       wheelsHash = "sha256-vY+BV341E9q9VZR6Ckua4ININPtalrq3Kqr9aprKTyU=";
-      # No native replacements: the network closure (and thus this package)
-      # must stay byte-identical to the build verified working end-to-end.
+      # No native replacements: the network closure stays the uv.lock-pinned
+      # wheelhouse set (no exclusions).
       description = "UniFi Network MCP server (uv.lock-pinned closure)";
     };
     protect = {
@@ -299,9 +315,16 @@ let
       wheelHash = "sha256-S5D8WqwsTNBLNDUuKL4jnqQEa5kqV0DPeUGQTYOdGhU=";
       module = "unifi_protect_mcp";
       # `av` DROPPED from the wheelhouse — see the `av` note in the module
-      # header. nixpkgs-26.05 python3Packages.av is 17.0.1, the EXACT uv.lock
-      # pin, built against nix ffmpeg/gnutls.
+      # header. Built nix-native against nix ffmpeg/gnutls via
+      # python313Packages.av (19.0.1 in 26.11; the lock pins 17.0.1) so the
+      # auditwheel bundle's missing libz/gnutls RPATH problem never occurs.
       useNativeAv = true;
+      # uiprotect imports PyAV at module load; its explicit postInstall import
+      # smoke-tests av 19.0.1 compatibility.
+      extraImportsCheck = [
+        "uiprotect"
+        "uiprotect.stream"
+      ];
       wheelsHash = "sha256-ucipOdPPl4cy3JBKSNcLXn+tzME1AMOLut2bapWg1Ec=";
       description = "UniFi Protect MCP server (uv.lock-pinned closure)";
     };
@@ -325,7 +348,8 @@ let
       appModule = spec.module;
       wheelsHash = spec.wheelsHash;
       excludePackages = lib.optional (spec.useNativeAv or false) "av";
-      nativeDeps = lib.optional (spec.useNativeAv or false) pkgs.python3Packages.av;
+      extraImportsCheck = spec.extraImportsCheck or [ ];
+      nativeDeps = lib.optional (spec.useNativeAv or false) pkgs.python313Packages.av;
     };
 
   # The launcher the agent actually spawns (opencode `mcp.servers.<name>`).

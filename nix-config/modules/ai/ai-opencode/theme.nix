@@ -1,17 +1,15 @@
 { inputs, ... }:
 {
   flake.modules.homeManager.opencode-theme =
-    { pkgs, pkgs-unstable, ... }:
+    { ... }:
     {
-      # OpenCode V2 keeps terminal-client settings (theme, ...) in cli.json;
-      # the catppuccin home-manager module (release-26.05) still writes the
-      # V1-era tui.json, which V2 ignores. Mirror the theme here so
-      # catppuccin-frappe keeps applying.
-      xdg.configFile."opencode/cli.json".text = builtins.toJSON {
-        theme = {
-          name = "catppuccin-frappe";
-          mode = "dark";
-        };
+      # OpenCode V2 keeps terminal-client settings (theme, ...) in cli.json.
+      # Set both theme fields explicitly so the frappe theme does not depend on
+      # catppuccin's opencode enrollment; Home Manager merges them into the one
+      # generated cli.json (no duplicate xdg.configFile declaration).
+      programs.opencode.cli.theme = {
+        name = "catppuccin-frappe";
+        mode = "dark";
       };
     };
 }

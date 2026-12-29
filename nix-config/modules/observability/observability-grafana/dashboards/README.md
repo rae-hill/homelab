@@ -4,7 +4,7 @@
 via `services.grafana.provision.dashboards.settings.providers` with
 `type = "file"`. The option's `options.path` is a directory Grafana watches;
 nixpkgs `lndir`s that directory into `$out/dashboards` (see `mkProvisionCfg` and
-the `ln` helper in `repos/nixpkgs-26.05/nixos/modules/services/monitoring/grafana.nix`),
+the `ln` helper in `repos/nixpkgs-26.11/nixos/modules/services/monitoring/grafana.nix`),
 so every `.json` here ships without being named individually.
 
 ## Adding a dashboard

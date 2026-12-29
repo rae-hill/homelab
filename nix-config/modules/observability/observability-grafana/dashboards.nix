@@ -8,7 +8,7 @@
 # HOW THE FILES REACH GRAFANA. nixpkgs'
 # services.grafana.provision.dashboards.settings.providers takes
 # grafanaTypes.dashboardConfig, whose required option is `options.path` — the
-# path Grafana WATCHES for dashboard JSON (repos/nixpkgs-26.05/nixos/modules/
+# path Grafana WATCHES for dashboard JSON (repos/nixpkgs-26.11/nixos/modules/
 # services/monitoring/grafana.nix:190-209). mkProvisionCfg (same file, :39-52)
 # passes that path through unchanged when it is set, and provisionConfDir
 # (:87-121) links it into $out/dashboards as "dashboard" — or, when the value is

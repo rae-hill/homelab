@@ -14,7 +14,7 @@
 # CI never reboots. If either ever changes, this file must grow deliberately.
 #
 # secure_path: NixOS' sudo is built WITHOUT --with-secure-path (verified:
-# nixpkgs 26.05 pkgs/by-name/su/sudo/package.nix configureFlags), so sudo
+# nixpkgs 26.11 pkgs/by-name/su/sudo/package.nix configureFlags), so sudo
 # otherwise resolves `nix-env` through the CALLER's PATH — an env-dependent
 # match that can be steered. A user-scoped `Defaults:deployer
 # secure_path=/run/current-system/sw/bin` pins resolution to the system

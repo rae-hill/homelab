@@ -14,8 +14,13 @@
       # (system-networking-forwarding) come from modules/system — wired in
       # default.nix. Only augustus-specific settings live here.
 
+      # nixpkgs 26.11's home-assistant module sets hardware.bluetooth.enable =
+      # true at normal priority when a bluetooth-using component
+      # (default_config/esphome) is present. That conflicts with this host's
+      # explicit false (plain false / mkDefault would conflict or lose), so
+      # mkForce keeps bluetooth off on this headless server deliberately.
       hardware.bluetooth = {
-        enable = false;
+        enable = lib.mkForce false;
       };
 
       environment.sessionVariables = {

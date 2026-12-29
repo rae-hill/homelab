@@ -2,21 +2,21 @@
   description = "Homelab monorepo with NixOS configurations";
 
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-26.11";
     nixpkgs-unstable.url = "github:nixos/nixpkgs/nixos-unstable";
 
-    nix-darwin.url = "github:nix-darwin/nix-darwin/nix-darwin-26.05";
+    nix-darwin.url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
     nix-darwin.inputs.nixpkgs.follows = "nixpkgs";
 
-    home-manager.url = "github:nix-community/home-manager/release-26.05";
+    home-manager.url = "github:nix-community/home-manager/release-26.11";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
 
     sops-nix.url = "github:Mic92/sops-nix";
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
 
-    catppuccin.url = "github:catppuccin/nix/release-26.05";
+    catppuccin.url = "github:catppuccin/nix/release-26.11";
 
-    nixvim.url = "github:nix-community/nixvim/nixos-26.05";
+    nixvim.url = "github:nix-community/nixvim/nixos-26.11";
 
     quadlet-nix.url = "github:SEIAROTg/quadlet-nix";
 
@@ -138,14 +138,47 @@
         perSystem =
           { pkgs, system, ... }:
           let
-            dprintPlugins = with pkgs.dprint-plugins; [
-              dprint-plugin-typescript
-              dprint-plugin-json
-              dprint-plugin-markdown
-              dprint-plugin-toml
-              g-plane-malva
-              g-plane-markup_fmt
-              g-plane-pretty_yaml
+            # Dprint plugin wasms pinned to the nixos-26.05-packaged versions
+            # that checks.formatting used before the channel bump. Verified
+            # with dprint 0.64.3 + these wasms: `dprint check` over the repo
+            # reports 0 diffs and checks.formatting passes, so the bump does
+            # not reformat 84 existing files (the 26.11 plugins changed
+            # JSON/TOML/markdown output and dropped the `semiColons` key).
+            mkDprintPlugin =
+              name: version: url: hash:
+              pkgs.runCommand "dprint-plugin-${name}-${version}"
+                {
+                  src = pkgs.fetchurl { inherit url hash; };
+                }
+                ''
+                  mkdir -p $out
+                  cp $src $out/plugin.wasm
+                '';
+            dprintPlugins = [
+              (mkDprintPlugin "dprint-plugin-typescript" "0.95.13"
+                "https://plugins.dprint.dev/typescript-0.95.13.wasm"
+                "sha256-01MkexYMHoHrBDkw3m+UCtzT1xNlEiHToChNTDDqQ8Q="
+              )
+              (mkDprintPlugin "dprint-plugin-json" "0.21.1" "https://plugins.dprint.dev/json-0.21.1.wasm"
+                "sha256-CetVbLXlgZcrBs6yxFNqkK4DK4TThL7qiDfJkYhFTN8="
+              )
+              (mkDprintPlugin "dprint-plugin-markdown" "0.20.0" "https://plugins.dprint.dev/markdown-0.20.0.wasm"
+                "sha256-XrTiMkgjHOD8a2N5Ips79+D2SbM36s9Hdk7o/iwGIlc="
+              )
+              (mkDprintPlugin "dprint-plugin-toml" "0.7.0" "https://plugins.dprint.dev/toml-0.7.0.wasm"
+                "sha256-ASbIESaRVC0wtSpjkHbsyD4Hus6HdjjO58aRX9Nrhik="
+              )
+              (mkDprintPlugin "g-plane-malva" "0.15.1" "https://plugins.dprint.dev/g-plane/malva-v0.15.1.wasm"
+                "sha256-6ioZNF6j8y0ObHbPdNrjz3eH+WMQdry4s624eTDLnX8="
+              )
+              (mkDprintPlugin "g-plane-markup_fmt" "0.25.3"
+                "https://plugins.dprint.dev/g-plane/markup_fmt-v0.25.3.wasm"
+                "sha256-bw7cMRYmqzWYqkp7RjT+HtL5jO6+GW9h/yOGQmw+bbU="
+              )
+              (mkDprintPlugin "g-plane-pretty_yaml" "0.6.0"
+                "https://plugins.dprint.dev/g-plane/pretty_yaml-v0.6.0.wasm"
+                "sha256-QKL92nBAMX6xsjUg86AHaaVXHu2wScTKkXXBue66Aa4="
+              )
             ];
             pluginPaths = map (p: "${p}/plugin.wasm") dprintPlugins;
             pluginArgs = builtins.concatStringsSep " " pluginPaths;
@@ -191,7 +224,7 @@
                   jq
                   # Fleet deployment dispatcher (scripts/deploy.sh -> morph for
                   # the remote NixOS hosts; docs/morph-deploy-plan.md). morph
-                  # 1.8.0 is packaged in nixpkgs-26.05 (pkgs/by-name/mo/morph).
+                  # 1.8.0 is packaged in nixpkgs-26.11 (pkgs/by-name/mo/morph).
                   morph
                   # TypeScript/Node development
                   dprint
@@ -214,8 +247,8 @@
                   python3
                 ])
                 ++ [
-                  # SecretSpec from unstable — 26.05 carries a stale 0.10.1;
-                  # repos/secretspec is vendored at the unstable tag (v0.21.1).
+                  # SecretSpec from unstable — 26.11 carries 0.21.1;
+                  # repos/secretspec is vendored at the unstable tag (v0.22.0).
                   # See docs/secretspec-migration-plan.md.
                   inputs.nixpkgs-unstable.legacyPackages.${system}.secretspec
                 ];

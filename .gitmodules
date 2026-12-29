@@ -2,12 +2,12 @@
 	path = repos/home-manager
 	url = https://github.com/nix-community/home-manager.git
 	shallow = true
-	branch = release-26.05
+	branch = release-26.11
 [submodule "repos/nix-darwin"]
 	path = repos/nix-darwin
 	url = https://github.com/nix-darwin/nix-darwin.git
 	shallow = true
-	branch = nix-darwin-26.05
+	branch = nix-darwin-26.11
 [submodule "repos/crypto"]
 	path = repos/crypto
 	url = https://github.com/smallstep/crypto.git

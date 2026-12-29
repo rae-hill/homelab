@@ -14,11 +14,11 @@
 # morph evaluates each host entry as a NixOS module through its own
 # eval-machines.nix. Instead of re-listing every host's modules (drift risk),
 # each host imports the EXACT module list the flake itself evaluated (nixpkgs
-# 26.05's `_module.args.modules` exposure,
-# repos/nixpkgs-26.05/nixos/lib/eval-config.nix:118-144), with the flake's
+# 26.11's `_module.args.modules` exposure,
+# repos/nixpkgs-26.11/nixos/lib/eval-config.nix), with the flake's
 # specialArgs reconstructed verbatim (`inputs` via network.specialArgs,
 # per-host `pkgs-unstable` via a shim) and the evaluator pinned to the same
-# nixpkgs-26.05 source (network.lib/evalConfig/runCommand). Each host then
+# nixpkgs-26.11 source (network.lib/evalConfig/runCommand). Each host then
 # constructs its own pkgs from its own nixpkgs.config/overlays modules —
 # exactly like the flake eval. morph adds only its own `deployment.*` options
 # module on top (plus a healthcheck-commands.txt in system.extraDependencies
@@ -31,6 +31,10 @@
 # system-configs/<host>/default.nix needs NO change here. What DOES need manual
 # sync: the per-deployment host tables in fleet.nix / fleet-ci.nix, and the
 # tag ordering below (deploy constraints, docs/morph-deploy-plan.md §8).
+#
+# Verified against nixpkgs 26.11 (2026-12-29): morph eval resolves all four
+# fleet-ci hosts, all five nixosConfigurations eval, and the aedilis/augustus/
+# cicero toplevels build from this bridge.
 {
   # Repo root (the deployment files live in deploy/). The git+file:// flakeref
   # is REQUIRED (vs a plain path): a plain-path getFlake carries no git metadata
@@ -45,7 +49,7 @@ let
   self = builtins.getFlake ("git+file://" + toString repo);
 
   hostCfg = name: self.nixosConfigurations.${name};
-  # The flake's per-host module list, exposed by nixpkgs 26.05's eval-config
+  # The flake's per-host module list, exposed by nixpkgs 26.11's eval-config
   # (nixos/lib/eval-config.nix:118-130 modulesModule). NOTE: specialArgs are
   # NOT part of _module.args (they are externally-provided module args), so
   # `inputs`/`pkgs-unstable` are reconstructed below — identical expressions
@@ -68,9 +72,9 @@ let
 in
 {
   # The network block is identical for every deployment file: it pins morph's
-  # evaluator to OUR nixpkgs-26.05 and declares the deploy-order constraints.
+  # evaluator to OUR nixpkgs-26.11 and declares the deploy-order constraints.
   network = {
-    # Pin morph's evaluator to OUR nixpkgs-26.05 (data/eval-machines.nix head):
+    # Pin morph's evaluator to OUR nixpkgs-26.11 (data/eval-machines.nix head):
     # lib + eval-config.nix + phase-2 runCommand all come from the same
     # nixpkgs source the flake evaluates with. Deliberately NOT setting
     # network.pkgs: eval-machines would mkDefault it into every host's
@@ -79,7 +83,7 @@ in
     lib = (hostCfg "nixos").lib;
     # inputs.nixpkgs.outPath, NOT pkgs.path: the latter is a fingerprinted
     # wrapper path that is never materialized in the store ("path is not
-    # valid" at eval); the input's outPath is the real nixpkgs-26.05 source
+    # valid" at eval); the input's outPath is the real nixpkgs-26.11 source
     # the flake's pkgs are built from.
     evalConfig = "${inputs.nixpkgs.outPath}/nixos/lib/eval-config.nix";
     runCommand = (hostCfg "nixos").pkgs.runCommand;
