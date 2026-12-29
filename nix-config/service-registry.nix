@@ -156,6 +156,7 @@ let
     homelab-ui = mkCatalogDns "homelab-ui" "homelab" "augustus";
     resume-site = mkCatalogDns "resume-site" "resume" "augustus";
     habitsync = mkCatalogDns "habitsync" "habitsync" "augustus";
+    calibre = mkCatalogDns "calibre" "calibre" "augustus";
     rustical = mkCatalogDns "rustical" "rustical" "augustus";
     prometheus = mkCatalogDns "prometheus" "prometheus" "augustus";
     prometheus-client = mkCatalogDns "prometheus-client" "prometheus-client" "augustus";
@@ -352,6 +353,20 @@ in
         clientId = "habitsync";
         port = 6842;
         stateDir = "/var/lib/habitsync";
+      };
+
+      # Calibre e-book library (modules/apps/apps-calibre): calibre-web web UI on
+      # `port` (behind Caddy); calibre-server Content server on
+      # `serverPort`, loopback-only (not exposed via the catalog — it has no
+      # authentication configured). One shared library directory.
+      calibre = {
+        subdomain = "calibre";
+        domain = mkDomain "calibre";
+        url = mkUrl "calibre";
+        port = 8083;
+        serverPort = 8080;
+        stateDir = "/var/lib/calibre-web";
+        libraryDir = "/var/lib/calibre/library";
       };
 
       # CalDAV/CardDAV server (modules/productivity/rustical). Loopback TCP

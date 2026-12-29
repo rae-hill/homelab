@@ -62,6 +62,7 @@ in
       nixos.planka
       nixos.it-tools
       nixos.habitsync
+      nixos.calibre
       nixos.rustical
       nixos.failure-notifs
       nixos.prometheus
