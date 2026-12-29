@@ -257,7 +257,10 @@ in
               "technitium-dns-server.service"
               # Re-run the PKCS#12 conversion/settings push after renewal (the
               # old "technitium-provision.service" never existed; systemd 262
-              # makes the bad unit name fail the acme-order unit).
+              # makes the bad unit name fail the acme-order unit). The oneshot
+              # declares After=/Requires= technitium-dns-server.service and the
+              # token socket, so systemd waits for the DNS server job before it
+              # imports the renewed cert.
               "technitium-provision-encrypted-dns.service"
             ]; # caddy.service prepended via reloadCaddy
             reloadCaddy = true;

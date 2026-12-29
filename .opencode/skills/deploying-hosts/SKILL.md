@@ -108,6 +108,14 @@ never a standing grant**:
   units); a failed check stops a fleet rollout — triage before continuing,
   roll back that host if the activation is bad (`sudo nixos-rebuild switch
   --rollback` on the target).
+- **Tailscale upgrades defer to reboot:** `deployer-target` sets
+  `systemd.services.tailscaled.restartIfChanged = false` because the CI deploy
+  transport is Tailscale SSH — allowing switch-to-configuration to restart
+  `tailscaled` kills the activation session itself (hit on the 26.05→26.11
+  rollout, tailscale 1.104.5→1.106.3). After a deploy that bumps the tailscale
+  package, the running daemon stays on the old binary until the host is
+  rebooted or `tailscaled` is restarted manually (not from inside a
+  Tailscale SSH deploy command); confirm/plan that reboot after such a bump.
 - Spot-check the payload that changed (service responds, cert issued,
   `systemctl status <unit>`, `journalctl -u <unit> -n 50`).
 - mini: `openclaw config validate` style app-level checks per
