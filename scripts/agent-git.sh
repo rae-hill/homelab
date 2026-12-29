@@ -208,16 +208,21 @@ usage() {
 usage: agent-git <subcommand> [args...]
 
 subcommands:
-  commit [git-commit-args]   git commit --no-verify, authored + SSH-signed by
-                             the WRITE bot rae-hill-bot (identity via
-                             per-invocation `git -c`, never mutating
-                             repo/user config)
+  commit [git-commit-args]   git commit --no-verify; AUTHOR = the owner
+                             identity rae-hill <violet@rae-hill.dev> (so
+                             contributions land on her graph), COMMITTER +
+                             SSH SIGNER = the WRITE bot rae-hill-bot
+                             (GIT_AUTHOR_* + per-invocation `git -c`, never
+                             mutating repo/user config)
   push [git-push-args]       git push over the WRITE bot's 1Password SSH key
                              (temporary ssh-agent; ask-gated in the harness)
   pr create [gh-pr-create-args...]
                              create the PR as the WRITE bot rae-hill-bot
                              (GH_TOKEN from the HM sops secret github_pat_author)
-                             so the PR author is the bot, not the owner account
+                             so the PR author is the bot, not the owner account.
+                             Requires the branch to be already pushed and
+                             up to date on origin (use `agent-git push` first);
+                             pr create never pushes — the push gate stays on push.
   approve <pr-number> [...]    DISABLED — PR approvals come from PR-Agent's
                              gated auto-approval (.github/workflows/pr-agent.yml)
                              or the owner; the code-creating agent must not
@@ -441,9 +446,29 @@ cmd_pr() {
   [[ "$action" == "create" ]] ||
     die "usage: agent-git pr create [gh-pr-create-args...] (only 'create' is supported)"
   shift
+  # Require the branch to be already pushed to origin and up to date so
+  # `gh pr create` never pushes: pushing is the ask-gated `agent-git push` /
+  # `agent-git-publish` lane. (gh pr create would otherwise push using the
+  # lane SSH transport below, bypassing the push gate.)
+  local branch upstream
+  branch="$(git rev-parse --abbrev-ref HEAD)" || die "pr create: not a git worktree"
+  [[ "$branch" != "HEAD" ]] || die "pr create: detached HEAD — check out the branch to open a PR for"
+  upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" ||
+    die "pr create: branch '$branch' has no upstream. Push it first:
+agent-git:   agent-git push -u origin $branch"
+  case "$upstream" in
+    origin/*) ;;
+    *)
+      die "pr create: branch '$branch' tracks '$upstream', not origin. Push to origin first:
+agent-git:   agent-git push -u origin $branch"
+      ;;
+  esac
+  [[ "$(git rev-parse HEAD)" == "$(git rev-parse '@{u}')" ]] ||
+    die "pr create: local '$branch' is not up to date with '$upstream' — push first:
+agent-git:   agent-git push"
   # lane_or_die validates the write-lane credential and exports
-  # GIT_SSH_COMMAND for the bot's temporary SSH agent — so if gh pr create
-  # needs to push the branch it cannot fall back to the owner's identity.
+  # GIT_SSH_COMMAND for the bot's temporary SSH agent (belt-and-braces: the
+  # checks above mean gh should never need to push).
   lane_or_die
   have_cmds gh || die "pr lane unavailable: gh CLI not found"
   if [[ ! -r "$AUTHOR_PAT_FILE" || ! -s "$AUTHOR_PAT_FILE" ]]; then
