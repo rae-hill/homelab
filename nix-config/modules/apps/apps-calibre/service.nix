@@ -81,10 +81,9 @@ in
         };
       };
 
-      # calibre-server: the Content server (OPDS/browse/read), loopback-only.
-      # No auth is configured because it is not exposed outside the host; if it
-      # is ever added to the catalog it must first be given --enable-auth and a
-      # user database (calibre-server --userdb ... --manage-users -- add ...).
+      # calibre-server: the Content server (OPDS/browse/read), loopback-only,
+      # fronted by Caddy at calibre-server.plato-splunk.media behind an mTLS
+      # gate (catalog.nix) — it has no app-level authentication of its own.
       services.calibre-server = {
         enable = true;
         libraries = [ libraryDir ];
