@@ -41,9 +41,16 @@
         runtimeInputs = with pkgs; [
           curl
           coreutils
+          gawk
         ];
         text = ''
           set -euo pipefail
+
+          # Free-form operator options are shell-escaped at build time (never
+          # interpolated verbatim into the script) so a quote/$/backtick in an
+          # emoji or title prefix cannot break TITLE= or inject commands.
+          TITLE_BASE_FAILURE=${lib.escapeShellArg "${cfg.emoji} ${cfg.titlePrefix}"}
+          TITLE_BASE_RESTART=${lib.escapeShellArg "${cfg.restartEmoji} ${cfg.restartTitlePrefix}"}
 
           # systemd hands a service started by OnFailure= the MONITOR_* variables
           # below — but ONLY when the handler instance has a SINGLE triggering unit.
@@ -58,7 +65,8 @@
           # $1 is the template instance name — ExecStart passes %i, the ESCAPED
           # instance exactly as it appears in failure-notifs@<instance>.service
           # (OnFailure= instantiates it with %N = the failed unit's full name
-          # minus its type suffix). Deliberately %i, NOT %I: %I UNESCAPES,
+          # minus its type suffix; attachServices asserts .service units only).
+          # Deliberately %i, NOT %I: %I UNESCAPES,
           # turning dashes back into slashes (restic-backups-minecraft would
           # render as restic/backups/minecraft), while %i is byte-exact and —
           # unit-name escaping admits no spaces — always a single legal argv
@@ -78,12 +86,97 @@
           [ -n "$EXIT_STATUS" ] || EXIT_STATUS="unknown"
           [ -n "$INVOCATION_ID" ] || INVOCATION_ID="unknown"
 
+          # Restart classification: nixos-rebuild restarts units with a stop→start
+          # cycle; the stop often exits non-zero (143/137/130), so systemd records
+          # result=exit-code and fires OnFailure even though the unit is restarted
+          # seconds later. Wait the grace period, then check the unit's live state:
+          # active/activating/reloading, or a queued start/restart job in
+          # list-jobs (NOT deactivating/stopping), means "restarting, not failed"
+          # → send a RESTARTING notification (restart emoji + title prefix + state
+          # detail) instead of a failure alert. A crash-loop (Restart=) bumps
+          # NRestarts during the grace window — that is not a deploy stop→start,
+          # so it stays a failure alert. Only a unit still failed/inactive with no
+          # queued start/restart job (or a crash-loop) sends the failure alert.
+          SYSTEMCTL="${pkgs.systemd}/bin/systemctl"
+          UNIT="$SERVICE_NAME"
+          case "$UNIT" in
+            *.*) ;;
+            *) UNIT="$UNIT.service" ;;
+          esac
+          ACTIVE_STATE="unknown"
+          SUB_STATE="unknown"
+          NOTIFY_KIND="failure"
+          STATE_CHECKED="0"
+          RESTART_GRACE_SECONDS=${toString cfg.restartGraceSeconds}
+          if [ "$RESTART_GRACE_SECONDS" -gt 0 ]; then
+            STATE_CHECKED="1"
+            # Every systemctl call is bounded (timeout 10, coreutils): a stalled
+            # D-Bus/job-queue response must never stop the Pushover POST — on
+            # timeout the empty result falls through to the failure notification.
+            sleep "$RESTART_GRACE_SECONDS"
+            LOAD_STATE="$(timeout 10 "$SYSTEMCTL" show -p LoadState --value "$UNIT" 2>/dev/null || true)"
+            ACTIVE_STATE="$(timeout 10 "$SYSTEMCTL" show -p ActiveState --value "$UNIT" 2>/dev/null || true)"
+            SUB_STATE="$(timeout 10 "$SYSTEMCTL" show -p SubState --value "$UNIT" 2>/dev/null || true)"
+            N_RESTARTS="$(timeout 10 "$SYSTEMCTL" show -p NRestarts --value "$UNIT" 2>/dev/null || true)"
+            [ -n "$ACTIVE_STATE" ] || ACTIVE_STATE="unknown"
+            [ -n "$SUB_STATE" ] || SUB_STATE="unknown"
+            [ -n "$N_RESTARTS" ] || N_RESTARTS="0"
+            RESTART_CANDIDATE=0
+            if [ "$LOAD_STATE" = "loaded" ]; then
+              case "$ACTIVE_STATE" in
+                active|activating|reloading)
+                  if [ "$SUB_STATE" = "auto-restart" ]; then
+                    # activating/auto-restart = a FAILED unit waiting out
+                    # RestartSec for an automatic Restart= retry — not a deploy
+                    # stop→start restart; keep the failure alert.
+                    RESTART_CANDIDATE=0
+                  else
+                    RESTART_CANDIDATE=1
+                  fi
+                  ;;
+                deactivating)
+                  # stuck/stopping — never classify as restarting
+                  ;;
+                *)
+                  # A start/restart job may still be queued behind ordering deps
+                  # (e.g. a large nixos-rebuild start wave not yet reached this
+                  # unit), in which case ActiveState can read inactive/dead.
+                  # list-jobs shows the queued job; only start/restart counts.
+                  PENDING_JOB="$(timeout 10 "$SYSTEMCTL" list-jobs --no-legend --no-pager 2>/dev/null | gawk -v unit="$UNIT" '$2 == unit && ($3 == "start" || $3 == "restart") { print $3 }' || true)"
+                  [ -n "$PENDING_JOB" ] && RESTART_CANDIDATE=1
+                  ;;
+              esac
+            fi
+            # NRestarts counts automatic Restart= retries and resets to 0 on any
+            # manual start/restart (deploy stop→start) — so a non-zero value
+            # within the grace window means a crash-loop, not a deploy restart.
+            if [ "$RESTART_CANDIDATE" = 1 ] && [ "$N_RESTARTS" = "0" ]; then
+              NOTIFY_KIND="restart"
+            fi
+            if [ "$NOTIFY_KIND" = "restart" ]; then
+              echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE after ''${RESTART_GRACE_SECONDS}s grace — restarting/restarted (not failed); sending restarting notification"
+            else
+              echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE (load=$LOAD_STATE, nrestarts=$N_RESTARTS) after ''${RESTART_GRACE_SECONDS}s grace — sending failure notification"
+            fi
+          fi
+
           USER_KEY="$(cat "$PUSHOVER_USER_KEY_FILE")"
           API_TOKEN="$(cat "$PUSHOVER_TOKEN_FILE")"
 
-          TITLE="${cfg.emoji} ${cfg.titlePrefix}: $SERVICE_NAME"
+          if [ "$NOTIFY_KIND" = "restart" ]; then
+            TITLE="$TITLE_BASE_RESTART: $SERVICE_NAME"
+            STATUS_LINE="Status: RESTARTING (not failed) — state $ACTIVE_STATE/$SUB_STATE after the grace window"
+          else
+            TITLE="$TITLE_BASE_FAILURE: $SERVICE_NAME"
+            if [ "$STATE_CHECKED" = "1" ]; then
+              STATUS_LINE="Status: FAILED — state $ACTIVE_STATE/$SUB_STATE"
+            else
+              STATUS_LINE="Status: FAILED (state check disabled)"
+            fi
+          fi
           MESSAGE="Unit: $SERVICE_NAME
           Host: ${config.networking.hostName}
+          $STATUS_LINE
           Result: $SERVICE_RESULT
           Exit code: $EXIT_CODE
           Exit status: $EXIT_STATUS
@@ -101,7 +194,7 @@
             https://api.pushover.net/1/messages.json
 
           echo ""
-          echo "failure-notifs: pushover notification sent for $SERVICE_NAME (result=$SERVICE_RESULT, exit=$EXIT_CODE/$EXIT_STATUS)"
+          echo "failure-notifs: pushover notification sent for $SERVICE_NAME (kind=$NOTIFY_KIND, result=$SERVICE_RESULT, exit=$EXIT_CODE/$EXIT_STATUS)"
         '';
       };
 
@@ -161,9 +254,38 @@
           default = "🚨";
         };
 
+        restartEmoji = lib.mkOption {
+          type = lib.types.str;
+          default = "🔄";
+          description = "Emoji prepended to the notification title when the unit is restarting rather than failed.";
+        };
+
+        restartTitlePrefix = lib.mkOption {
+          type = lib.types.str;
+          default = "systemd restarting";
+          description = "Title prefix for notifications about units that are restarting rather than failed.";
+        };
+
+        restartGraceSeconds = lib.mkOption {
+          type = lib.types.ints.unsigned;
+          default = 20;
+          description = ''
+            Seconds the notification handler waits before sending a Pushover
+            message. After the wait it checks the unit's current ActiveState
+            and asks systemd for the job queue; if the unit is active,
+            activating, or reloading, or has a queued start/restart job (not
+            merely deactivating/stopping), and NRestarts is 0 (a deploy
+            stop→start resets it; automatic Restart= crash-retries increment
+            it), it sends a "restarting" notification (restartEmoji +
+            restartTitlePrefix + state detail) instead of a failure alert. 0
+            disables the wait and the state check (every notification is a
+            failure alert).
+          '';
+        };
+
         attachServices = lib.mkOption {
           type = lib.types.listOf lib.types.str;
-          description = "systemd units to attach OnFailure=failure-notifs@%N.service to.";
+          description = "systemd **service** units (systemd.services keys, with or without .service suffix) to attach OnFailure=failure-notifs@%N.service to. Non-.service units are rejected by an assertion because %N strips the type suffix.";
           default = [ ];
         };
 
@@ -181,6 +303,11 @@
       };
 
       config = lib.mkIf cfg.enable {
+        assertions = map (name: {
+          assertion = !(lib.hasInfix "." name) || lib.hasSuffix ".service" name;
+          message = "services.failure-notifs.attachServices: '${name}' must be a systemd service unit — the failure-notifs@%N.service template strips the type suffix, so non-.service units cannot be monitored.";
+        }) cfg.attachServices;
+
         # Register the notifier script + wrapper with the ShellCheck gate
         # (building the wrapper also lints its glue — a build-closure
         # dependency via getExe).
@@ -208,6 +335,10 @@
             serviceConfig = {
               Type = "oneshot";
               User = "root";
+              # Derived from the configurable grace window + the curl retry budget
+              # (4 × 20s max-time + retry delays ≈ 95s) so raising
+              # restartGraceSeconds can never get the handler killed mid-flight.
+              TimeoutStartSec = "${toString (cfg.restartGraceSeconds + 180)}s";
               # ExecStart is the SecretSpec wrapper: it resolves the Pushover
               # credentials (scope failure-notifs-<host>, as_path → 0400
               # child-lifetime temp files) and its glue exports
@@ -232,9 +363,12 @@
             value = {
               # %N = the failing unit's full name minus its type suffix, so
               # `foo.service` → `failure-notifs@foo.service` (systemd.unit(5)
-              # Example 3). A distinct instance per unit ⇒ systemd passes
-              # MONITOR_* (systemd.exec(5)). attachServices never lists the
-              # handler itself, so there is no recursive OnFailure chain.
+              # Example 3). attachServices asserts entries are .service units,
+              # so stripping the suffix is safe (a non-service unit cannot be
+              # attached and would otherwise query the wrong unit). A distinct
+              # instance per unit ⇒ systemd passes MONITOR_* (systemd.exec(5)).
+              # attachServices never lists the handler itself, so there is no
+              # recursive OnFailure chain.
               unitConfig.OnFailure = [ "failure-notifs@%N.service" ];
             };
           }) cfg.attachServices
