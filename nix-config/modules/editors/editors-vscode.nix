@@ -27,8 +27,12 @@
               elmtooling.elm-ls-vscode
               unifiedjs.vscode-mdx
               jnoortheen.nix-ide
-              # GitHub Copilot / Copilot Chat are built into VS Code now;
-              # nixpkgs-unstable removed both extensions (2026-12-11).
+              # Copilot is built into VS Code 1.151.1 (verified in the stock
+              # package: resources/app/extensions/copilot = copilot-chat
+              # 0.79.0 "GitHub Copilot"). nixpkgs-unstable removed both
+              # marketplace extension aliases on 2026-12-11:
+              #   github.copilot -> "removed due to upstream deprecation"
+              #   github.copilot-chat -> "moved to be part of VS Code"
               arrterian.nix-env-selector
               vue.volar
               vue.vscode-typescript-vue-plugin

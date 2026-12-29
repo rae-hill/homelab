@@ -13,6 +13,8 @@
       nssmdns4 = true;
       # nixpkgs 26.11 replaced the `publish.{enable,userServices}` booleans with
       # the avahi-daemon.conf settings (inverted semantics: disable-* = false).
+      # These four keys mirror the module's own legacy-option translation
+      # (avahi-daemon.nix), verified against services.avahi.settings.publish.
       settings.publish = {
         "disable-publishing" = false;
         "disable-user-service-publishing" = false;

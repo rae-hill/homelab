@@ -73,8 +73,11 @@
 # from nixpkgs instead — python313Packages.av (19.0.1 in 26.11; the lock
 # pins 17.0.1), built against nix ffmpeg/gnutls with ordinary store RPATHs.
 # It enters the closure via buildPythonApplication's `dependencies` →
-# site.addsitedir in the wrapper. The network app is untouched (no
-# exclusions) so its closure stays byte-identical to the verified build.
+# site.addsitedir in the wrapper. Compatibility with av 19 is smoke-tested at
+# build time: protect's pythonImportsCheck includes uiprotect and
+# uiprotect.stream (stream.py imports av at module load and wraps
+# av.FFmpegError). The network app takes no exclusions and keeps the
+# uv.lock-pinned wheelhouse closure.
 #
 # Secrets (runbook: docs/unifi-mcp.md §4). The launchers resolve credentials
 # in this order:
@@ -141,6 +144,9 @@ let
       # uv package names to DROP from the locked wheelhouse because a
       # nix-native build replaces them (see the `av` note in the header).
       excludePackages ? [ ],
+      # Extra modules imported by pythonImportsCheck (protect adds uiprotect,
+      # which imports PyAV at module load — the av-compatibility smoke test).
+      extraImportsCheck ? [ ],
       # nix-native python deps, added to the wrapper's sys.path via
       # buildPythonApplication's `dependencies` — empty for the network app so
       # its closure stays byte-identical to the shipping build.
@@ -259,7 +265,8 @@ let
         appModule
         "unifi_core"
         "unifi_mcp_shared"
-      ];
+      ]
+      ++ extraImportsCheck;
 
       # Upstream's suite needs the dev dependency group (pytest plugins,
       # pytest-socket); tests run in upstream CI against the same lock.
@@ -288,8 +295,8 @@ let
       module = "unifi_network_mcp";
       # FOD hash over the locked third-party wheelhouse for this app.
       wheelsHash = "sha256-vY+BV341E9q9VZR6Ckua4ININPtalrq3Kqr9aprKTyU=";
-      # No native replacements: the network closure (and thus this package)
-      # must stay byte-identical to the build verified working end-to-end.
+      # No native replacements: the network closure stays the uv.lock-pinned
+      # wheelhouse set (no exclusions).
       description = "UniFi Network MCP server (uv.lock-pinned closure)";
     };
     protect = {
@@ -303,6 +310,12 @@ let
       # python313Packages.av (19.0.1 in 26.11; the lock pins 17.0.1) so the
       # auditwheel bundle's missing libz/gnutls RPATH problem never occurs.
       useNativeAv = true;
+      # uiprotect imports PyAV at module load; importing it (and stream.py)
+      # during pythonImportsCheck smoke-tests av 19.0.1 compatibility.
+      extraImportsCheck = [
+        "uiprotect"
+        "uiprotect.stream"
+      ];
       wheelsHash = "sha256-ucipOdPPl4cy3JBKSNcLXn+tzME1AMOLut2bapWg1Ec=";
       description = "UniFi Protect MCP server (uv.lock-pinned closure)";
     };
@@ -326,6 +339,7 @@ let
       appModule = spec.module;
       wheelsHash = spec.wheelsHash;
       excludePackages = lib.optional (spec.useNativeAv or false) "av";
+      extraImportsCheck = spec.extraImportsCheck or [ ];
       nativeDeps = lib.optional (spec.useNativeAv or false) pkgs.python313Packages.av;
     };
 

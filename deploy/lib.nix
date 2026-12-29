@@ -31,6 +31,10 @@
 # system-configs/<host>/default.nix needs NO change here. What DOES need manual
 # sync: the per-deployment host tables in fleet.nix / fleet-ci.nix, and the
 # tag ordering below (deploy constraints, docs/morph-deploy-plan.md §8).
+#
+# Verified against nixpkgs 26.11 (2026-12-29): morph eval resolves all four
+# fleet-ci hosts, all five nixosConfigurations eval, and the aedilis/augustus/
+# cicero toplevels build from this bridge.
 {
   # Repo root (the deployment files live in deploy/). The git+file:// flakeref
   # is REQUIRED (vs a plain path): a plain-path getFlake carries no git metadata
