@@ -41,6 +41,7 @@
         runtimeInputs = with pkgs; [
           curl
           coreutils
+          gawk
         ];
         text = ''
           set -euo pipefail
@@ -86,6 +87,7 @@
           # → send a RESTARTING notification (restart emoji + title prefix + state
           # detail) instead of a failure alert. Only a unit still failed/inactive
           # after the grace window sends the failure alert.
+          SYSTEMCTL="${pkgs.systemd}/bin/systemctl"
           UNIT="$SERVICE_NAME"
           case "$UNIT" in
             *.*) ;;
@@ -97,19 +99,30 @@
           RESTART_GRACE_SECONDS=${toString cfg.restartGraceSeconds}
           if [ "$RESTART_GRACE_SECONDS" -gt 0 ]; then
             sleep "$RESTART_GRACE_SECONDS"
-            ACTIVE_STATE="$("${pkgs.systemd}/bin/systemctl" show -p ActiveState --value "$UNIT" 2>/dev/null || true)"
-            SUB_STATE="$("${pkgs.systemd}/bin/systemctl" show -p SubState --value "$UNIT" 2>/dev/null || true)"
+            ACTIVE_STATE="$("$SYSTEMCTL" show -p ActiveState --value "$UNIT" 2>/dev/null || true)"
+            SUB_STATE="$("$SYSTEMCTL" show -p SubState --value "$UNIT" 2>/dev/null || true)"
             [ -n "$ACTIVE_STATE" ] || ACTIVE_STATE="unknown"
             [ -n "$SUB_STATE" ] || SUB_STATE="unknown"
+            PENDING_JOB=""
             case "$ACTIVE_STATE" in
-              active|activating|reloading|deactivating)
+              active|activating|reloading)
                 NOTIFY_KIND="restart"
-                echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE after ''${RESTART_GRACE_SECONDS}s grace — restarting/restarted (not failed); sending restarting notification"
                 ;;
               *)
-                echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE after ''${RESTART_GRACE_SECONDS}s grace — sending failure notification"
+                # A start/restart job may still be queued behind ordering deps
+                # (e.g. a large nixos-rebuild start wave not yet reached this
+                # unit), in which case ActiveState can read inactive/dead.
+                # list-jobs shows the queued job; only start/restart counts —
+                # a unit stuck deactivating/stopping must still page.
+                PENDING_JOB="$("$SYSTEMCTL" list-jobs --no-legend --no-pager 2>/dev/null | gawk -v unit="$UNIT" '$2 == unit && ($3 == "start" || $3 == "restart") { print $3; exit }')"
+                [ -n "$PENDING_JOB" ] && NOTIFY_KIND="restart"
                 ;;
             esac
+            if [ "$NOTIFY_KIND" = "restart" ]; then
+              echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE after ''${RESTART_GRACE_SECONDS}s grace — restarting/restarted (not failed); sending restarting notification"
+            else
+              echo "failure-notifs: unit $SERVICE_NAME is $ACTIVE_STATE/$SUB_STATE after ''${RESTART_GRACE_SECONDS}s grace — sending failure notification"
+            fi
           fi
 
           USER_KEY="$(cat "$PUSHOVER_USER_KEY_FILE")"
@@ -281,9 +294,10 @@
             serviceConfig = {
               Type = "oneshot";
               User = "root";
-              # Covers restartGraceSeconds (default 20s) + the curl retry budget
-              # (4 × 20s max-time + retry delays) without hitting the default 90s.
-              TimeoutStartSec = "3min";
+              # Derived from the configurable grace window + the curl retry budget
+              # (4 × 20s max-time + retry delays ≈ 95s) so raising
+              # restartGraceSeconds can never get the handler killed mid-flight.
+              TimeoutStartSec = "${toString (cfg.restartGraceSeconds + 180)}s";
               # ExecStart is the SecretSpec wrapper: it resolves the Pushover
               # credentials (scope failure-notifs-<host>, as_path → 0400
               # child-lifetime temp files) and its glue exports
