@@ -21,9 +21,14 @@
 # this approval counts toward the ruleset's required approval. The code-creating
 # agent does NOT approve its own PR (agent-git approve is not used for PRs).
 #
-# Model: OpenRouter Claude Haiku 5.5 (fallback 4.5) via repo secret
-# OPENROUTER_API_KEY. Host-only settings (enable_auto_approval, max_changed_lines,
-# ...) are set here because .pr_agent.toml cannot change them.
+# Model: NeuralWatt via its OpenAI-compatible Chat Completions endpoint
+# (https://api.neuralwatt.com/v1), repo secret NEURALWATT_API_KEY.
+# Model IDs use LiteLLM's `openai/<id>` prefix; primary is `nw-flash` (NeuralWatt's
+# latest-flash tracking alias), fallback `deepseek-v4.1-flash`. NeuralWatt's public
+# catalog has no Claude/Haiku — if your authenticated catalog exposes a private
+# model, change CONFIG__MODEL/CONFIG__FALLBACK_MODELS below.
+# Host-only settings (enable_auto_approval, max_changed_lines, ...) are set here
+# because .pr_agent.toml cannot change them.
 #
 # Image: pragent/pr-agent 0.51.0-github_action pinned by OCI index digest.
 name: PR Agent
@@ -57,10 +62,13 @@ jobs:
         uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER__KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          CONFIG__MODEL: "openrouter/anthropic/claude-haiku-5.5"
-          CONFIG__FALLBACK_MODELS: '["openrouter/anthropic/claude-haiku-4.5"]'
+          OPENAI_API_KEY: ${{ secrets.NEURALWATT_API_KEY }}
+          OPENAI__KEY: ${{ secrets.NEURALWATT_API_KEY }}
+          OPENAI_API_BASE: "https://api.neuralwatt.com/v1"
+          OPENAI__API_BASE: "https://api.neuralwatt.com/v1"
+          CONFIG__MODEL: "openai/nw-flash"
+          CONFIG__FALLBACK_MODELS: '["openai/deepseek-v4.1-flash"]'
+          CONFIG__CUSTOM_MODEL_MAX_TOKENS: "200000"
           CONFIG__ENABLE_AUTO_APPROVAL: "true"
           PR_REVIEWER__REQUIRE_MERGE_RECOMMENDATION: "true"
           PR_REVIEWER__REQUIRE_RISK_ASSESSMENT: "true"
