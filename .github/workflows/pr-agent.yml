@@ -28,7 +28,11 @@
 # catalog has no Claude/Haiku — if your authenticated catalog exposes a private
 # model, change CONFIG__MODEL/CONFIG__FALLBACK_MODELS below.
 # Host-only settings (enable_auto_approval, max_changed_lines, ...) are set here
-# because .pr_agent.toml cannot change them.
+# because .pr_agent.toml cannot change them. NEURALWATT_API_KEY is an
+# environment-scoped secret on the `github-actions-pr-reviewer` environment, so
+# the job names that environment (environment secrets are injected ONLY into
+# jobs that reference the environment — same pattern as deploy.yml's
+# `github-actions-deploy` environment).
 #
 # Image: pragent/pr-agent 0.51.0-github_action pinned by OCI index digest.
 name: PR Agent
@@ -50,6 +54,7 @@ jobs:
        contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
        startsWith(github.event.comment.body, '/'))
     runs-on: ubuntu-latest
+    environment: github-actions-pr-reviewer
     timeout-minutes: 20
     permissions:
       contents: read
