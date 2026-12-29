@@ -18,8 +18,10 @@
 #     §8.5) is preserved: nothing here depends on step-ca or Kanidm.
 #  3. The `nixos` (workstation) entry is DROPPED: the workstation and the
 #     home-manager configs are excluded from CI by owner requirement.
-#  4. praeconinus keeps substituteOnDestination = true (aarch64 cross-build
-#     relief — unchanged semantics).
+#  4. every host sets substituteOnDestination = true so each target pulls
+#     cacheable closure paths from cache.nixos.org instead of receiving a
+#     multi-GB full OS upgrade over the Tailscale SSH transport (observed on
+#     the 26.05->26.11 rollout: ~18 GB per x86 host at ~3 MB/s = ~90 min).
 #
 # Why a second file instead of env-var branching inside fleet.nix: morph
 # evaluation is impure (`builtins.getFlake` on a path) so `builtins.getEnv`
@@ -37,18 +39,21 @@ in
     targetHost = "aedilis.neko-bicolor.ts.net";
     targetUser = "deployer";
     tags = [ "dns" ];
+    substituteOnDestination = true;
   };
 
   augustus = lib'.mkHost "augustus" {
     targetHost = "augustus.neko-bicolor.ts.net";
     targetUser = "deployer";
     tags = [ "idm" ];
+    substituteOnDestination = true;
   };
 
   cicero = lib'.mkHost "cicero" {
     targetHost = "cicero.neko-bicolor.ts.net";
     targetUser = "deployer";
     tags = [ "ca" ];
+    substituteOnDestination = true;
   };
 
   praeconinus = lib'.mkHost "praeconinus" {
