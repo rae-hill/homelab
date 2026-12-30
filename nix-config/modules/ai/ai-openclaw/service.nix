@@ -289,6 +289,53 @@
         },
       '');
 
+      # Planka MCP server for mini — first-party Effect-TS stdio server
+      # (packages/planka-mcp; modules/ai/mcp-planka) for ticket management. Gated OFF
+      # until the owner provisions the Planka agent API key in
+      # modules/ai/ai-openclaw/secrets/mini.yaml under `planka_agent_api_key`.
+      # Runbook: docs/planka-mcp.md.
+      plankaMcpEnabled = false;
+      plankaMcp = inputs.self.packages.aarch64-darwin.planka-mcp;
+
+      plankaMcpJson5 = lib.optionalString plankaMcpEnabled (indent4 ''
+        // Planka — first-party ticket management MCP server. Gated by
+        // plankaMcpEnabled in modules/ai/ai-openclaw/service.nix; provisioning
+        // runbook: docs/planka-mcp.md. Only the credential PATH reaches the gateway
+        // env; the server reads PLANKA_API_KEY_FILE at startup.
+        "planka": {
+          command: "${plankaMcp}/bin/planka-mcp",
+          env: {
+            PLANKA_BASE_URL: "https://planka.plato-splunk.media/api",
+            PLANKA_API_KEY_FILE: "''${PLANKA_API_KEY_FILE}",
+          },
+          // Conservative allowlist: all read + ticket-progress write tools from
+          // packages/planka-mcp (no delete/admin/project or webhook tools exist).
+          toolFilter: { include: [
+            "list_projects",
+            "get_board",
+            "list_cards",
+            "get_card",
+            "list_comments",
+            "list_users",
+            "list_board_actions",
+            "list_card_actions",
+            "get_task_list",
+            "create_card",
+            "update_card",
+            "move_card",
+            "add_comment",
+            "create_task_list",
+            "add_task",
+            "update_task",
+            "add_card_label",
+            "remove_card_label",
+            "assign_card",
+            "unassign_card",
+            "claim_card",
+          ] },
+        },
+      '');
+
       # Nix-managed BASE config sections, rendered into the store under
       # /etc/openclaw/base (environment.etc below — kept for other tooling and docs) and
       # SYNCED by the gateway wrapper as real copies into ~/.openclaw/base/, which the
@@ -374,6 +421,7 @@
             },
         ${onepasswordMcpJson5}
         ${grafanaMcpJson5}
+        ${plankaMcpJson5}
           },
         }
         EOF
@@ -459,7 +507,8 @@
         "proton_bridge_password"
       ]
       ++ lib.optional onepasswordMcpEnabled "op_service_account_token"
-      ++ lib.optional grafanaMcpEnabled "grafana_sa_token";
+      ++ lib.optional grafanaMcpEnabled "grafana_sa_token"
+      ++ lib.optional plankaMcpEnabled "planka_agent_api_key";
       secretPath = name: config.sops.secrets.${name}.path;
 
       # Waits for sops-install-secrets (boot race with the login agent), syncs the
@@ -569,6 +618,11 @@
           # mcp.json5 via env substitution from this process env. Gated: docs/grafana-mcp.md.
           export GRAFANA_SERVICE_ACCOUNT_TOKEN="$(cat "${secretPath "grafana_sa_token"}")"
         ''}
+        ${lib.optionalString plankaMcpEnabled ''
+          # Planka agent API key PATH (value stays in the sops secret file; the
+          # planka-mcp server reads PLANKA_API_KEY_FILE itself). Gated: docs/planka-mcp.md.
+          export PLANKA_API_KEY_FILE="${secretPath "planka_agent_api_key"}"
+        ''}
 
         exec ${openclaw}/bin/openclaw gateway run
       '';
@@ -579,7 +633,8 @@
         protonMailMcp
       ]
       ++ lib.optional onepasswordMcpEnabled onepasswordMcpSa
-      ++ lib.optional grafanaMcpEnabled grafanaMcp;
+      ++ lib.optional grafanaMcpEnabled grafanaMcp
+      ++ lib.optional plankaMcpEnabled plankaMcp;
 
       # Nix-managed base config sections, still exposed as /etc/openclaw/base (a symlink
       # into the store) for other tooling and docs — the GATEWAY reads the copies the

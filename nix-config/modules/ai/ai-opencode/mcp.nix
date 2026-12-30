@@ -126,6 +126,7 @@
       mcpUnifiNetwork = inputs.self.packages.${system}.mcp-unifi-network;
       mcpUnifiProtect = inputs.self.packages.${system}.mcp-unifi-protect;
       notificationMcp = inputs.self.packages.${system}.notification-mcp;
+      plankaMcp = inputs.self.packages.${system}.planka-mcp;
 
       # Grafana SA token (modules/ai/mcp-grafana/secrets/nixos.yaml, key
       # `grafana_sa_token`) — created by the owner at provisioning time
@@ -171,6 +172,13 @@
       # hard-fails pre-token.
       notificationSopsFile = ../mcp-notification/secrets/nixos.yaml;
       hasNotificationCredentials = builtins.pathExists notificationSopsFile;
+
+      # Planka agent API key (modules/ai/mcp-planka/secrets/nixos.yaml, key
+      # `planka_agent_api_key`) — owner-provisioned once the Planka 2.1.0 agent
+      # user is minted (docs/planka-mcp.md). Gated pathExists so home activation
+      # stays green until then.
+      plankaSopsFile = ../mcp-planka/secrets/nixos.yaml;
+      hasPlankaApiKey = builtins.pathExists plankaSopsFile;
     in
     {
       # Gate on the encrypted file existing: sops-nix checks sopsFile with
@@ -213,6 +221,11 @@
           };
           notify_pushover_token = {
             sopsFile = notificationSopsFile;
+          };
+        })
+        // (lib.optionalAttrs hasPlankaApiKey {
+          planka_agent_api_key = {
+            sopsFile = plankaSopsFile;
           };
         });
 
@@ -294,6 +307,19 @@
           # sops paths so drift is impossible (shell-ssh-sk pattern).
           environment.PUSHOVER_USER_KEY_FILE = config.sops.secrets.notify_pushover_user_key.path;
           environment.PUSHOVER_TOKEN_FILE = config.sops.secrets.notify_pushover_token.path;
+        };
+      }
+      // lib.optionalAttrs hasPlankaApiKey {
+        "planka" = {
+          type = "local";
+          command = [ "${plankaMcp}/bin/planka-mcp" ];
+          # NON-secret path only: the server reads PLANKA_API_KEY_FILE at startup;
+          # the value never enters opencode.json or the store. T3 inherits this
+          # server through its opencode driver (docs/mcp-servers.md §3).
+          environment = {
+            PLANKA_BASE_URL = "https://planka.plato-splunk.media/api";
+            PLANKA_API_KEY_FILE = config.sops.secrets.planka_agent_api_key.path;
+          };
         };
       };
     };

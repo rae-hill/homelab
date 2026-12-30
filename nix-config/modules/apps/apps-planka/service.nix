@@ -95,7 +95,11 @@ in
       };
 
       virtualisation.oci-containers.containers.planka = {
-        image = "ghcr.io/plankanban/planka:2.0.0-rc.4";
+        # 2.1.0 is the last Community release with OIDC/SSO AND X-Api-Key API keys
+        # (2.2.0 moved OIDC/SSO to Pro and deactivates SSO users; rc.4 has no API
+        # keys and blocks password login under OIDC_ENFORCED=true). Do NOT bump past
+        # 2.1.x without migrating identity off Community OIDC. See docs/planka-mcp.md.
+        image = "ghcr.io/plankanban/planka:2.1.0";
 
         user = "${toString config.users.users.planka.uid}:${toString config.users.groups.planka.gid}";
 
