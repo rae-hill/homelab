@@ -40,12 +40,16 @@
     # (deploying-hosts skill); the running daemon stays healthy meanwhile.
     systemd.services.tailscaled.restartIfChanged = false;
 
-    # NetworkManager-wait-online (nm-online -s) is a boot-time gate only; during
-    # a full OS upgrade's mass unit restart it can time out (60s -> failed unit)
-    # and on 26.11 Grafana gained wants/after network-online.target, so its
-    # start was blocked and the activation failed. The servers have static
-    # networking; disable the wait-online gate (network-online.target still
-    # exists and completes immediately).
-    systemd.services.NetworkManager-wait-online.enable = false;
+    # NetworkManager-wait-online (nm-online -s) keeps its boot-time
+    # network-online.target ordering guarantee, but during a full OS upgrade's
+    # mass unit restart NetworkManager + wait-online restart together and
+    # nm-online's default 60s budget (NM_ONLINE_TIMEOUT) expired, leaving a
+    # failed unit that blocked 26.11's Grafana (wants/after
+    # network-online.target) and failed the activation. Give the gate a wider
+    # budget instead of disabling it (boot ordering stays intact).
+    systemd.services.NetworkManager-wait-online = {
+      environment.NM_ONLINE_TIMEOUT = "180";
+      serviceConfig.TimeoutStartSec = "240s";
+    };
   };
 }
