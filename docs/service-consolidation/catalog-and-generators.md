@@ -159,7 +159,7 @@ become unrepresentable** and no "required when X" documentation is needed:
 
 | Concern              | ❌ old (enum + booleans/nullables)                               | ✅ new (`attrTag`)                                                                     |
 | -------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `backend`            | `kind = enum; port = nullOr; root = nullOr`                      | `{ reverseProxy.port } \| { static.root } \| { none } \| { raw }`                      |
+| `backend`            | `kind = enum; port = nullOr; root = nullOr`                      | `{ reverseProxy.port } \| { static.root \| static.package } \| { none } \| { raw }`    |
 | `tls.cert`           | `ca = nullOr enum` + sibling `acmePort`, `certGroup`, `reload*`… | `{ shared } \| { own = { ca; acmePort; certGroup; reload*; postRun; challenge } }`     |
 | `tls.gate`           | `gate = enum` + sibling `mtlsTrustPoolFile = nullOr`             | `{ none } \| { oidc } \| { mtls.trustPoolFile } \| { mtlsAllowlist.trustPoolFile }`    |
 | `tls…challenge.body` | `body = enum` + sibling `redirectToHttps`                        | `{ handle.redirectToHttps } \| { bare }`                                               |
@@ -406,11 +406,14 @@ via `tagOf`/`payloadOf`:
       '';
 
     # backend directive — switch on the backend attrTag. 127.0.0.1 upstream (approved §7.8 #22).
-    backendBlock = e:
+    # backend.static takes either `root` (a path/derivation) or `package` (a name in
+    # inputs.self.packages.<host-system>, resolved lazily by the host renderer).
+    backendBlock = hostCfg: e:
       let kind = tagOf e.backend; in
       if kind == "reverseProxy" then "reverse_proxy 127.0.0.1:${toString e.backend.reverseProxy.port}\n"
       else if kind == "static" then ''
-        root * ${e.backend.static.root}
+        root * ${if e.backend.static.root != null then e.backend.static.root
+                 else inputs.self.packages.${hostCfg.nixpkgs.hostPlatform.system}.${e.backend.static.package}}
         header /*.html Cache-Control "no-cache, must-revalidate"
         file_server
       ''
@@ -801,7 +804,7 @@ For planka this reproduces `originUrl = "${url}/oidc-callback"`, `originLanding 
 | ------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `services/it-tools.nix`         | `reverse_proxy localhost:47309`                                              | `backend.reverseProxy.port=47309`, `tls.cert.shared={}`, `access.scope.tailnet={}`, `dns.tailnet={}`                                                                                                  |
 | `services/planka.nix`           | `reverse_proxy` + full oauth2 block                                          | `backend.reverseProxy.port=1337`, `tls.cert.shared={}`, `oidc={client.basic.secretRef=…; callbackPath="/oidc-callback"; …}`                                                                           |
-| `features/homelab-ui/caddy.nix` | `root * <pkg>` + `file_server` + tracing                                     | `backend.static.root=<pkg>`, `tls.cert.shared={}`                                                                                                                                                     |
+| `features/homelab-ui/caddy.nix` | `root * <pkg>` + `file_server` + tracing                                     | `backend.static.package="homelab-ui"` (lazy host-system resolution), `tls.cert.shared={}`                                                                                                                                                     |
 | `services/kanidm.nix`           | explicit `tls … fullchain/key` + tracing + proxy; manual cert on `idm` group | `backend.raw={}`, `tls.cert.own={ca="internal"; acmePort=64073; certGroup="idm"; reloadServices=["kanidm.service"]; challenge.body.bare={};}`, `extraCaddyConfig` for the `tls_server_name` transport |
 | `features/technitium/caddy.nix` | mTLS `client_auth` + path allowlist                                          | `tls.gate.mtlsAllowlist.trustPoolFile=…`, `extraCaddyConfig` for the `@node/@dns/@login` allowlist                                                                                                    |
 | aedilis internal certs          | `security.acme.certs` + direct tailnet acmePort                              | `tls.cert.own={ca="internal"; challenge={via="direct"; iface="tailscale0";};}` (→ firewall opens 22481/22483)                                                                                         |
