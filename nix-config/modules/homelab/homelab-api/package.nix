@@ -31,7 +31,7 @@ let
 
       yarnOfflineCache = fetcher.fetchYarnBerryDeps {
         inherit src missingHashes;
-        hash = "sha256-QW5xi7vxlJDoSdcNq7xYgpFZb/taaPwtkUt6WxTBDQs=";
+        hash = "sha256-6C22+VF5mhkddYrsFb25fdUbiPIA/iER1W7lJnY9RzA=";
       };
     in
     pkgs.stdenv.mkDerivation {

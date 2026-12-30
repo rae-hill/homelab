@@ -182,6 +182,27 @@ let
       "tool_index"
     ];
 
+  # Planka MCP (modules/ai/mcp-planka, packages/planka-mcp): ticket management.
+  # Same opencode gate semantics: catch-all ask FIRST, read allows AFTER. Ticket
+  # writes (create/update/move/comment/task/label/assign/claim) stay ask-gated in
+  # plain opencode sessions; OpenClaw's own toolFilter is the autonomous lane's
+  # allowlist. New write tools default to ask.
+  askPlankaCatchall = [
+    (ask "planka_*" "*")
+  ];
+
+  allowPlankaReads = map (tool: allow "planka_${tool}" "*") [
+    "get_board"
+    "get_card"
+    "get_task_list"
+    "list_board_actions"
+    "list_card_actions"
+    "list_cards"
+    "list_comments"
+    "list_projects"
+    "list_users"
+  ];
+
   allowRepoEdit = allow "edit" "*";
 
   # Notification MCP (modules/ai/mcp-notification): the `notify` tool pages the
@@ -382,11 +403,15 @@ in
       # ask — they are additionally refused by the server-side read-only
       # fence.
       ++ askUnifiCatchall
+      # planka-lane default: every Planka ticket tool asks unless a later read
+      # allow matches; progress writes stay human-gated (see askPlankaCatchall)
+      ++ askPlankaCatchall
       # 2. specific allows — override askShell "*" and the MCP catch-alls
       # (later position)
       ++ allowShellPrograms
       ++ allowGitguardianReads
       ++ allowUnifiReads
+      ++ allowPlankaReads
       # notification `notify` — an ALLOW, not a gate (see allowNotificationNotify);
       # sits in the specific-allows block for the same findLast ordering reason.
       ++ [ allowNotificationNotify ]

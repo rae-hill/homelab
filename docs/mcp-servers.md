@@ -230,6 +230,15 @@ Then run the repo gates (`nix build .#checks.x86_64-linux.formatting`, `yarn lin
   env — upstream has no `_FILE` form) + t3 inheritance. openclaw deliberately NOT wired
   (mini's agent does not open PRs — plan §5.3 of `docs/agentic-cicd-plan.md`). Full
   runbook and owner steps: `docs/github-mcp.md`.
+- **Planka (ticket management):** first-party Effect-TS package `packages/planka-mcp`
+  (packaged by `modules/ai/mcp-planka/package.nix` + secretspec) exposing read + write board/task/
+  comment/claim tools over Planka's REST API with `X-Api-Key`. Workstation: pathExists-gated entry
+  in `modules/ai/ai-opencode/mcp.nix` (`PLANKA_API_KEY_FILE` from sops); T3 inherits. OpenClaw:
+  gated `plankaMcpJson5` block + `plankaMcpEnabled`/`secretNames`/wrapper export in
+  `modules/ai/ai-openclaw/service.nix` (`PLANKA_API_KEY_FILE` path only). Permissions:
+  `planka_*` catch-all ask + read allows in `modules/ai/ai-opencode/permissions.nix`. Requires
+  Planka 2.1.0 (API keys; last Community OIDC release). Full runbook/provisioning/triggers:
+  `docs/planka-mcp.md`.
 - **GitGuardian (required-check false-positive triage):** `modules/ai/mcp-gitguardian/`
   (builds upstream ggmcp from its own `uv.lock` via a wheelhouse FOD — not in nixpkgs,
   not on PyPI — plus the token-resolving/headless wrapper + secretspec) + a
