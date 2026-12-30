@@ -650,6 +650,24 @@ let
     entryType;
 
   entryType = sharedSchema lib;
+
+  # Host-side read-only view of the global catalog (kept for introspection/tests and
+  # the generator modules). It is NOT a separate source of truth: definitions live in
+  # `flake.catalog`. Re-validate with the same typed entry schema: strip the read-only
+  # derived fields (fqdn/url) before handing the evaluated values back as defaults,
+  # because read-only options cannot be set a second time.
+  hostCatalogOption = lib.mkOption {
+    type = lib.types.attrsOf entryType;
+    readOnly = true;
+    default = lib.mapAttrs (
+      _: e:
+      builtins.removeAttrs e [
+        "fqdn"
+        "url"
+      ]
+    ) topLevel.config.flake.catalog;
+    description = "Read-only typed host view of the global flake catalog.";
+  };
 in
 {
   options.flake.catalog = lib.mkOption {
@@ -664,24 +682,10 @@ in
     '';
   };
 
-  # Host-side read-only view of the global catalog (kept for introspection/tests and
-  # the generator modules). It is NOT a separate source of truth: definitions live in
-  # `flake.catalog`. Using raw attrs avoids re-validating the already-evaluated
-  # submodule values (which include read-only fqdn/url) on every host.
-  config.flake.modules.nixos.homelab-catalog-options = { lib, ... }: {
-    options.homelab.catalog = lib.mkOption {
-      type = lib.types.attrsOf lib.types.raw;
-      readOnly = true;
-      default = topLevel.config.flake.catalog;
-      description = "Read-only host view of the global flake catalog.";
-    };
+  config.flake.modules.nixos.homelab-catalog-options = { ... }: {
+    options.homelab.catalog = hostCatalogOption;
   };
-  config.flake.modules.darwin.homelab-catalog-options = { lib, ... }: {
-    options.homelab.catalog = lib.mkOption {
-      type = lib.types.attrsOf lib.types.raw;
-      readOnly = true;
-      default = topLevel.config.flake.catalog;
-      description = "Read-only host view of the global flake catalog.";
-    };
+  config.flake.modules.darwin.homelab-catalog-options = { ... }: {
+    options.homelab.catalog = hostCatalogOption;
   };
 }

@@ -22,6 +22,25 @@ let
       sopsFile = ./secrets/technitium.yaml;
     in
     {
+      # The catalog entries (system-configs/aedilis/catalog.nix) live at the flake
+      # level and cannot read host NixOS options; assert the duplicated constants
+      # stay in sync with the Technitium option defaults / nixpkgs ACME directory.
+      assertions = [
+        {
+          assertion = config.services.technitium-server-complete.group == "technitium";
+          message = "aedilis/catalog.nix hardcodes certGroup=\"technitium\"; services.technitium-server-complete.group must keep its default.";
+        }
+        {
+          assertion = config.services.technitium-server-complete.certGroup == "technitium-certs";
+          message = "aedilis/catalog.nix hardcodes certGroup=\"technitium-certs\"; services.technitium-server-complete.certGroup must keep its default.";
+        }
+        {
+          assertion =
+            config.security.acme.certs."${dnsMetrics.domain}".directory == "/var/lib/acme/${dnsMetrics.domain}";
+          message = "aedilis/catalog.nix hardcodes the nixpkgs ACME cert directory /var/lib/acme/${dnsMetrics.domain}.";
+        }
+      ];
+
       # Technitium credentials from the per-service sops file (moved from the
       # former aedilis/sops.nix). All owner-only (mode 0400 default); only the
       # technitium service user reads these. NOTE: technitium_metrics_totp_secret

@@ -346,6 +346,7 @@ in
       };
 
       postgres = {
+        enable = true; # flake-level gate for the postgres catalog entry (wired to services.peesequel.enable)
         subdomain = "postgres-augustus";
         domain = mkDomain "postgres-augustus";
         acmePort = 41872;

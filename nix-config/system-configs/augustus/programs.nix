@@ -1,4 +1,7 @@
-{ inputs, ... }:
+{ inputs, config, ... }:
+let
+  postgresEnable = config.constants.services.postgres.enable;
+in
 {
   flake.modules.nixos.host-augustus-programs =
     {
@@ -84,7 +87,7 @@
       };
 
       services.peesequel = {
-        enable = true;
+        enable = postgresEnable;
         package = pkgs.postgresql_17_jit;
         enableBackup = true;
         tlsDomain = "postgres-augustus.plato-splunk.media";
