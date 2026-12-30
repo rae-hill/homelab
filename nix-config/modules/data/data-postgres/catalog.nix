@@ -21,9 +21,9 @@ in
         certGroup = "postgres-certs";
         reloadServices = [ ]; # postgres uses postRun, not reloadServices
         reloadCaddy = false; # no Caddy vhost names this cert
-        # system-independent NixOS path (systemd is always in environment.systemPackages);
-        # acme-postrun itself invokes unqualified systemctl, but the acme unit's PATH is narrow.
-        postRun = "/run/current-system/sw/bin/systemctl start postgresql-update-certs.service";
+        # `@systemctl@` is expanded by the acme generator to the host's immutable
+        # config.systemd.package/bin/systemctl path (catalog entries are global).
+        postRun = "@systemctl@ start postgresql-update-certs.service";
         challenge = {
           via = "caddy80";
           body.bare = { }; # today's http://postgres-augustus vhost is a bare reverse_proxy

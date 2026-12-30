@@ -94,3 +94,7 @@ jobs:
         run: nix flake check --no-build
         env:
           DPRINT_CACHE_DIR: ${{ runner.temp }}/dprint-cache
+      # `nix flake check --no-build` only evaluates checks. The catalog golden
+      # gates diff rendered fleet outputs, so build them here to actually run them.
+      - name: Build catalog golden checks
+        run: nix build --no-link .#checks.x86_64-linux.catalog-dns .#checks.x86_64-linux.catalog-generators

@@ -28,6 +28,13 @@ in
         name: e:
         let
           own = e.tls.cert.own;
+          # Catalog entries are global and host-independent; allow postRun to reference
+          # the host's immutable systemd package regardless of the host system.
+          postRun =
+            if own.postRun == null then
+              null
+            else
+              lib.replaceStrings [ "@systemctl@" ] [ "${config.systemd.package}/bin/systemctl" ] own.postRun;
         in
         lib.nameValuePair (catLib.fqdn e) (
           {
@@ -38,7 +45,7 @@ in
             reloadServices = lib.optionals own.reloadCaddy [ "caddy.service" ] ++ own.reloadServices;
           }
           // lib.optionalAttrs (own.email != null) { email = own.email; }
-          // lib.optionalAttrs (own.postRun != null) { postRun = own.postRun; }
+          // lib.optionalAttrs (own.postRun != null) { postRun = postRun; }
         );
 
       # The :80 challenge vhost. Only needed for via == "caddy80" (direct challenges reach the

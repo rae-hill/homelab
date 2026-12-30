@@ -946,6 +946,9 @@ optional. Cross-references point to the per-module plan that motivates it.
    and cicero alloy-client → the **consumer**, not caddy) must NOT get a defaulted `caddy.service`
    reload. Add `tls.postRun` + make `tls.reloadServices` fully explicit (no implicit caddy reload
    unless the vhost actually uses the cert). (postgres, radius, prometheus, cicero-observability)
+   **Implementation update (2026-12-30):** because catalog entries are globally merged and
+   host-independent, `postRun` may use the `@systemctl@` token; the acme generator expands it to
+   the serving host's immutable `config.systemd.package/bin/systemctl` path.
 7. **Let's Encrypt cert with custom `email` + multi-unit reload.** technitium's public `dns` cert is
    LE (`server = LE directory`, `email = rae@…`, `group = cfg.group`, `reloadServices =
    [caddy, technitium-dns-server, technitium-provision]`). Add `tls.email` and ensure

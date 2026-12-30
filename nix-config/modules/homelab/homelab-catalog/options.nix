@@ -223,7 +223,12 @@ let
                 postRun = mkOption {
                   type = types.nullOr types.str;
                   default = null;
-                  description = "security.acme.certs.<d>.postRun hook (postgres uses this instead of reloadServices).";
+                  description = ''
+                    security.acme.certs.<d>.postRun hook (postgres uses this instead of
+                    reloadServices). The token `@systemctl@` is expanded by the acme
+                    generator to the serving host's immutable systemd package systemctl
+                    path, so the catalog value stays host/system independent.
+                  '';
                 };
                 challenge = mkOption {
                   type = challengeType;
