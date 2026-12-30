@@ -8,15 +8,9 @@
 # The canonical static `file_server` case (same shape as homelab-ui): one Caddy
 # vhost, a tailnet DNS record, and Caddy's shared managed cert. Chrome trusts
 # the internal CA via security.pki.certificateFiles (alford-root) on the host.
-{
-  config,
-  inputs,
-  lib,
-  ...
-}:
+{ config, ... }:
 let
   svc = config.constants.services.homelab;
-  pkg = inputs.self.packages.x86_64-linux.resume-site;
 in
 {
   config.flake.catalog.resume-site = {
@@ -24,7 +18,7 @@ in
     subdomain = "resume"; # fqdn resume.plato-splunk.media == svc.resumeSiteUrl
     host = "augustus";
 
-    backend.static.root = pkg; # root * <store path> + Cache-Control header + file_server
+    backend.static.package = "resume-site"; # resolved lazily on the host system as root * <store path>
 
     # CSR SPA: deep links (e.g. /oauth-callback) fall back to index.html.
     extraCaddyConfig = ''

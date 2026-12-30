@@ -6,10 +6,9 @@
 #
 # Owns the `homelab` (frontend) origin. The sibling `homelab-api` origin + its OIDC client are
 # owned by the homelab-api feature. See docs/service-consolidation/homelab-ui.md.
-{ config, inputs, ... }:
+{ config, ... }:
 let
   svc = config.constants.services.homelab;
-  pkg = inputs.self.packages.x86_64-linux.homelab-ui; # SAME derivation caddy.nix referenced
 in
 {
   config.flake.catalog.homelab-ui = {
@@ -17,7 +16,7 @@ in
     subdomain = "homelab"; # fqdn homelab.plato-splunk.media == svc.frontendUrl
     host = "augustus";
 
-    backend.static.root = pkg; # root * <store path> + Cache-Control header + file_server
+    backend.static.package = "homelab-ui"; # resolved lazily on the host system as root * <store path>
 
     tls.cert.shared = { }; # shares Caddy's managed cert; no ACME cert / challenge vhost
     tracing.enable = true; # `tracing { span homelab-ui }` when the host runs Tempo

@@ -16,7 +16,7 @@
 # then `tracing` then `reverse_proxy`). Bespoke bodies (kanidm transport, technitium metrics
 # allowlist) use backend == { raw = { }; } / gate == { mtlsAllowlist = …; } and supply the
 # full body via extraCaddyConfig, bypassing the auto backend block.
-{ lib, ... }@topLevel:
+{ lib, inputs, ... }@topLevel:
 {
   config.constants.catalogLib = rec {
     # ---- attrTag helpers ----------------------------------------------------------------
@@ -38,9 +38,12 @@
         }
       '';
 
-    # The backend directive, switching on the backend attrTag.
+    # The backend directive, switching on the backend attrTag. `hostCfg` is the
+    # target NixOS/darwin config, used to resolve a static package name against
+    # that host's own package set lazily (so a globally-merged catalog entry never
+    # forces a foreign platform's packages).
     backendBlock =
-      e:
+      hostCfg: e:
       let
         b = e.backend;
         kind = tagOf b;
@@ -48,8 +51,17 @@
       if kind == "reverseProxy" then
         "reverse_proxy 127.0.0.1:${toString b.reverseProxy.port}\n"
       else if kind == "static" then
+        let
+          root =
+            if b.static.root != null then
+              b.static.root
+            else if b.static.package != null then
+              inputs.self.packages.${hostCfg.nixpkgs.hostPlatform.system}.${b.static.package}
+            else
+              throw "catalog: backend.static requires one of root or package";
+        in
         ''
-          root * ${b.static.root}
+          root * ${root}
           header /*.html Cache-Control "no-cache, must-revalidate"
           file_server
         ''
@@ -124,7 +136,7 @@
               "";
           # gate == { mtlsAllowlist = …; } supplies the body via extraCaddyConfig (the
           # allowlist IS the backend), so suppress the auto backendBlock.
-          backend = lib.optionalString (gateTag != "mtlsAllowlist") (backendBlock e);
+          backend = lib.optionalString (gateTag != "mtlsAllowlist") (backendBlock hostCfg e);
         in
         lib.concatStrings [
           tls

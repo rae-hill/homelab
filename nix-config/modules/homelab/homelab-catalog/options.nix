@@ -53,9 +53,21 @@ let
         static = mkOption {
           description = "`root * <root>` + Cache-Control header + `file_server` (homelab-ui).";
           type = types.submodule {
-            options.root = mkOption {
-              type = types.path;
-              description = "Static site root (a package/derivation).";
+            options = {
+              root = mkOption {
+                type = types.nullOr types.path;
+                default = null;
+                description = "Static site root when already a path/derivation.";
+              };
+              package = mkOption {
+                type = types.nullOr types.str;
+                default = null;
+                description = ''
+                  Name of a package in `inputs.self.packages.<host-system>` resolved
+                  lazily by the host renderer (avoids evaluating a foreign system's
+                  package set from the globally-merged catalog).
+                '';
+              };
             };
           };
         };
