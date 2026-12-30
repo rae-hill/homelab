@@ -1,16 +1,10 @@
 # DNS record generator (nixos, aedilis only via the import matrix).
 #
-# DNS is CENTRAL: aedilis must emit records for services on EVERY host. But catalog entries
-# (`homelab.catalog.<name>`) are contributed via per-host NixOS module imports, so aedilis's
-# `config.homelab.catalog` only contains aedilis-local entries — it cannot see augustus/cicero/
-# mini services. The caddy/acme/firewall/oidc generators are fine with that (they only act on
-# local entries), but DNS is the one GLOBAL concern.
-#
-# So the DNS fold reads a FLAKE-LEVEL aggregate, `constants.catalogDns` — a global attrset each
-# service's catalog.nix contributes to at the flake-parts level (alongside its per-host
-# `homelab.catalog.<name>` entry). `constants` is a flake-parts option merged across all modules
-# regardless of host, so this aggregate sees every service on every host. Each value is
-# `{ subdomain; zone; host; record = <attrTag: tailnet|cname|public>; }`.
+# DNS is CENTRAL: aedilis must emit records for services on EVERY host. The catalog is
+# a flake-level aggregate (`flake.catalog`, defined by options.nix), and every host's
+# NixOS `homelab.catalog` is populated from it (complete.nix), so aedilis's
+# `config.homelab.catalog` contains every service on every host. The generator filters
+# to entries whose `managedBy.dns` is on and whose `dns` attrTag is non-null.
 #
 # Groups by zone, derives A/AAAA from constants.hosts.<host>.tailscale, and merges the
 # non-service static extras (nas + public endpoints + host apexes) from constants.dnsExtraRecords.
@@ -20,11 +14,14 @@
 { config, ... }@topLevel:
 let
   c = topLevel.config.constants;
-  catalogDns = topLevel.config.flake.catalogDns or { };
 in
 {
   flake.modules.nixos.homelab-service-dns =
-    { config, lib, ... }:
+    {
+      config,
+      lib,
+      ...
+    }:
     let
       inherit (lib)
         attrValues
@@ -35,20 +32,22 @@ in
 
       tagOf = v: lib.head (lib.attrNames v);
 
-      wanted = attrValues catalogDns;
+      wanted = attrValues (
+        lib.filterAttrs (_: e: e.managedBy.dns && e.dns != null) config.homelab.catalog
+      );
 
       mkRecordsFor =
         e:
         let
           apex = "${e.subdomain}.${e.zone}";
-          kind = tagOf e.record;
+          kind = tagOf e.dns;
         in
         if kind == "cname" then
           [
             {
               CNAME = {
                 name = apex;
-                cname = e.record.cname.target;
+                cname = e.dns.cname.target;
               };
             }
           ]
@@ -57,13 +56,13 @@ in
             {
               A = {
                 name = apex;
-                address = e.record.public.v4;
+                address = e.dns.public.v4;
               };
             }
             {
               AAAA = {
                 name = apex;
-                address = e.record.public.v6;
+                address = e.dns.public.v6;
               };
             }
           ]

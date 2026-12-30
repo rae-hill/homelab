@@ -5,7 +5,6 @@
 {
   flake.modules.darwin.mini-jellyfin = {
     imports = with inputs.self.modules.darwin; [
-      mini-jellyfin-catalog
       mini-jellyfin-caddy-host
     ];
   };

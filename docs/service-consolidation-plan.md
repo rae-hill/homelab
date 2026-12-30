@@ -522,11 +522,15 @@ Per `.kiro/steering/validation.md`:
 
 ### 5.1 Decided
 
-1. **Typed submodule (not a `constants` attr).** The catalog is a proper
-   `options.homelab.catalog = mkOption { type = attrsOf (submodule { … }); }`. It is a **registry**
-   contributed to by each service's own feature (`features/<service>/catalog.nix`), not an
-   independently-owned table. This gives eval-time type checking and self-documenting option
-   descriptions, matching `technitium-provisioning/options.nix`.
+1. **Typed submodule (not a `constants` attr).** The catalog is a proper typed submodule
+   (`type = attrsOf (submodule { … })`), contributed to by each service's own feature
+   (`modules/<category>/<name>/catalog.nix`). It is a **registry**, not an independently-owned
+   table. **Implementation update (2026-12-30):** the schema is published as the flake-parts option
+   `config.flake.catalog` so contributions merge across all hosts at the flake level; each host's
+   `config.homelab.catalog` is a read-only view of that combined catalog (used by the generators),
+   which removes the need for a separate hand-maintained cross-host DNS map. This gives eval-time
+   type checking and self-documenting option descriptions, matching
+   `technitium-provisioning/options.nix`.
 2. **Colocated service features own everything service-specific.** Each service is a self-contained
    feature directory (§2.0) that holds its options, runtime module, backups, `failure-notifs`, and a
    one-liner populating its catalog entry. The catalog schema holds **only** the cross-cutting

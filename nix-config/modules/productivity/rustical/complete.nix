@@ -3,7 +3,6 @@
 {
   flake.modules.nixos.rustical = {
     imports = with inputs.self.modules.nixos; [
-      rustical-catalog
       rustical-service
     ];
   };

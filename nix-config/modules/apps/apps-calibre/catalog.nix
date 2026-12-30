@@ -12,46 +12,42 @@ let
   serverSvc = c.services.calibre-server; # subdomain "calibre-server"
 in
 {
-  flake.modules.nixos.calibre-catalog =
-    { ... }:
-    {
-      homelab.catalog = {
-        calibre = {
-          subdomain = svc.subdomain;
-          host = "augustus";
-          backend.reverseProxy.port = svc.port; # 8083 (renderer emits 127.0.0.1 upstream)
-          tls = {
-            cert.shared = { }; # shares Caddy's managed cert
-            # Client-cert gated: mutual TLS using the step-ca root as trust pool.
-            gate.mtls.trustPoolFile = c.ca.rootCert; # alford-root.crt; serverCert "managed"
-          };
-          access.scope.public = { }; # augustus serves vhosts on the public :443 interface
-          dns.tailnet = { };
+  config.flake.catalog = {
+    calibre = {
+      subdomain = svc.subdomain;
+      host = "augustus";
+      backend.reverseProxy.port = svc.port; # 8083 (renderer emits 127.0.0.1 upstream)
+      tls = {
+        cert.shared = { }; # shares Caddy's managed cert
+        # Client-cert gated: mutual TLS using the step-ca root as trust pool.
+        gate.mtls.trustPoolFile = c.ca.rootCert; # alford-root.crt; serverCert "managed"
+      };
+      access.scope.public = { }; # augustus serves vhosts on the public :443 interface
+      dns.tailnet = { };
 
-          managedBy = {
-            caddy = true;
-            firewall = true;
-            dns = true;
-          };
-        };
-
-        calibre-server = {
-          subdomain = serverSvc.subdomain;
-          host = "augustus";
-          backend.reverseProxy.port = svc.serverPort; # 8080 (loopback Content server)
-          tls = {
-            cert.shared = { };
-            gate.mtls.trustPoolFile = c.ca.rootCert;
-          };
-          access.scope.public = { };
-          dns.tailnet = { };
-
-          managedBy = {
-            caddy = true;
-            firewall = true;
-            dns = true;
-          };
-        };
+      managedBy = {
+        caddy = true;
+        firewall = true;
+        dns = true;
       };
     };
+
+    calibre-server = {
+      subdomain = serverSvc.subdomain;
+      host = "augustus";
+      backend.reverseProxy.port = svc.serverPort; # 8080 (loopback Content server)
+      tls = {
+        cert.shared = { };
+        gate.mtls.trustPoolFile = c.ca.rootCert;
+      };
+      access.scope.public = { };
+      dns.tailnet = { };
+
+      managedBy = {
+        caddy = true;
+        firewall = true;
+        dns = true;
+      };
+    };
+  };
 }

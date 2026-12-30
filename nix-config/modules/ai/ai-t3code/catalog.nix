@@ -13,7 +13,7 @@
 #   - Tailscale-only :443 (access.scope.tailnet → the firewall generator opens
 #     tailscale0 alone; the opening is already in place for opencode).
 #   - A/AAAA on aedilis pointing at the nixos tailnet address (the record
-#     itself is folded from flake.catalogDns in service-registry.nix;
+#     itself is folded from flake.catalog (the host catalog view);
 #     `dns`/`managedBy.dns` here are declared intent).
 #
 # The HTTP-01 challenge for the managed cert arrives over the tailnet on :80,
@@ -29,35 +29,31 @@ let
   svc = c.services.t3code; # subdomain "t3", port 3773
 in
 {
-  flake.modules.nixos.t3code-catalog =
-    { ... }:
-    {
-      homelab.catalog.t3code = {
-        subdomain = svc.subdomain; # fqdn t3.plato-splunk.media
-        host = "nixos";
+  config.flake.catalog.t3code = {
+    subdomain = svc.subdomain; # fqdn t3.plato-splunk.media
+    host = "nixos";
 
-        # Reverse-proxy into the loopback t3code user service.
-        backend.reverseProxy.port = svc.port; # 3773
+    # Reverse-proxy into the loopback t3code user service.
+    backend.reverseProxy.port = svc.port; # 3773
 
-        tls = {
-          # Caddy manages the server cert via the internal step-ca (useInternalCA);
-          # no security.acme.certs entry.
-          cert.shared = { };
-          # Client-cert gated: mutual TLS using the step-ca root as trust pool.
-          gate.mtls.trustPoolFile = c.ca.rootCert; # alford-root.crt; serverCert "managed"
-        };
-
-        # Tailscale-only: the firewall generator opens :443 on tailscale0 alone.
-        access.scope.tailnet = { };
-
-        # Emit the t3 A/AAAA on aedilis (-> nixos tailnet addr).
-        dns.tailnet = { };
-
-        managedBy = {
-          caddy = true;
-          firewall = true;
-          dns = true;
-        };
-      };
+    tls = {
+      # Caddy manages the server cert via the internal step-ca (useInternalCA);
+      # no security.acme.certs entry.
+      cert.shared = { };
+      # Client-cert gated: mutual TLS using the step-ca root as trust pool.
+      gate.mtls.trustPoolFile = c.ca.rootCert; # alford-root.crt; serverCert "managed"
     };
+
+    # Tailscale-only: the firewall generator opens :443 on tailscale0 alone.
+    access.scope.tailnet = { };
+
+    # Emit the t3 A/AAAA on aedilis (-> nixos tailnet addr).
+    dns.tailnet = { };
+
+    managedBy = {
+      caddy = true;
+      firewall = true;
+      dns = true;
+    };
+  };
 }

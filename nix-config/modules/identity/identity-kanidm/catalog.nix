@@ -12,54 +12,52 @@
 { config, ... }:
 let
   svc = config.constants.services.kanidm; # subdomain "idm", acmePort 64073
+  # Both are host-independent constants of the augustus deployment:
+  # security.acme.certs.<domain>.directory defaults to /var/lib/acme/<domain>,
+  # and kanidm's server listen address is hardcoded 127.0.0.1:8443 in service.nix
+  # (provision.instanceUrl defaults to https://localhost:<serverPort>).
+  certDir = "/var/lib/acme/${svc.domain}";
+  instanceUrl = "https://localhost:8443";
 in
 {
-  flake.modules.nixos.kanidm-catalog =
-    { config, ... }:
-    let
-      certDir = config.security.acme.certs."${svc.domain}".directory;
-      instanceUrl = config.services.kanidm.provision.instanceUrl;
-    in
-    {
-      homelab.catalog.kanidm = {
-        subdomain = svc.subdomain; # "idm"
-        host = "augustus";
-        backend.raw = { }; # bespoke body below; renderer emits ONLY extraCaddyConfig
-        tls.cert.own = {
-          ca = "internal";
-          acmePort = svc.acmePort; # 64073
-          certGroup = "idm"; # per-service group (default would be "kanidm")
-          reloadServices = [ "kanidm.service" ]; # caddy.service added via reloadCaddy
-          reloadCaddy = true;
-          challenge = {
-            via = "caddy80";
-            body.bare = { }; # today's http://idm vhost is a bare reverse_proxy
-          };
-        };
-        access.scope.public = { }; # augustus serves this vhost on the public :443 interface
-        dns.tailnet = { };
-
-        # Bespoke vhost body — reproduces today's kanidm.nix verbatim (explicit cert, tracing
-        # span [unconditional, matching the source], HTTPS-upstream transport with pinned SNI).
-        extraCaddyConfig = ''
-          tls "${certDir}/fullchain.pem" "${certDir}/key.pem"
-          tracing {
-            span kanidm
-          }
-          reverse_proxy ${instanceUrl} {
-            header_up HOST {host}
-            transport http {
-              tls_server_name ${svc.domain}
-            }
-          }
-        '';
-
-        managedBy = {
-          caddy = true;
-          acme = true;
-          firewall = true;
-          dns = true;
-        };
+  config.flake.catalog.kanidm = {
+    subdomain = svc.subdomain; # "idm"
+    host = "augustus";
+    backend.raw = { }; # bespoke body below; renderer emits ONLY extraCaddyConfig
+    tls.cert.own = {
+      ca = "internal";
+      acmePort = svc.acmePort; # 64073
+      certGroup = "idm"; # per-service group (default would be "kanidm")
+      reloadServices = [ "kanidm.service" ]; # caddy.service added via reloadCaddy
+      reloadCaddy = true;
+      challenge = {
+        via = "caddy80";
+        body.bare = { }; # today's http://idm vhost is a bare reverse_proxy
       };
     };
+    access.scope.public = { }; # augustus serves this vhost on the public :443 interface
+    dns.tailnet = { };
+
+    # Bespoke vhost body — reproduces today's kanidm.nix verbatim (explicit cert, tracing
+    # span [unconditional, matching the source], HTTPS-upstream transport with pinned SNI).
+    extraCaddyConfig = ''
+      tls "${certDir}/fullchain.pem" "${certDir}/key.pem"
+      tracing {
+        span kanidm
+      }
+      reverse_proxy ${instanceUrl} {
+        header_up HOST {host}
+        transport http {
+          tls_server_name ${svc.domain}
+        }
+      }
+    '';
+
+    managedBy = {
+      caddy = true;
+      acme = true;
+      firewall = true;
+      dns = true;
+    };
+  };
 }

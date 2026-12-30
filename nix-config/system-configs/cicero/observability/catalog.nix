@@ -18,71 +18,67 @@ let
   stepCa = c.ca; # metricsDomain ca-monitoring, metricsPort 8443, metricsPortInternal 43379
 in
 {
-  flake.modules.nixos.cicero-observability-catalog =
-    { ... }:
-    {
-      homelab.catalog = {
-        # node_exporter metrics, mTLS. Also owns the ACME cert consumed by Alloy.
-        cicero-metrics = {
-          subdomain = ciceroMetrics.subdomain; # "cicero-metrics"
-          host = "cicero";
-          listenPort = ciceroMetrics.port; # 8443
+  config.flake.catalog = {
+    # node_exporter metrics, mTLS. Also owns the ACME cert consumed by Alloy.
+    cicero-metrics = {
+      subdomain = ciceroMetrics.subdomain; # "cicero-metrics"
+      host = "cicero";
+      listenPort = ciceroMetrics.port; # 8443
 
-          backend.reverseProxy.port = 9100; # 127.0.0.1:9100 node_exporter
+      backend.reverseProxy.port = 9100; # 127.0.0.1:9100 node_exporter
 
-          tls = {
-            gate.mtls = {
-              trustPoolFile = c.ca.rootCert;
-              serverCert = "managed"; # Caddy-managed server cert (cert-less tls { client_auth })
-            };
-            # The ACME cert here is an ALLOY CLIENT cert, NOT the vhost server cert.
-            cert.own = {
-              ca = "internal";
-              acmePort = ciceroMetrics.acmePort; # 22479
-              certGroup = "cicero-observability";
-              reloadServices = [ "alloy.service" ]; # reload Alloy (client-cert consumer), NOT caddy
-              reloadCaddy = false;
-              challenge = {
-                via = "caddy80";
-                body.bare = { }; # today's http://cicero-metrics vhost is a bare reverse_proxy
-              };
-            };
-          };
-
-          access.scope.tailnet = { };
-          dns.tailnet = { }; # cicero-metrics A/AAAA (-> cicero tailnet addr)
-          managedBy = {
-            caddy = true;
-            acme = true;
-            firewall = true;
-            dns = true;
-          };
+      tls = {
+        gate.mtls = {
+          trustPoolFile = c.ca.rootCert;
+          serverCert = "managed"; # Caddy-managed server cert (cert-less tls { client_auth })
         };
-
-        # step-ca metrics, mTLS. No ACME cert of its own (Caddy-managed server cert only).
-        ca-monitoring = {
-          subdomain = "ca-monitoring";
-          host = "cicero";
-          listenPort = stepCa.metricsPort; # 8443
-
-          backend.reverseProxy.port = stepCa.metricsPortInternal; # 127.0.0.1:43379
-
-          tls = {
-            cert.shared = { }; # no security.acme.certs entry
-            gate.mtls = {
-              trustPoolFile = c.ca.rootCert;
-              serverCert = "managed";
-            };
-          };
-
-          access.scope.tailnet = { };
-          dns.tailnet = { }; # ca-monitoring A/AAAA (-> cicero tailnet addr)
-          managedBy = {
-            caddy = true;
-            firewall = true;
-            dns = true;
+        # The ACME cert here is an ALLOY CLIENT cert, NOT the vhost server cert.
+        cert.own = {
+          ca = "internal";
+          acmePort = ciceroMetrics.acmePort; # 22479
+          certGroup = "cicero-observability";
+          reloadServices = [ "alloy.service" ]; # reload Alloy (client-cert consumer), NOT caddy
+          reloadCaddy = false;
+          challenge = {
+            via = "caddy80";
+            body.bare = { }; # today's http://cicero-metrics vhost is a bare reverse_proxy
           };
         };
       };
+
+      access.scope.tailnet = { };
+      dns.tailnet = { }; # cicero-metrics A/AAAA (-> cicero tailnet addr)
+      managedBy = {
+        caddy = true;
+        acme = true;
+        firewall = true;
+        dns = true;
+      };
     };
+
+    # step-ca metrics, mTLS. No ACME cert of its own (Caddy-managed server cert only).
+    ca-monitoring = {
+      subdomain = "ca-monitoring";
+      host = "cicero";
+      listenPort = stepCa.metricsPort; # 8443
+
+      backend.reverseProxy.port = stepCa.metricsPortInternal; # 127.0.0.1:43379
+
+      tls = {
+        cert.shared = { }; # no security.acme.certs entry
+        gate.mtls = {
+          trustPoolFile = c.ca.rootCert;
+          serverCert = "managed";
+        };
+      };
+
+      access.scope.tailnet = { };
+      dns.tailnet = { }; # ca-monitoring A/AAAA (-> cicero tailnet addr)
+      managedBy = {
+        caddy = true;
+        firewall = true;
+        dns = true;
+      };
+    };
+  };
 }

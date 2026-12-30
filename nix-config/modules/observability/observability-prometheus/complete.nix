@@ -4,7 +4,6 @@
 {
   flake.modules.nixos.prometheus = {
     imports = with inputs.self.modules.nixos; [
-      prometheus-catalog
       prometheus-service
     ];
   };

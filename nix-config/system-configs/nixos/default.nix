@@ -7,6 +7,7 @@ in
   # bespoke host files register flake.modules.nixos.host-nixos-* via these
   # imports and are referenced below like any shared module).
   imports = [
+    ./catalog.nix
     ./hardware.nix
     ./filesystems.nix
     ./security.nix

@@ -1,8 +1,18 @@
 # DNS Record Generation (`service-registry` → `homelab-service-dns`)
 
-Status: **PROPOSED** · Highest-leverage migration, executed **LAST** · Index:
+Status: **IMPLEMENTED** (updated 2026-12-30) · Highest-leverage migration · Index:
 [README](./README.md) · Schema/generator: [catalog-and-generators.md](./catalog-and-generators.md)
 (§3.6) · Parent: [service-consolidation-plan.md](../service-consolidation-plan.md) (§2.5)
+
+> **Implementation update (2026-12-30).** The temporary flake-level `catalogDns` map that bridged
+> per-host catalog visibility has been deleted. The catalog itself is now a flake-parts option
+> (`config.flake.catalog`, schema in `nix-config/modules/homelab/homelab-catalog/options.nix`);
+> every `catalog.nix` contributes at the flake level and every host gets a read-only
+> `config.homelab.catalog` view of the combined catalog. `homelab-service-dns` folds
+> `managedBy.dns && dns != null` entries from that combined catalog directly. Only non-service
+> records (`constants.dnsExtraRecords`: host apexes, `nas`, public OVH `dns`/`aedilis` identities)
+> remain hand-listed in `service-registry.nix`. Sections below preserve the original migration
+> rationale and record inventory; the `service-registry` references describe the pre-cutover state.
 
 This plan replaces the hand-maintained `tailnetRewrites` map + `ts` IP table in
 `nix-config/modules/service-registry.nix` with the `homelab-service-dns` generator (defined in

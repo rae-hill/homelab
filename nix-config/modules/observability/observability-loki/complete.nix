@@ -4,7 +4,6 @@
 {
   flake.modules.nixos.loki = {
     imports = with inputs.self.modules.nixos; [
-      loki-catalog
       loki-service
     ];
   };

@@ -3,7 +3,6 @@
 {
   flake.modules.nixos.habitsync = {
     imports = with inputs.self.modules.nixos; [
-      habitsync-catalog
       habitsync-service
     ];
   };

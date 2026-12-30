@@ -16,7 +16,8 @@
 # See docs/service-consolidation/catalog-and-generators.md §1.
 { inputs, ... }:
 {
-  # Schema only — imported by every host (nixos + darwin). Defines the option, no config.
+  # Schema only — imported by every host (nixos + darwin). The host option is a
+  # read-only view of flake.catalog (the single source of truth).
   flake.modules.nixos.homelab-catalog = {
     imports = [ inputs.self.modules.nixos.homelab-catalog-options ];
   };

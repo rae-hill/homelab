@@ -6,7 +6,6 @@
 {
   flake.modules.nixos.calibre = {
     imports = with inputs.self.modules.nixos; [
-      calibre-catalog
       calibre-service
     ];
   };

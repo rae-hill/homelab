@@ -12,27 +12,23 @@ let
   pkg = inputs.self.packages.x86_64-linux.homelab-ui; # SAME derivation caddy.nix referenced
 in
 {
-  flake.modules.nixos.homelab-ui-catalog =
-    { ... }:
-    {
-      homelab.catalog.homelab-ui = {
-        # entry name "homelab-ui" so the tracing span reads `span homelab-ui`.
-        subdomain = "homelab"; # fqdn homelab.plato-splunk.media == svc.frontendUrl
-        host = "augustus";
+  config.flake.catalog.homelab-ui = {
+    # entry name "homelab-ui" so the tracing span reads `span homelab-ui`.
+    subdomain = "homelab"; # fqdn homelab.plato-splunk.media == svc.frontendUrl
+    host = "augustus";
 
-        backend.static.root = pkg; # root * <store path> + Cache-Control header + file_server
+    backend.static.root = pkg; # root * <store path> + Cache-Control header + file_server
 
-        tls.cert.shared = { }; # shares Caddy's managed cert; no ACME cert / challenge vhost
-        tracing.enable = true; # `tracing { span homelab-ui }` when the host runs Tempo
-        access.scope.public = { }; # augustus serves this vhost on the public :443 interface
-        dns.tailnet = { }; # emit homelab A/AAAA on aedilis (reproduces tailnetRewrites.homelab)
+    tls.cert.shared = { }; # shares Caddy's managed cert; no ACME cert / challenge vhost
+    tracing.enable = true; # `tracing { span homelab-ui }` when the host runs Tempo
+    access.scope.public = { }; # augustus serves this vhost on the public :443 interface
+    dns.tailnet = { }; # emit homelab A/AAAA on aedilis (reproduces tailnetRewrites.homelab)
 
-        # No oidc (static SPA). The caddy generator owns the vhost now.
-        managedBy = {
-          caddy = true;
-          firewall = true;
-          dns = true;
-        };
-      };
+    # No oidc (static SPA). The caddy generator owns the vhost now.
+    managedBy = {
+      caddy = true;
+      firewall = true;
+      dns = true;
     };
+  };
 }

@@ -35,6 +35,10 @@ in
           inherit sopsFile;
           owner = "grafana";
         };
+        grafana_client_secret = {
+          inherit sopsFile;
+          owner = "kanidm";
+        };
       };
       sops.templates."grafana-client-secret" = {
         content = config.sops.placeholder.grafana_client_secret;

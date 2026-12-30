@@ -1,8 +1,20 @@
 # `features/homelab-service/` — Catalog Schema + Generators
 
-Status: **PROPOSED** · Keystone module plan for the
+Status: **IMPLEMENTED** (updated 2026-12-30) · Keystone module plan for the
 [service consolidation plan](../service-consolidation-plan.md) · Index:
 [README](./README.md)
+
+> **Implementation update (2026-12-30).** The catalog is no longer assembled from per-host
+> `homelab.catalog` contributions alone. The typed schema is now published as the flake-parts
+> option `config.flake.catalog` (in `nix-config/modules/homelab/homelab-catalog/options.nix`);
+> every service's `catalog.nix` contributes directly at the flake-parts level, so Nix merges
+> entries across all files — including partial slices such as `homelab-api/oidc.nix` extending
+> `homelab-api`. Each host's `config.homelab.catalog` is a read-only view of that global
+> aggregate. This lets aedilis's DNS generator fold every host's services without a separate
+> hand-maintained `catalogDns` map (the map in `service-registry.nix` has been deleted; only
+> non-service records remain in `constants.dnsExtraRecords`). Paths named `features/...` below
+> are the original plan; the current implementation lives under `nix-config/modules/...` and
+> `nix-config/system-configs/...`.
 
 This is the **keystone** plan. It defines the new `features/homelab-service/` feature: the typed
 `options.homelab.catalog.<name>` submodule schema (§2) and the **five generator modules** (§3) that
@@ -99,24 +111,27 @@ Per-host import matrix (resolves open question §5.2 #2 of the parent plan):
 
 ### Service features contribute entries
 
-Each service feature's `catalog.nix` sets one `homelab.catalog.<name>` entry (parent plan §2.0). The
-module merge means _any_ imported module may contribute; the generators read the aggregate. Example
-(the `it-tools` reference migration):
+Each service feature's `catalog.nix` sets one `flake.catalog.<name>` entry at the flake-parts
+level (parent plan §2.0). The module merge means _any_ imported module may contribute, and nested
+paths merge too (e.g. the OIDC slice in `homelab-api/oidc.nix` extends `homelab-api`). Every host
+receives a read-only `homelab.catalog` view of the merged global catalog; the generators read that
+view (or `flake.catalog` directly). Example (the `it-tools` reference migration):
 
 ```nix
-# features/it-tools/catalog.nix
+# nix-config/modules/apps/apps-it-tools/catalog.nix
 { config, ... }:
-let svc = config.constants.services.it-tools; # during transition; later inline
+let svc = config.constants.services.it-tools;
 in {
-  flake.modules.nixos.it-tools-catalog = { ... }: {
-    homelab.catalog.it-tools = {
-      subdomain = "dev-tools";
-      host = "augustus";
-      backend.reverseProxy.port = svc.port;
-      tls.cert.shared = { }; # shares Caddy's managed cert; no security.acme.certs entry
-      access.scope.tailnet = { };
-      dns.tailnet = { };
-    };
+  config.flake.catalog.it-tools = {
+    subdomain = "dev-tools";
+    host = "augustus";
+    backend.reverseProxy.port = svc.port;
+    tls.cert.shared = { }; # shares Caddy's managed cert; no security.acme.certs entry
+    access.scope.tailnet = { };
+    dns.tailnet = { };
+    managedBy.caddy = true;
+    managedBy.firewall = true;
+    managedBy.dns = true;
   };
 }
 ```
@@ -332,6 +347,13 @@ sharedSchema = lib:
     };
   };
 ```
+
+> **Implementation update (2026-12-30):** the authoritative schema option is now the flake-parts
+> option `options.flake.catalog` (`type = types.attrsOf entryType`); each catalog.nix sets
+> `config.flake.catalog.<name>` at the flake level. Because `homelab.catalog` is now a read-only
+> host view of that same aggregate (not a second definition site), the schema is validated once at
+> `flake.catalog`, and Nix merges multi-file slices (e.g. `homelab-api` + its `oidc` slice) even
+> when the contributing modules are not imported by the same host.
 
 > `fqdn`/`url` are `readOnly` derived options for ergonomics. The **authoritative** schema is
 > `options.nix` itself (fully-described `attrTag` variants); the abridged listing above shows the
@@ -669,74 +691,54 @@ infrastructure ports.
 
 ### 3.6 `homelab-service-dns` (nixos, aedilis only)
 
-Reads: the **whole** catalog (every host). Filters: `managedBy.dns` **and** `dns.enable` — **no**
-`host ==` filter (central DNS emits records for services on every host, including mini). Groups by
-`zone`, creating each Primary zone on demand, and folds each group into
+Reads the combined catalog via the read-only host view (`config.homelab.catalog`, populated from
+`flake.catalog` on every host). Filters `e.managedBy.dns && e.dns != null` — **no** `host ==`
+filter (central DNS emits records for services on every host, including mini). Groups by `zone`,
+creating each Primary zone on demand, and folds each group into
 `services.technitium-server-complete.provision.ensureDnsRecords.zones`. Derives A/AAAA from
-`constants.hosts.<host>.tailscale`. Parent plan §2.5.
+`constants.hosts.<host>.tailscale`; `dns` is the entry's attrTag itself (`{ tailnet } | { cname … } |
+{ public … }`). Parent plan §2.5. See `nix-config/modules/homelab/homelab-catalog/dns.nix`.
 
 ```nix
-# features/homelab-service/dns.nix
-{ config, ... }@topLevel:
+# nix-config/modules/homelab/homelab-catalog/dns.nix (simplified)
+let
+  c = topLevel.config.constants;
+  wanted = attrValues (
+    lib.filterAttrs (_: e: e.managedBy.dns && e.dns != null) config.homelab.catalog
+  );
+  mkRecordsFor = e:
+    let apex = "${e.subdomain}.${e.zone}"; in
+    if e.dns ? cname then
+      [ { CNAME = { name = apex; cname = e.dns.cname.target; }; } ]
+    else if e.dns ? public then
+      [ { A = { name = apex; address = e.dns.public.v4; }; }
+        { AAAA = { name = apex; address = e.dns.public.v6; }; } ]
+    else
+      let ts = c.hosts.${e.host}.tailscale; in
+      [ { A = { name = apex; address = ts.v4; }; }
+        { AAAA = { name = apex; address = ts.v6; }; } ];
+  generatedRecordsByZone = mapAttrs (_zone: svcs: concatMap mkRecordsFor svcs) (groupBy (e: e.zone) wanted);
+  # extrasByZone = c.dnsExtraRecords (host apexes, nas, public OVH endpoints)
+in
 {
-  flake.modules.nixos.homelab-service-dns =
-    { config, lib, ... }:
-    let
-      c = config.constants;
-      catLib = c.catalogLib;
-      inherit (lib) filterAttrs attrValues groupBy concatMap mapAttrs;
-
-      wanted = attrValues (filterAttrs (_: e: e.managedBy.dns && e.dns.enable) config.homelab.catalog);
-
-      mkRecordsFor = e:
-        let apex = catLib.fqdn e; in
-        if e.dns.kind == "cname" then
-          [ { CNAME = { name = apex; cname = e.dns.cnameTarget; }; } ]
-        else if e.dns.kind == "public" then
-          [ { A = { name = apex; address = e.dns.publicV4; }; }
-            { AAAA = { name = apex; address = e.dns.publicV6; }; } ]
-        else # tailnet: A/AAAA from the serving host's tailnet addresses
-          let ts = c.hosts.${e.host}.tailscale; in
-          [ { A = { name = apex; address = ts.v4; }; }
-            { AAAA = { name = apex; address = ts.v6; }; } ];
-
-      byZone = groupBy (e: e.zone) wanted;
-
-      generatedZones = mapAttrs
-        (_zoneName: svcs: {
-          type = "Primary";
-          records = concatMap mkRecordsFor svcs;
-        })
-        byZone;
-
-      # Non-service outliers (nas LAN record, aedilis public endpoint identities) stay
-      # explicit and merge into the matching zone — mirror the current nasRecords /
-      # publicEndpointRecords in service-registry.nix. Shown as a static extra here.
-      staticExtras = {
-        "${c.baseDomain}".records =
-          c.constants.dnsExtraRecords or [ ]; # nas + public endpoint records, moved out of the ts fold
+  services.technitium-server-complete.provision.ensureDnsRecords.zones =
+    lib.listToAttrs (map (zone: {
+      name = zone;
+      value = {
+        type = "Primary";
+        records = (generatedRecordsByZone.${zone} or [ ]) ++ (extrasByZone.${zone} or [ ]);
       };
-    in
-    {
-      # Zone-level merge: generated records + static extras converge into one zones attr.
-      # (concrete merge uses lib.recursiveUpdate / per-zone record concat; the upsert-only
-      #  provisioning semantics are unchanged — this only changes how the list is produced.)
-      services.technitium-server-complete.provision.ensureDnsRecords.zones =
-        lib.zipAttrsWith
-          (_zone: vs: {
-            type = "Primary";
-            records = concatMap (z: z.records or [ ]) vs;
-          })
-          [ generatedZones staticExtras ];
-    };
+    }) (lib.unique (lib.attrNames generatedRecordsByZone ++ lib.attrNames extrasByZone)));
 }
 ```
 
-This deletes the `ts` table and the `tailnetRewrites` map in `service-registry.nix`: "which host
-serves this name" becomes a property of the single catalog declaration, and `A`/`AAAA` come straight
-from `constants.hosts.<host>.tailscale`. A brand-new zone needs no DNS-side change — a service simply
-sets `zone = "other.example"` and the generator creates that Primary zone and populates it. The
-record shape (`{ A = { name; address; }; }` attrTag) exactly matches
+This deletes the hand-maintained `catalogDns` map (the former `tailnetRewrites` successor) from
+`service-registry.nix`: "which host serves this name" is now a property of the single flake-level
+catalog declaration, and `A`/`AAAA` come straight from `constants.hosts.<host>.tailscale`. The
+non-service records (host apexes, the `nas` LAN outlier, public OVH endpoint identities) stay as
+`constants.dnsExtraRecords`. A brand-new zone needs no DNS-side change — a service simply sets
+`zone = "other.example"` and the generator creates that Primary zone and populates it. The record
+shape (`{ A = { name; address; }; }` attrTag) exactly matches
 `technitium-provisioning/options.nix`'s `recordType`, and the upsert-only (no-delete) guarantee is
 untouched.
 

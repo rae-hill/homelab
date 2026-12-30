@@ -41,22 +41,21 @@ The opencode web UI, reachable from any device on the tailnet at
   clients authenticate automatically.
 - **Firewall:** `access.scope.tailnet` → the generator opens :443 on **tailscale0 only** — the
   vhost is not reachable from the LAN or the internet.
-- **DNS:** `opencode` A/AAAA → the nixos tailnet address, folded on aedilis from
-  `flake.catalogDns` (`service-registry.nix`); the catalog entry's `dns.tailnet` /
-  `managedBy.dns` are declared intent.
+- **DNS:** `opencode` A/AAAA → the nixos tailnet address, folded on aedilis from the
+  flake-wide catalog (`flake.catalog.opencode` → read-only host `homelab.catalog`).
 
 ## 2. Files
 
-| Concern                   | Where                                                                                            |
-| ------------------------- | ------------------------------------------------------------------------------------------------ |
-| Catalog entry             | `nix-config/modules/features/opencode/catalog.nix`                                               |
-| Host-level Caddy settings | `nix-config/modules/features/opencode/caddy-host.nix`                                            |
-| Feature aggregate         | `nix-config/modules/features/opencode/complete.nix` (`nixos.opencode`)                           |
-| Host imports              | `nix-config/modules/hosts/nixos.nix` (`homelab-service-apphost` + `opencode`)                    |
-| Port + DNS facts          | `nix-config/modules/service-registry.nix` (`constants.services.opencode`, `catalogDns.opencode`) |
-| :80 challenge opening     | `nix-config/modules/_private/nixos/security.nix` (tailscale0 only)                               |
-| Web user service          | `nix-config/modules/home/jacob-nixos.nix` (`programs.opencode.web`)                              |
-| Linger                    | `nix-config/modules/_private/nixos/users.nix`                                                    |
+| Concern                   | Where                                                                                                                                                       |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Catalog entry             | `nix-config/modules/features/opencode/catalog.nix`                                                                                                          |
+| Host-level Caddy settings | `nix-config/modules/features/opencode/caddy-host.nix`                                                                                                       |
+| Feature aggregate         | `nix-config/modules/features/opencode/complete.nix` (`nixos.opencode`)                                                                                      |
+| Host imports              | `nix-config/modules/hosts/nixos.nix` (`homelab-service-apphost` + `opencode`)                                                                               |
+| Port + DNS facts          | `nix-config/service-registry.nix` (`constants.services.opencode`); catalog entry `nix-config/modules/ai/ai-opencode/catalog.nix` (`flake.catalog.opencode`) |
+| :80 challenge opening     | `nix-config/modules/_private/nixos/security.nix` (tailscale0 only)                                                                                          |
+| Web user service          | `nix-config/modules/home/jacob-nixos.nix` (`programs.opencode.web`)                                                                                         |
+| Linger                    | `nix-config/modules/_private/nixos/users.nix`                                                                                                               |
 
 ## 3. Spot checks
 

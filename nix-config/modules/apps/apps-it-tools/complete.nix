@@ -5,7 +5,6 @@
 {
   flake.modules.nixos.it-tools = {
     imports = with inputs.self.modules.nixos; [
-      it-tools-catalog
       it-tools-service
     ];
   };

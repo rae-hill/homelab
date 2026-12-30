@@ -3,7 +3,6 @@
 {
   flake.modules.nixos.postgres = {
     imports = with inputs.self.modules.nixos; [
-      postgres-catalog
       postgres-service
     ];
   };

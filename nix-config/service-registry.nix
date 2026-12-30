@@ -38,10 +38,9 @@ let
   # "rewrite" model for the exact service hostnames consumers use. No wildcards:
   # only the apex names are queried.
   #
-  # NOTE: the former `tailnetRewrites` string map + `mkTailnetRecords`/`tailnetRecords` fold
-  # have been REPLACED by `catalogDns` (below) — the typed, catalog-shaped DNS aggregate the
-  # homelab-service-dns generator folds. The `ts` table remains (host-apex extras); service
-  # records now come from `catalogDns`.
+  # NOTE: service DNS records now come from the flake-wide catalog
+  # (`flake.catalog` → every host's `homelab.catalog` → the homelab-service-dns
+  # generator). The `ts` table remains for the host-apex/extras records below.
 
   # Non-Tailscale LAN outlier: nas is reachable on a private LAN v4 only (no tailnet
   # address, no AAAA). Kept separate from the ts-driven generation above.
@@ -127,70 +126,8 @@ let
       # public OVH endpoint identities (dns, aedilis)
       ++ publicEndpointRecords;
   };
-
-  # --- flake.catalogDns: global cross-host DNS aggregate for homelab-service-dns ----------
-  # DNS is central (aedilis emits records for services on every host), but per-host
-  # `homelab.catalog` entries are only visible on the host that imports them. So the service
-  # DNS facts live here as ONE global, typed map the aedilis DNS generator folds (plus
-  # dnsExtraRecords for non-service names). This replaces the old `tailnetRewrites` string map
-  # with the catalog's attrTag record shape. Each service's modules/<category>/<name>/catalog.nix still
-  # carries its own `dns`/`managedBy.dns` as declared intent; this aggregate is what the
-  # generator actually reads (see modules/homelab/homelab-catalog/dns.nix for why it cannot read the
-  # per-host catalogs cross-host). subdomain/host match each service's catalog entry; `ldap`
-  # and `apprise` are intentionally absent (operator-approved removals).
-  mkCatalogDns = name: subdomain: host: {
-    inherit subdomain host;
-    zone = baseDomain;
-    record.tailnet = { };
-  };
-  catalogDns = {
-    # augustus services
-    kanidm = mkCatalogDns "kanidm" "idm" "augustus";
-    openwebui = mkCatalogDns "openwebui" "openwebui" "augustus";
-    radius = mkCatalogDns "radius" "radius" "augustus";
-    home-assistant = mkCatalogDns "home-assistant" "home-assistant" "augustus";
-    it-tools = mkCatalogDns "it-tools" "dev-tools" "augustus";
-    planka = mkCatalogDns "planka" "planka" "augustus";
-    postgres = mkCatalogDns "postgres" "postgres-augustus" "augustus";
-    homelab-api = mkCatalogDns "homelab-api" "homelab-api" "augustus";
-    homelab-ui = mkCatalogDns "homelab-ui" "homelab" "augustus";
-    resume-site = mkCatalogDns "resume-site" "resume" "augustus";
-    habitsync = mkCatalogDns "habitsync" "habitsync" "augustus";
-    calibre = mkCatalogDns "calibre" "calibre" "augustus";
-    calibre-server = mkCatalogDns "calibre-server" "calibre-server" "augustus";
-    rustical = mkCatalogDns "rustical" "rustical" "augustus";
-    prometheus = mkCatalogDns "prometheus" "prometheus" "augustus";
-    prometheus-client = mkCatalogDns "prometheus-client" "prometheus-client" "augustus";
-    grafana = mkCatalogDns "grafana" "grafana" "augustus";
-    loki-push = mkCatalogDns "loki-push" "loki-push" "augustus";
-    # cicero services
-    cicero-metrics = mkCatalogDns "cicero-metrics" "cicero-metrics" "cicero";
-    ca-monitoring = mkCatalogDns "ca-monitoring" "ca-monitoring" "cicero";
-    # mini services
-    mini-jellyfin = mkCatalogDns "mini-jellyfin" "jellyfin" "mini";
-    mini-jellyfin-metrics = mkCatalogDns "mini-jellyfin-metrics" "mini-jellyfin-metrics" "mini";
-    mini-caddy-metrics = mkCatalogDns "mini-caddy-metrics" "mini-caddy-metrics" "mini";
-    openclaw = mkCatalogDns "openclaw" "openclaw" "mini";
-    # nixos services
-    opencode = mkCatalogDns "opencode" "opencode" "nixos";
-    t3 = mkCatalogDns "t3" "t3" "nixos";
-    # Alloy client cert (nixos). The CA must resolve this name to validate the
-    # http-01 challenge, and plato-splunk.media is a Primary zone on aedilis —
-    # a missing record is NXDOMAIN, not a fallthrough to public DNS. Therefore
-    # the entry has to live in this aggregate, not only in the per-host catalog.
-    nixos-alloy = mkCatalogDns "nixos-alloy" "nixos-alloy" "nixos";
-    # node_exporter metrics vhost on the workstation (mTLS, :443 on tailscale0).
-    # Reuses the :443 the opencode vhost already opens, so it adds NO port.
-    nixos-metrics = mkCatalogDns "nixos-metrics" "nixos-metrics" "nixos";
-    # aedilis services
-    dns-admin = mkCatalogDns "dns-admin" "dns-admin" "aedilis";
-    dns-metrics = mkCatalogDns "dns-metrics" "dns-metrics" "aedilis";
-  };
 in
 {
-  # Global cross-host DNS aggregate (see homelab-service-dns generator).
-  config.flake.catalogDns = catalogDns;
-
   config.constants = {
     inherit baseDomain;
 
@@ -295,7 +232,7 @@ in
 
     # Non-service DNS records merged into the generated zone by homelab-service-dns.
     # (The former hand-maintained `dnsRecords.private` zone has been replaced by the
-    # homelab-service-dns generator folding `flake.catalogDns` + these extras.)
+    # homelab-service-dns generator folding the catalog + these extras.)
     inherit dnsExtraRecords;
 
     postgres = {

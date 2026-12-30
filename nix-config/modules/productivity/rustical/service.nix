@@ -35,6 +35,10 @@ in
         inherit sopsFile;
         owner = "restic";
       };
+      sops.secrets.rustical_client_secret = {
+        inherit sopsFile;
+        owner = "kanidm";
+      };
 
       # rustical layers RUSTICAL_* env vars over /etc/rustical/config.toml via
       # figment (`__` = nesting separator), so the OIDC client secret never

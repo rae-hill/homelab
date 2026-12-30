@@ -4,44 +4,33 @@ let
   svc = config.constants.services.home-assistant; # subdomain "home-assistant", port 8123
 in
 {
-  flake.modules.nixos.home-assistant-catalog =
-    { config, ... }:
-    {
-      # kanidm-owned OIDC client secret, from the per-service sops file
-      # (module-local secrets/<host>.yaml); consumed via oidc.client.basic.secretRef.
-      sops.secrets.home_assistant_client_secret = {
-        sopsFile = ./secrets + "/${config.networking.hostName}.yaml";
-        owner = "kanidm";
-      };
+  config.flake.catalog.home-assistant = {
+    subdomain = svc.subdomain;
+    host = "augustus";
+    backend.reverseProxy.port = svc.port; # 8123
+    tls.cert.shared = { };
+    access.scope.public = { }; # augustus serves vhosts on the public :443 interface
+    dns.tailnet = { };
 
-      homelab.catalog.home-assistant = {
-        subdomain = svc.subdomain;
-        host = "augustus";
-        backend.reverseProxy.port = svc.port; # 8123
-        tls.cert.shared = { };
-        access.scope.public = { }; # augustus serves vhosts on the public :443 interface
-        dns.tailnet = { };
-
-        oidc = {
-          clientId = svc.clientId; # "home-assistant"
-          client.basic.secretRef = "home_assistant_client_secret";
-          callbackPath = "/auth/oidc/callback";
-          landingPath = "/auth/oidc/welcome"; # NOT "/" — role mapping is app-side (no claimMaps)
-          displayName = "Home Assistant";
-          scopeMaps."home-assistant.access" = [
-            "openid"
-            "email"
-            "groups"
-            "profile"
-          ];
-        };
-
-        managedBy = {
-          caddy = true;
-          oidc = true;
-          firewall = true;
-          dns = true;
-        };
-      };
+    oidc = {
+      clientId = svc.clientId; # "home-assistant"
+      client.basic.secretRef = "home_assistant_client_secret";
+      callbackPath = "/auth/oidc/callback";
+      landingPath = "/auth/oidc/welcome"; # NOT "/" — role mapping is app-side (no claimMaps)
+      displayName = "Home Assistant";
+      scopeMaps."home-assistant.access" = [
+        "openid"
+        "email"
+        "groups"
+        "profile"
+      ];
     };
+
+    managedBy = {
+      caddy = true;
+      oidc = true;
+      firewall = true;
+      dns = true;
+    };
+  };
 }
