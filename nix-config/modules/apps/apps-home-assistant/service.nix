@@ -31,6 +31,10 @@ in
           inherit sopsFile;
           owner = "hass";
         };
+        home_assistant_client_secret = {
+          inherit sopsFile;
+          owner = "kanidm";
+        };
       };
 
       sops.templates."home-assistant-secrets.yaml" = {

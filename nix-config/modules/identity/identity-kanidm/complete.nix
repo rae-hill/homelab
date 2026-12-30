@@ -3,7 +3,6 @@
 {
   flake.modules.nixos.kanidm = {
     imports = with inputs.self.modules.nixos; [
-      kanidm-catalog
       kanidm-service
       kanidm-deploy-client
     ];

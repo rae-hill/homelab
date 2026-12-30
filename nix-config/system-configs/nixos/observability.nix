@@ -31,11 +31,9 @@
 #      `challenge` block impossible rather than silently wrong.
 #
 # What the catalog entry does NOT do by itself: emit the DNS record. The
-# homelab-service-dns generator reads the FLAKE-level `flake.catalogDns`
-# aggregate (service-registry.nix), not the per-host `homelab.catalog` — see
-# the comment in homelab-catalog/dns.nix. The `nixos-alloy` line added to that
-# aggregate is therefore what makes the name resolvable to the CA; the
-# `dns.tailnet` below is declared intent only.
+# homelab-service-dns generator folds the combined catalog (flake.catalog) across
+# all hosts, so the `nixos-alloy` entry in catalog.nix is what makes the name
+# resolvable to the CA.
 #
 # The entry is `clientCertOnly`: the certificate is presented outbound by Alloy
 # to loki-push and Caddy never serves it, so no https vhost is generated and no
@@ -79,38 +77,6 @@ in
     {
       imports = [ inputs.self.modules.nixos.alloy-collector ];
 
-      # Client certificate: ACME (http-01) from the internal step-ca, for a name
-      # that resolves only on the tailnet (the catalogDns entry in
-      # service-registry.nix). The challenge reaches Caddy on tailscale0 :80,
-      # which host-nixos-security already opens for the opencode/t3 managed
-      # certs — this entry adds no firewall rule of its own.
-      homelab.catalog.nixos-alloy = {
-        subdomain = cert.subdomain; # fqdn nixos-alloy.plato-splunk.media
-        host = "nixos";
-        clientCertOnly = true; # cert consumed outbound by Alloy; NO https vhost
-
-        backend.none = { };
-        tls.cert.own = {
-          ca = "internal";
-          acmePort = cert.acmePort; # 22484
-          certGroup = "nixos-observability"; # Alloy joins this group to read key.pem
-          reloadServices = [ "alloy.service" ]; # reload the client-cert consumer
-          reloadCaddy = false; # no Caddy vhost names this cert
-          challenge = {
-            via = "caddy80"; # the Caddy already on this host fronts the listener
-            body.bare = { }; # bare reverse_proxy, as cicero-metrics/prometheus-client
-          };
-        };
-
-        access.scope.tailnet = { };
-        dns.tailnet = { }; # declared intent; the record itself is catalogDns's job
-
-        managedBy = {
-          acme = true;
-          dns = true;
-        };
-      };
-
       # OWNER DECISION 2026-12-23: acceptTerms is set true deliberately for this
       # work. The CA is the internal step-ca, not Let's Encrypt, so the terms
       # being accepted are not a public CA's — it is a module-level formality.
@@ -134,33 +100,6 @@ in
       # option NAMES an existing group for the ACME unit, it does not create
       # one.
       users.groups.nixos-observability = { };
-
-      # node_exporter metrics for the workstation, mTLS-gated on :443 — the port
-      # the opencode vhost already opens on tailscale0 (access.scope.tailnet via
-      # the firewall generator). Shares Caddy's managed server cert, so it needs
-      # no security.acme.certs entry and no ACME challenge port of its own. The
-      # sole consumer is augustus' Prometheus (job "nixos-node"), which is what
-      # makes nixos' configuration-revision gauge scrapeable at all.
-      homelab.catalog.nixos-metrics = {
-        subdomain = metrics.subdomain; # fqdn nixos-metrics.plato-splunk.media
-        host = "nixos";
-
-        backend.reverseProxy.port = 9100; # 127.0.0.1:9100 node_exporter
-
-        tls = {
-          cert.shared = { }; # shares Caddy's managed (internal-CA) cert
-          gate.mtls.trustPoolFile = c.ca.rootCert;
-        };
-
-        access.scope.tailnet = { };
-        dns.tailnet = { };
-
-        managedBy = {
-          caddy = true;
-          firewall = true;
-          dns = true;
-        };
-      };
 
       # Journald → loki-push over mTLS. A non-null `tls` switches Alloy to a
       # static `alloy` user (in the shared module), which is what makes the

@@ -11,6 +11,16 @@
       homelabApiSecrets = ./secrets/homelab-api.yaml;
     in
     {
+      assertions = [
+        {
+          # services.peesequel.enable is declared independently below; tie it to the
+          # flake-level catalog entry (which is gated on constants.services.postgres.enable)
+          # so disabling either side alone fails eval instead of leaving cert/renewal drift.
+          assertion = config.services.peesequel.enable == (config.homelab.catalog ? postgres);
+          message = "services.peesequel.enable must match the presence of the flake-level postgres catalog entry (gated on constants.services.postgres.enable).";
+        }
+      ];
+
       # Host-specific sops declarations, each pointing at its per-service file
       # Host-specific sops declarations from ./secrets/ (moved out of the
       # former augustus/sops.nix and secrets/augustus/):

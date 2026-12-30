@@ -8,7 +8,6 @@
 {
   flake.modules.nixos.opencode = {
     imports = with inputs.self.modules.nixos; [
-      opencode-catalog
       opencode-caddy-host
     ];
   };

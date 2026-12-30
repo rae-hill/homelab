@@ -64,6 +64,10 @@ in
           inherit sopsFile;
           owner = "restic";
         };
+        planka_client_secret = {
+          inherit sopsFile;
+          owner = "kanidm";
+        };
       };
       sops.templates."planka-client-secret" = {
         content = config.sops.placeholder.planka_client_secret;

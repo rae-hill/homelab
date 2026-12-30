@@ -21,7 +21,7 @@
 #
 # Schema only — NO config. Published in both the nixos and darwin classes so `homelab.catalog`
 # exists on every host that might contribute or read an entry.
-{ config, ... }@topLevel:
+{ config, lib, ... }@topLevel:
 let
   sharedSchema =
     lib:
@@ -52,12 +52,24 @@ let
         };
         static = mkOption {
           description = "`root * <root>` + Cache-Control header + `file_server` (homelab-ui).";
-          type = types.submodule {
-            options.root = mkOption {
-              type = types.path;
-              description = "Static site root (a package/derivation).";
+          type = types.addCheck (types.submodule {
+            options = {
+              root = mkOption {
+                type = types.nullOr types.path;
+                default = null;
+                description = "Static site root when already a path/derivation.";
+              };
+              package = mkOption {
+                type = types.nullOr types.str;
+                default = null;
+                description = ''
+                  Name of a package in `inputs.self.packages.<host-system>` resolved
+                  lazily by the host renderer (avoids evaluating a foreign system's
+                  package set from the globally-merged catalog).
+                '';
+              };
             };
-          };
+          }) (v: ((v.root or null) != null) != ((v.package or null) != null));
         };
         none = mkOption {
           description = ''
@@ -211,7 +223,12 @@ let
                 postRun = mkOption {
                   type = types.nullOr types.str;
                   default = null;
-                  description = "security.acme.certs.<d>.postRun hook (postgres uses this instead of reloadServices).";
+                  description = ''
+                    security.acme.certs.<d>.postRun hook (postgres uses this instead of
+                    reloadServices). The token `@systemctl@` is expanded by the acme
+                    generator to the serving host's immutable systemd package systemctl
+                    path, so the catalog value stays host/system independent.
+                  '';
                 };
                 challenge = mkOption {
                   type = challengeType;
@@ -647,19 +664,45 @@ let
         }
       );
     in
-    {
-      options.homelab.catalog = mkOption {
-        type = types.attrsOf entryType;
-        default = { };
-        description = ''
-          Registry of externally-reachable services. One entry per service, contributed by
-          that service's own feature (modules/<category>/<name>/catalog.nix). Consumed by the five
-          generators (caddy/acme/firewall/dns/oidc).
-        '';
-      };
-    };
+    entryType;
+
+  entryType = sharedSchema lib;
+
+  # Host-side read-only view of the global catalog (kept for introspection/tests and
+  # the generator modules). It is NOT a separate source of truth: definitions live in
+  # `flake.catalog`. Re-validate with the same typed entry schema: strip the read-only
+  # derived fields (fqdn/url) before handing the evaluated values back as defaults,
+  # because read-only options cannot be set a second time.
+  hostCatalogOption = lib.mkOption {
+    type = lib.types.attrsOf entryType;
+    readOnly = true;
+    default = lib.mapAttrs (
+      _: e:
+      builtins.removeAttrs e [
+        "fqdn"
+        "url"
+      ]
+    ) topLevel.config.flake.catalog;
+    description = "Read-only typed host view of the global flake catalog.";
+  };
 in
 {
-  flake.modules.nixos.homelab-catalog-options = { lib, ... }: sharedSchema lib;
-  flake.modules.darwin.homelab-catalog-options = { lib, ... }: sharedSchema lib;
+  options.flake.catalog = lib.mkOption {
+    type = lib.types.attrsOf entryType;
+    default = { };
+    description = ''
+      Global registry of externally-reachable services. One entry per service,
+      contributed by that service's own feature (modules/<category>/<name>/catalog.nix)
+      at the flake-parts level. Every host's `homelab.catalog` mirrors this aggregate,
+      so centrally-placed generators (DNS on aedilis, OIDC on augustus) see every
+      service on every host. Consumed by the five generators (caddy/acme/firewall/dns/oidc).
+    '';
+  };
+
+  config.flake.modules.nixos.homelab-catalog-options = { ... }: {
+    options.homelab.catalog = hostCatalogOption;
+  };
+  config.flake.modules.darwin.homelab-catalog-options = { ... }: {
+    options.homelab.catalog = hostCatalogOption;
+  };
 }

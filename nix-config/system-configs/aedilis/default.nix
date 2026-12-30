@@ -7,6 +7,7 @@ in
   # aedilis Technitium layer and the bespoke host files register
   # flake.modules.nixos.{technitium-aedilis*,host-aedilis-*} via these imports.
   imports = [
+    ./catalog.nix
     ./technitium.nix
     ./hardware.nix
     ./security.nix

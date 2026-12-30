@@ -30,6 +30,10 @@ in
           inherit sopsFile;
           owner = "openwebui";
         };
+        openwebui_client_secret = {
+          inherit sopsFile;
+          owner = "kanidm";
+        };
       };
 
       sops.templates."openwebui-env" = {

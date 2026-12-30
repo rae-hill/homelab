@@ -3,7 +3,6 @@
 {
   flake.modules.nixos.openwebui = {
     imports = with inputs.self.modules.nixos; [
-      openwebui-catalog
       openwebui-service
     ];
   };

@@ -5,7 +5,15 @@ This directory holds one concrete implementation plan per module affected by the
 **catalog registry + generators + colocated features** design; these documents are the
 module-by-module execution plans for migrating onto it.
 
-## Current status (updated 2026-10-23, morning session)
+## Current status (updated 2026-12-30)
+
+> **2026-12-30 update:** All five catalog generators are implemented under
+> `nix-config/modules/homelab/homelab-catalog/` and every service catalog entry lives on the
+> flake-parts option `config.flake.catalog` (each host's `homelab.catalog` is a read-only view of
+> the combined catalog). The temporary `flake.catalogDns` map in `service-registry.nix` has been
+> removed; DNS now folds the catalog directly. Paths such as `features/...` in the historical
+> table/plans below refer to the original design; actual implementation paths are under
+> `nix-config/modules/...` and `nix-config/system-configs/...`.
 
 The keystone module and the first wave of service migrations are **implemented and committed**
 (locally, on `main`, not pushed). The catalog schema uses the **`attrTag` discriminated-union**
@@ -14,19 +22,19 @@ enum+boolean draft was fully converted). `nix flake check` passes for every host
 refactor was proven a byte-for-byte no-op against the pre-refactor revision (all hosts' caddy
 vhosts + augustus certs/oauth2 identical modulo the inherent flake-`self` store-path hash).
 
-| Area                                     | State                                                                                                                                                         |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `features/homelab-service/` (keystone)   | ✅ implemented (schema + 5 generators + renderer + role aggregators), attrTag style                                                                           |
-| it-tools, grafana, openwebui, planka     | ✅ migrated (`managedBy.caddy`[`+oidc`]); vhost+OIDC on catalog                                                                                               |
-| home-assistant, habitsync                | ✅ migrated (OIDC edge cases: non-`/` landing, public client w/ absolute callback)                                                                            |
-| radius, kanidm, postgres                 | ✅ migrated (cert-terminating: `tls.cert.own`, bare challenge, postRun/reload variants)                                                                       |
-| **loki, prometheus**                     | ⏳ TODO — mTLS (cert-less `tls { client_auth }`) + client-cert-only consumer                                                                                  |
-| **homelab-ui, homelab-api**              | ⏳ TODO — static backend; dual secure+insecure vhost (`insecureHttp`) + public client                                                                         |
-| **cicero-observability, mini**           | ⏳ TODO — cicero mTLS metrics vhosts; mini darwin Caddyfile backend                                                                                           |
-| **technitium-caddy, technitium-aedilis** | ⏳ TODO — mTLS/OIDC admin+metrics vhosts; public LE `dns` cert + direct-tailnet challenge certs                                                               |
-| **praeconinus**                          | ⏳ TODO (decision) — recommended to keep the Funnel vhost bespoke (`access.scope.funnel`)                                                                     |
-| **firewall generator cutover**           | ⏳ DEFERRED — flip `managedBy.firewall` per host; set-equality gate vs baseline (needs go-ahead)                                                              |
-| **DNS generator cutover**                | ⏳ DEFERRED — flip `managedBy.dns`, add `constants.dnsExtraRecords`, delete `ts`+`tailnetRewrites`; realize apprise+ldap removals (riskiest; hold for review) |
+| Area                                     | State                                                                                                                                                                                                 |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `features/homelab-service/` (keystone)   | ✅ implemented (schema + 5 generators + renderer + role aggregators), attrTag style                                                                                                                   |
+| it-tools, grafana, openwebui, planka     | ✅ migrated (`managedBy.caddy`[`+oidc`]); vhost+OIDC on catalog                                                                                                                                       |
+| home-assistant, habitsync                | ✅ migrated (OIDC edge cases: non-`/` landing, public client w/ absolute callback)                                                                                                                    |
+| radius, kanidm, postgres                 | ✅ migrated (cert-terminating: `tls.cert.own`, bare challenge, postRun/reload variants)                                                                                                               |
+| **loki, prometheus**                     | ⏳ TODO — mTLS (cert-less `tls { client_auth }`) + client-cert-only consumer                                                                                                                          |
+| **homelab-ui, homelab-api**              | ⏳ TODO — static backend; dual secure+insecure vhost (`insecureHttp`) + public client                                                                                                                 |
+| **cicero-observability, mini**           | ⏳ TODO — cicero mTLS metrics vhosts; mini darwin Caddyfile backend                                                                                                                                   |
+| **technitium-caddy, technitium-aedilis** | ⏳ TODO — mTLS/OIDC admin+metrics vhosts; public LE `dns` cert + direct-tailnet challenge certs                                                                                                       |
+| **praeconinus**                          | ⏳ TODO (decision) — recommended to keep the Funnel vhost bespoke (`access.scope.funnel`)                                                                                                             |
+| **firewall generator cutover**           | ⏳ DEFERRED — flip `managedBy.firewall` per host; set-equality gate vs baseline (needs go-ahead)                                                                                                      |
+| **DNS generator cutover**                | ✅ implemented — catalog folds into `ensureDnsRecords`; `flake.catalogDns` hand map deleted, source of truth is `config.flake.catalog`; only non-service extras remain in `constants.dnsExtraRecords` |
 
 Only **augustus** currently imports a generator aggregate (`homelab-service-oidc-host`). aedilis,
 cicero, praeconinus, and mini still need their aggregate import added when their services migrate.

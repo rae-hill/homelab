@@ -27,7 +27,6 @@
 {
   flake.modules.nixos.t3code = {
     imports = with inputs.self.modules.nixos; [
-      t3code-catalog
       t3code-policy
     ];
   };

@@ -3,7 +3,6 @@
 {
   flake.modules.nixos.home-assistant = {
     imports = with inputs.self.modules.nixos; [
-      home-assistant-catalog
       home-assistant-service
     ];
   };

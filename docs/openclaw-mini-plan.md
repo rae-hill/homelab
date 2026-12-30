@@ -6,6 +6,11 @@ Phases: 1) gateway+Kagi on mini, 2) first-party `proton-mail-mcp` (Effect MCP ov
 Date: 2026-11-05
 Progress/handoff log: [./openclaw-mini-progress.md](./openclaw-mini-progress.md)
 
+> **Update (2026-12-30):** the `catalogDns` map in `service-registry.nix` referenced below was
+> removed. DNS records now flow directly from each service's `flake.catalog.<name>` entry (its
+> `dns.tailnet` field) to the `homelab-service-dns` generator; the openclaw entry lives in
+> `nix-config/modules/ai/ai-openclaw/catalog.nix`.
+
 ## Overview
 
 Deploy [OpenClaw](https://github.com/openclaw/openclaw) (formerly Clawdbot/Moltbot) — a

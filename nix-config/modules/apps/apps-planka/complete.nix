@@ -3,7 +3,6 @@
 {
   flake.modules.nixos.planka = {
     imports = with inputs.self.modules.nixos; [
-      planka-catalog
       planka-service
     ];
   };

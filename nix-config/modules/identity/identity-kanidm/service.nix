@@ -18,6 +18,19 @@ in
       sopsFile = ./secrets + "/${config.networking.hostName}.yaml";
     in
     {
+      # The catalog entry (catalog.nix) lives at the flake level and cannot read
+      # host NixOS options; assert the two duplicated constants stay in sync.
+      assertions = [
+        {
+          assertion = config.services.kanidm.provision.instanceUrl == "https://localhost:8443";
+          message = "identity-kanidm/catalog.nix hardcodes instanceUrl https://localhost:8443; keep services.kanidm.provision.instanceUrl / server bindaddress in sync.";
+        }
+        {
+          assertion = config.security.acme.certs."${svc.domain}".directory == "/var/lib/acme/${svc.domain}";
+          message = "identity-kanidm/catalog.nix hardcodes the nixpkgs ACME cert directory /var/lib/acme/${svc.domain}.";
+        }
+      ];
+
       # Per-service sops file (module-local secrets/<host>.yaml). The restic backup
       # passphrase is restic-owned and rendered into a template for the
       # services.restic.backups.kanidm job below.
