@@ -52,7 +52,7 @@ let
         };
         static = mkOption {
           description = "`root * <root>` + Cache-Control header + `file_server` (homelab-ui).";
-          type = types.submodule {
+          type = types.addCheck (types.submodule {
             options = {
               root = mkOption {
                 type = types.nullOr types.path;
@@ -69,7 +69,7 @@ let
                 '';
               };
             };
-          };
+          }) (v: ((v.root or null) != null) != ((v.package or null) != null));
         };
         none = mkOption {
           description = ''

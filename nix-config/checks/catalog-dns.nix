@@ -169,7 +169,6 @@ let
   sortRecords = rs: lib.sort (a: b: builtins.toJSON a < builtins.toJSON b) rs;
   actualSorted = sortRecords actualRecords;
   expectedSorted = sortRecords (serviceRecords ++ extraRecords);
-  equal = actualSorted == expectedSorted;
 in
 {
   perSystem =
@@ -177,12 +176,20 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         catalog-dns =
-          if equal then
-            pkgs.runCommand "catalog-dns-check" { } ''
-              echo "catalog-dns: ${toString (builtins.length expectedSorted)} records match the golden snapshot" > $out
-            ''
-          else
-            throw "catalog-dns: generated zone differs from the golden snapshot (${toString (builtins.length actualSorted)} actual vs ${toString (builtins.length expectedSorted)} expected)";
+          let
+            actualFile = pkgs.writeText "catalog-dns-actual.json" (builtins.toJSON actualSorted);
+            expectedFile = pkgs.writeText "catalog-dns-expected.json" (builtins.toJSON expectedSorted);
+          in
+          pkgs.runCommand "catalog-dns-check" { } ''
+            ${pkgs.jq}/bin/jq -S . ${actualFile} > actual.json
+            ${pkgs.jq}/bin/jq -S . ${expectedFile} > expected.json
+            if ! ${pkgs.diffutils}/bin/diff -u expected.json actual.json; then
+              echo "catalog-dns: generated zone differs from the golden snapshot" >&2
+              echo "  actual: ${toString (builtins.length actualSorted)} records; expected: ${toString (builtins.length expectedSorted)} records" >&2
+              exit 1
+            fi
+            echo "catalog-dns: ${toString (builtins.length expectedSorted)} records match the golden snapshot" > $out
+          '';
       };
     };
 }

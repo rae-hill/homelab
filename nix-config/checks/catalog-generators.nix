@@ -192,13 +192,16 @@ let
         ];
       };
     in
-    {
-      inherit actual;
-      expected = expected.${name};
-      ok = actual == expected.${name};
-    };
+    actual;
 
-  nixosResults = lib.mapAttrs (name: _: actualFor name) expected;
+  actualPayload = {
+    nixos = lib.mapAttrs (name: _: actualFor name) expected;
+    mini.caddy = miniActualUrls;
+  };
+  expectedPayload = {
+    nixos = expected;
+    mini.caddy = miniExpectedUrls;
+  };
 
   miniFragment =
     config.flake.darwinConfigurations.mini.config.environment.etc."caddy_nix/catalog-sites.caddy".text;
@@ -217,10 +220,6 @@ let
     "https://mini-jellyfin-metrics.plato-splunk.media"
     "https://openclaw.plato-splunk.media"
   ];
-  miniOk = miniActualUrls == miniExpectedUrls;
-
-  failedHosts = lib.attrNames (lib.filterAttrs (_: r: !r.ok) nixosResults);
-  allOk = failedHosts == [ ] && miniOk;
 in
 {
   perSystem =
@@ -228,12 +227,19 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         catalog-generators =
-          if allOk then
-            pkgs.runCommand "catalog-generators-check" { } ''
-              echo "catalog-generators: caddy/acme/firewall/oidc golden snapshots match on ${toString (builtins.length (lib.attrNames expected))} hosts + mini Caddyfile" > $out
-            ''
-          else
-            throw "catalog-generators: golden mismatch (hosts: ${builtins.toJSON failedHosts}, miniOk: ${toString miniOk})";
+          let
+            actualFile = pkgs.writeText "catalog-generators-actual.json" (builtins.toJSON actualPayload);
+            expectedFile = pkgs.writeText "catalog-generators-expected.json" (builtins.toJSON expectedPayload);
+          in
+          pkgs.runCommand "catalog-generators-check" { } ''
+            ${pkgs.jq}/bin/jq -S . ${actualFile} > actual.json
+            ${pkgs.jq}/bin/jq -S . ${expectedFile} > expected.json
+            if ! ${pkgs.diffutils}/bin/diff -u expected.json actual.json; then
+              echo "catalog-generators: golden snapshots differ (caddy/acme/firewall/oidc on ${toString (builtins.length (lib.attrNames expected))} hosts + mini Caddyfile)" >&2
+              exit 1
+            fi
+            echo "catalog-generators: caddy/acme/firewall/oidc golden snapshots match on ${toString (builtins.length (lib.attrNames expected))} hosts + mini Caddyfile" > $out
+          '';
       };
     };
 }
