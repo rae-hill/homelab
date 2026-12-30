@@ -5,7 +5,12 @@ let
 in
 {
   flake.modules.nixos.tempo =
-    { config, lib, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     {
       services.tempo = {
         enable = true;
@@ -43,10 +48,34 @@ in
             };
           };
 
-          compactor = {
-            compaction = {
-              block_retention = "2160h"; # 90 days
+          # Tempo 3.x: the standalone compactor was replaced by backend
+          # scheduler/worker compaction jobs; local-blocks + traces_storage
+          # were removed (TraceQL metrics use live-store/object storage).
+          # Tempo 3 also defaults new component state to /var/tempo, which the
+          # DynamicUser cannot create (StateDirectory is /var/lib/tempo) — keep
+          # every local path under svc.stateDir.
+          backend_scheduler = {
+            local_work_path = "${svc.stateDir}/backend-scheduler";
+            provider = {
+              compaction = {
+                compaction = {
+                  block_retention = "2160h"; # 90 days
+                };
+              };
             };
+          };
+
+          block_builder = {
+            wal = {
+              path = "${svc.stateDir}/block-builder/traces";
+            };
+          };
+
+          live_store = {
+            wal = {
+              path = "${svc.stateDir}/live-store/traces";
+            };
+            shutdown_marker_dir = "${svc.stateDir}/live-store/shutdown-marker";
           };
 
           metrics_generator = {
@@ -59,13 +88,6 @@ in
             processor = {
               span_metrics = { };
               service_graphs = { };
-              local_blocks = {
-                flush_to_storage = true;
-                max_block_duration = "5m";
-              };
-            };
-            traces_storage = {
-              path = "${svc.stateDir}/generator/traces";
             };
             storage = {
               path = "${svc.stateDir}/generator/wal";
@@ -81,8 +103,14 @@ in
 
           overrides = {
             defaults = {
+              compaction = {
+                block_retention = "2160h"; # 90 days
+              };
               metrics_generator = {
-                processors = [ "span-metrics" "service-graphs" "local-blocks" ];
+                processors = [
+                  "span-metrics"
+                  "service-graphs"
+                ];
               };
             };
           };

@@ -39,5 +39,13 @@
     # effect at the next reboot or manual `systemctl restart tailscaled`
     # (deploying-hosts skill); the running daemon stays healthy meanwhile.
     systemd.services.tailscaled.restartIfChanged = false;
+
+    # NetworkManager-wait-online (nm-online -s) is a boot-time gate only; during
+    # a full OS upgrade's mass unit restart it can time out (60s -> failed unit)
+    # and on 26.11 Grafana gained wants/after network-online.target, so its
+    # start was blocked and the activation failed. The servers have static
+    # networking; disable the wait-online gate (network-online.target still
+    # exists and completes immediately).
+    systemd.services.NetworkManager-wait-online.enable = false;
   };
 }
