@@ -14,6 +14,13 @@ in
       homelabApiSecrets = ./secrets/homelab-api.yaml;
     in
     {
+      assertions = [
+        {
+          assertion = config.services.peesequel.enable == postgresEnable;
+          message = "host-augustus-programs gates services.peesequel.enable on constants.services.postgres.enable; keep them in sync (the flake-level postgres catalog entry is gated on that constant).";
+        }
+      ];
+
       # Host-specific sops declarations, each pointing at its per-service file
       # Host-specific sops declarations from ./secrets/ (moved out of the
       # former augustus/sops.nix and secrets/augustus/):

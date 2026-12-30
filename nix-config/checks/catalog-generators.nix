@@ -141,6 +141,22 @@ let
       };
       oidc = [ ];
     };
+    # praeconinus runs a restricted hand-written deployment (no catalog import);
+    # snapshot its hand-written vhost/firewall too so a cross-host catalog leak
+    # into the public-facing host is caught.
+    praeconinus = {
+      caddy = [ "https://praeconinus.neko-bicolor.ts.net:8443" ];
+      acme = [ ];
+      firewall = {
+        tcp = [ 443 ];
+        ts = [
+          22
+          443
+          5252
+        ];
+      };
+      oidc = [ ];
+    };
   };
 
   sorted = rs: lib.sort (a: b: a < b) rs;
