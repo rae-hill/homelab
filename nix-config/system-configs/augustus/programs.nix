@@ -1,7 +1,4 @@
-{ inputs, config, ... }:
-let
-  postgresEnable = config.constants.services.postgres.enable;
-in
+{ inputs, ... }:
 {
   flake.modules.nixos.host-augustus-programs =
     {
@@ -16,8 +13,11 @@ in
     {
       assertions = [
         {
-          assertion = config.services.peesequel.enable == postgresEnable;
-          message = "host-augustus-programs declares services.peesequel.enable independently; keep it in sync with constants.services.postgres.enable (the flake-level postgres catalog entry is gated on that constant).";
+          # services.peesequel.enable is declared independently below; tie it to the
+          # flake-level catalog entry (which is gated on constants.services.postgres.enable)
+          # so disabling either side alone fails eval instead of leaving cert/renewal drift.
+          assertion = config.services.peesequel.enable == (config.homelab.catalog ? postgres);
+          message = "services.peesequel.enable must match the presence of the flake-level postgres catalog entry (gated on constants.services.postgres.enable).";
         }
       ];
 
