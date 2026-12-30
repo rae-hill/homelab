@@ -35,7 +35,6 @@ in
     targetHost = "aedilis.neko-bicolor.ts.net";
     targetUser = "admin";
     tags = [ "dns" ];
-    substituteOnDestination = true;
   };
 
   # Manual path keeps the PUBLIC names: the owner/Controller shells reach
@@ -45,14 +44,12 @@ in
     targetHost = "augustus.plato-splunk.media";
     targetUser = "jacob";
     tags = [ "idm" ];
-    substituteOnDestination = true;
   };
 
   cicero = lib'.mkHost "cicero" {
     targetHost = "cicero.plato-splunk.media";
     targetUser = "jacob";
     tags = [ "ca" ];
-    substituteOnDestination = true;
   };
 
   praeconinus = lib'.mkHost "praeconinus" {

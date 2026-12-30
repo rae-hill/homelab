@@ -18,10 +18,12 @@
 #     §8.5) is preserved: nothing here depends on step-ca or Kanidm.
 #  3. The `nixos` (workstation) entry is DROPPED: the workstation and the
 #     home-manager configs are excluded from CI by owner requirement.
-#  4. every host sets substituteOnDestination = true so each target pulls
-#     cacheable closure paths from cache.nixos.org instead of receiving a
-#     multi-GB full OS upgrade over the Tailscale SSH transport (observed on
-#     the 26.05->26.11 rollout: ~18 GB per x86 host at ~3 MB/s = ~90 min).
+#  4. every host sets substituteOnDestination = true: praeconinus (aarch64
+#     cross-built on x86) for the original cross-build relief, and all hosts
+#     so a full OS upgrade's cacheable closure paths come from
+#     cache.nixos.org instead of being copied over the Tailscale SSH link
+#     (26.05->26.11: ~18 GB / 2093 paths per x86 host at ~3 MB/s = ~90 min;
+#     1773 of those paths are on cache.nixos.org, leaving ~1.6 GB local).
 #
 # Why a second file instead of env-var branching inside fleet.nix: morph
 # evaluation is impure (`builtins.getFlake` on a path) so `builtins.getEnv`
