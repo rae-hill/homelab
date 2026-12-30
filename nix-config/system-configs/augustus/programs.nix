@@ -17,7 +17,7 @@ in
       assertions = [
         {
           assertion = config.services.peesequel.enable == postgresEnable;
-          message = "host-augustus-programs gates services.peesequel.enable on constants.services.postgres.enable; keep them in sync (the flake-level postgres catalog entry is gated on that constant).";
+          message = "host-augustus-programs declares services.peesequel.enable independently; keep it in sync with constants.services.postgres.enable (the flake-level postgres catalog entry is gated on that constant).";
         }
       ];
 
@@ -94,7 +94,7 @@ in
       };
 
       services.peesequel = {
-        enable = postgresEnable;
+        enable = true;
         package = pkgs.postgresql_17_jit;
         enableBackup = true;
         tlsDomain = "postgres-augustus.plato-splunk.media";
